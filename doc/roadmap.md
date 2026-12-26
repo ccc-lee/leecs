@@ -51,6 +51,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.18 | M2 圖演算法：BFS、DFS、最短路徑、最小生成樹；動態規劃 | ✅ |
 | v0.19 | M3i 剖析：CYK、LL(1)/遞迴下降，與文法語意等價 | ✅ |
 | v0.20 | 形式化驗證（移植 Ct）：Kripke 結構、LTL 歸納不變式、CTL 模型檢查與 `sat_iff` | ✅ |
+| v0.21 | 可計算性補充：Kleene 第二遞迴定理（可接受編號系統）、quine、Rice 定理及其推論 | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -58,11 +59,11 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | `Stack` | 以 list 為模型的堆疊 | `pop_push`、`size_pop`、`pushAll_items`（LIFO） | ✅ |
 | `Queue` | Okasaki 雙 list 佇列 | `toList_push`、`pop_some`、`pop_none`、`pop_of_toList`（FIFO） | ✅ |
 | `BST` | Nat 鍵的二元搜尋樹（map） | `ordered_insert`、`lookup_insert_self/other`、`ordered_erase`、`lookup_erase_self/other`、`keys_sorted` | ✅ |
-| `Heap` | leftist heap | 合併保持堆積性質、`findMin` 最小、元素為排列 | ⬜ |
+| `Heap` | skew heap（`Algo.Heap`） | 合併保持堆積性質、根最小、元素為排列、heapsort | ✅ v0.17 |
 | `HashMap` | 桶陣列（list of lists）的雜湊表 | `get_insert_self/other`、`get_erase` | ⬜ |
-| `Trie` | 以 `List Bool`（位元）為鍵的 trie，字串包裝 | `mem_insert_self/other` | ⬜ |
-| `UnionFind` | quick-find 模型 + 路徑壓縮實作 | `union_spec`（等價關係的變化） | ⬜ |
-| `Graph` | 鄰接串列、可達性 `Reach` | `addEdge` 規格 | ⬜ |
+| `Trie` | 以 `List Bool`（位元）為鍵的 trie（`Algo.Trie`） | `lookup_insert_same/other`、`lookup_erase_same/other` | ✅ v0.17 |
+| `UnionFind` | quick-find（`Algo.UnionFind`） | `union_spec`（等價關係的變化） | ✅ v0.17 |
+| `Graph` | 鄰接函數、可達性（`Algo.GraphSearch`） | BFS 層、最短距離、可達集合 | ✅ v0.18 |
 
 ## M3 計算理論（使用者優先）
 
@@ -336,6 +337,13 @@ Ackermann 編碼的 HF 模型（`x ∈ y` ⟺ `y` 的第 `x` 位元為 1）：**
 - 具體構造（展示）：算術語言（0、S、+、×）的公式、Gödel 編號（編碼與解碼，證明往返）、
   Robinson 算術 Q 或 PA 的公理與證明檢查器（可執行）、對角化引理的構造：計算出「說自己不可證」的句子 G 的實際編號並印出。
 - 第二不完備定理：陳述與 Hilbert–Bernays 可證性條件；在抽象可證性邏輯（Löb 條件）下證明 Löb 定理與第二不完備定理的抽象版。
+
+## 可計算性補充（v0.21 已完成）
+
+`Computability.Rice`：可接受編號系統（行為 `beh e : Nat → Option Nat`、可計算測試與程式變換、常數程式、
+**第二遞迴定理**作為系統的性質）；**`quine`**（輸出自己編號的程式）、**`rice`**（行為的非平凡性質不可判定）、
+推論 **`halts0_undecidable`**、**`total_undecidable`**、**`equiv_undecidable`**。遞迴定理本身對圖靈機的構造
+（s-m-n）沒有在 Lee 中做；它是系統的公理。
 
 ## 形式化驗證（v0.20 已完成）
 

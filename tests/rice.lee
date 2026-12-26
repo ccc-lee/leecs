@@ -1,0 +1,20 @@
+-- Rice's theorem: a toy instance check (the theorem itself is in Leecs.Computability.Rice).
+import Leecs.Computability.Rice
+
+open Leecs
+
+/-- A tiny system where the recursion theorem is easy: programs are constants
+`2c` (output `c`) and loops (odd numbers). It is *not* acceptable — the fixed
+point fails for `F e = 2e + 2` — which is why Rice's theorem needs the
+recursion theorem as a hypothesis. -/
+def beh (e x : Nat) : Option Nat := if e % 2 = 0 then some (e / 2) else none
+
+def lines : List String :=
+  [s!"{(List.range 6).map (fun e => beh e 0)}",
+   s!"{(List.range 6).map (fun e => decide (beh e 0 = beh (2 * e + 2) 0))}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: [(some 0), none, (some 1), none, (some 2), none]
+-- expect: [false, false, false, false, false, false]

@@ -42,3 +42,4 @@ import Leecs.Parsing.CYK
 import Leecs.Parsing.Expr
 import Leecs.Verify.Stable
 import Leecs.Verify.CTL
+import Leecs.Computability.Rice

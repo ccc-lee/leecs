@@ -1,0 +1,82 @@
+/-! # Kleene's recursion theorem and Rice's theorem
+
+An *acceptable programming system* lists programs by numbers, gives each a
+behaviour `beh e : Nat → Option Nat` (`none` = runs forever), and has the
+property Kleene proved for Turing machines and the λ-calculus: every
+computable transformation of programs has a fixed point *in behaviour*
+(`fixpoint`, the second recursion theorem).
+
+- `quine`: some program outputs its own number on every input;
+- **`rice`**: no computable test decides a non-trivial property of behaviours;
+- `halts0_undecidable`, `total_undecidable`, `equiv_undecidable`: three
+  consequences (halting on `0`, totality, equivalence with a given program). -/
+import Std.Arith
+
+namespace Leecs
+namespace Rice
+
+structure System where
+  /-- What program `e` does on each input. -/
+  beh : Nat → Nat → Option Nat
+  /-- Computable yes/no tests on program numbers. -/
+  Test : (Nat → Bool) → Prop
+  /-- Computable maps from program numbers to program numbers. -/
+  Fn : (Nat → Nat) → Prop
+  /-- Choosing between two fixed programs by a computable test is computable. -/
+  choose : ∀ h a b, Test h → Fn (fun e => if h e = true then a else b)
+  /-- A program that ignores its input and outputs `c`, built computably. -/
+  const : Nat → Nat
+  const_beh : ∀ c x, beh (const c) x = some c
+  const_fn : Fn const
+  /-- **Second recursion theorem**: every computable `F` has a behavioural fixed point. -/
+  fixpoint : ∀ F, Fn F → ∃ e, beh e = beh (F e)
+
+variable (S : System)
+
+/-- **A quine**: a program that prints its own number. -/
+theorem quine : ∃ e, ∀ x, S.beh e x = some e := by
+  obtain ⟨e, he⟩ := S.fixpoint S.const S.const_fn
+  exact ⟨e, fun x => by rw [he, S.const_beh]⟩
+
+/-- A property of behaviours (so it cannot tell apart programs that behave alike). -/
+abbrev Decides (h : Nat → Bool) (P : (Nat → Option Nat) → Prop) : Prop := ∀ e, h e = true ↔ P (S.beh e)
+
+/-- **Rice's theorem.** -/
+theorem rice (P : (Nat → Option Nat) → Prop) (a b : Nat) (ha : P (S.beh a)) (hb : ¬ P (S.beh b))
+    (h : Nat → Bool) (ht : S.Test h) : ¬ Decides S h P unfolding Decides := by
+  intro hd
+  obtain ⟨e, he⟩ := S.fixpoint _ (S.choose h b a ht)
+  cases c : h e with
+  | true =>
+    have pe : P (S.beh e) := (hd e).mp c
+    rw [he, if_pos c] at pe
+    exact hb pe
+  | false =>
+    have ne : ¬ h e = true := by rw [c]; exact Bool.false_ne_true
+    have pe : ¬ P (S.beh e) := fun p => ne ((hd e).mpr p)
+    rw [he, if_neg ne] at pe
+    exact pe ha
+
+/-- Programs that run forever on every input exist (by the recursion theorem). -/
+theorem loop_exists (loop : Nat) (hl : ∀ x, S.beh loop x = none) (h : Nat → Bool) (ht : S.Test h) :
+    ¬ Decides S h (fun f => f 0 ≠ none) :=
+  rice S _ (S.const 0) loop (by rw [S.const_beh]; exact fun e => by cases e) (fun k => k (hl 0)) h ht
+
+/-- **Halting on input 0 is undecidable.** -/
+theorem halts0_undecidable (loop : Nat) (hl : ∀ x, S.beh loop x = none) (h : Nat → Bool) (ht : S.Test h) :
+    ¬ ∀ e, (h e = true ↔ S.beh e 0 ≠ none) :=
+  loop_exists S loop hl h ht
+
+/-- **Totality is undecidable.** -/
+theorem total_undecidable (loop : Nat) (hl : ∀ x, S.beh loop x = none) (h : Nat → Bool) (ht : S.Test h) :
+    ¬ ∀ e, (h e = true ↔ ∀ x, S.beh e x ≠ none) :=
+  rice S (fun f => ∀ x, f x ≠ none) (S.const 0) loop (fun x => by rw [S.const_beh]; exact fun e => by cases e)
+    (fun k => k 0 (hl 0)) h ht
+
+/-- **Equivalence with a fixed program is undecidable** (unless every program is equivalent to it). -/
+theorem equiv_undecidable (p q : Nat) (hpq : S.beh p ≠ S.beh q) (h : Nat → Bool) (ht : S.Test h) :
+    ¬ ∀ e, (h e = true ↔ S.beh e = S.beh p) :=
+  rice S (fun f => f = S.beh p) p q rfl (fun e => hpq e.symm) h ht
+
+end Rice
+end Leecs

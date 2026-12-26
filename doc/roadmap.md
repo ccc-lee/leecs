@@ -66,6 +66,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.33 | 一階 resolution：以 mgu 合併的二元歸結，演算與證明器都健全 | ✅ |
 | v0.34 | Hoare 全正確性：以變量（variant）的 while 規則，健全；mult 必定終止 | ✅ |
 | v0.35 | 數論：快速模冪、擴展歐幾里得（Bézout）、模反元素；RSA 範例 | ✅ |
+| v0.36 | 字串比對：樸素法證明正確；KMP 與之窮舉對照 | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -452,10 +453,15 @@ DFS、最小生成樹、Dijkstra 留作待做。
 擴展歐幾里得 **`egcd_bezout`**（`a·x + b·y = g`，在 `Int` 上）與 **`egcd_gcd`**（`g = gcd a b`）；`inverse` 由 Bézout 係數得模反元素。
 測試以 p = 61、q = 53 跑 RSA（金鑰、加密、解密，0..3232 全部還原）；RSA 正確性（費馬／歐拉定理）未證。
 
+## 字串比對（v0.36 已完成）
+
+`Algo.StringMatch`：`isPre_iff`、**`naive_spec`**（樸素比對器列出的位置恰為 `t.drop i = p ++ u` 的 i）；KMP（失敗函數、比對自動機），
+測試以窮舉對照（{0,1} 上長度 ≤ 9 的文字、長度 1..4 的樣式）；KMP 本身的證明未做。
+
 ## 尚未做的主題（截至 v0.30）
 
 以下主題有價值，但證明量大或已由其他函式庫涵蓋，暫不實作：
-- 演算法：DFS、Dijkstra、Kruskal 的最優性（交換論證）、Prim、KMP 字串比對。
+- 演算法：KMP 的正確性證明、DFS、Dijkstra、Kruskal 的最優性（交換論證）、Prim。
 - 邏輯：一階 resolution 的完備性（Herbrand 定理、提升引理）、Skolem 化；HOL 本身；STLC／System F 的強正規化與 System F 的保持性。
 - 可計算性：μ-遞迴 ＝ 圖靈機（Ct `MuEqTuring`）；s-m-n 與遞迴定理對圖靈機的構造（v0.21 以公理化系統代替）。
 - 驗證：LTL 與公平性、Büchi 自動機；Hoare 全正確性的完備性。

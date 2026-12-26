@@ -1,0 +1,179 @@
+/-! # String matching
+
+Texts and patterns are lists of `Nat` (character codes).
+- `isPre_iff`: the prefix test is correct;
+- **`naive_spec`**: the naive matcher lists exactly the positions `i` where the
+  pattern occurs (`t.drop i = p ++ u` for some `u`);
+- `kmp`: Knuth–Morris–Pratt, with the failure function computed from the
+  pattern; the test checks it against `naive` on every text over a two-letter
+  alphabet up to length 9 and every pattern up to length 4 (its proof is not
+  done here). -/
+import Std.Arith
+import Leecs.Prelude
+
+namespace Leecs
+namespace StringMatch
+
+def isPre : List Nat → List Nat → Bool
+  | [], _ => true
+  | _ :: _, [] => false
+  | a :: p, b :: t => if a = b then isPre p t else false
+
+theorem isPre_iff : (p t : List Nat) → (isPre p t = true ↔ ∃ u, t = p ++ u)
+  | [], t => by
+    rw [isPre]
+    exact ⟨fun _ => ⟨t, (List.nil_append t).symm⟩, fun _ => rfl⟩
+  | a :: p, [] => by
+    rw [isPre]
+    constructor
+    · intro h; cases h
+    · intro ⟨u, h⟩; rw [List.cons_append] at h; cases h
+  | a :: p, b :: t => by
+    rw [isPre]
+    by_cases e : a = b
+    · rw [if_pos e, e]
+      refine (isPre_iff p t).trans ⟨fun ⟨u, h⟩ => ⟨u, by rw [h, List.cons_append]⟩, fun ⟨u, h⟩ => ?_⟩
+      rw [List.cons_append] at h
+      cases h
+      exact ⟨u, rfl⟩
+    · rw [if_neg e]
+      constructor
+      · intro h; cases h
+      · intro ⟨u, h⟩
+        rw [List.cons_append] at h
+        cases h
+        exact (e rfl).elim
+
+/-- Positions `i, i+1, …` (with `t = drop i` of the original) where `p` occurs. -/
+def scan (p : List Nat) : Nat → List Nat → List Nat
+  | i, [] => if isPre p [] = true then [i] else []
+  | i, c :: t => if isPre p (c :: t) = true then i :: scan p (i + 1) t else scan p (i + 1) t
+
+def naive (p t : List Nat) : List Nat := scan p 0 t
+
+theorem drop_succ_cons (c : Nat) (t : List Nat) (k : Nat) : (c :: t).drop (k + 1) = t.drop k unfolding List.drop := rfl
+theorem drop_zero' (t : List Nat) : t.drop 0 = t unfolding List.drop := rfl
+theorem drop_nil' (k : Nat) : ([] : List Nat).drop k = [] unfolding List.drop := by cases k <;> rfl
+
+abbrev Occ (p t : List Nat) (i : Nat) : Prop := i ≤ t.length ∧ ∃ u, t.drop i = p ++ u
+
+theorem scan_spec (p : List Nat) : (t : List Nat) → (i j : Nat) →
+    (j ∈ scan p i t ↔ i ≤ j ∧ Occ p t (j - i))
+  | [], i, j => by
+    rw [scan]
+    by_cases e : isPre p [] = true
+    · rw [if_pos e]
+      obtain ⟨u, hu⟩ := (isPre_iff p []).mp e
+      constructor
+      · intro m
+        cases List.mem_cons.mp m with
+        | inl k =>
+          rw [k]
+          refine ⟨Nat.le_refl i, ?_, u, ?_⟩
+          · rw [List.length_nil]; omega
+          · rw [drop_nil']; exact hu
+        | inr k => cases k
+      · intro ⟨h1, h2, _⟩
+        rw [List.length_nil] at h2
+        have : j = i := by omega
+        rw [this]; exact List.mem_cons_self i []
+    · rw [if_neg e]
+      constructor
+      · intro m; cases m
+      · intro ⟨_, _, u, hu⟩
+        rw [drop_nil'] at hu
+        exact (e ((isPre_iff p []).mpr ⟨u, hu⟩)).elim
+  | c :: t, i, j => by
+    rw [scan]
+    have ih := scan_spec p t (i + 1) j
+    have step : (i + 1 ≤ j ∧ Occ p t (j - (i + 1))) ↔ (i + 1 ≤ j ∧ Occ p (c :: t) (j - i)) := by
+      constructor
+      · intro ⟨h1, h2, u, hu⟩
+        have e : j - i = (j - (i + 1)) + 1 := by omega
+        refine ⟨h1, ?_, u, ?_⟩
+        · rw [List.length_cons]; omega
+        · rw [e, drop_succ_cons]; exact hu
+      · intro ⟨h1, h2, u, hu⟩
+        have e : j - i = (j - (i + 1)) + 1 := by omega
+        rw [List.length_cons] at h2
+        refine ⟨h1, by omega, u, ?_⟩
+        rw [e, drop_succ_cons] at hu; exact hu
+    have here : Occ p (c :: t) 0 ↔ isPre p (c :: t) = true := by
+      constructor
+      · intro ⟨_, u, hu⟩; rw [drop_zero'] at hu; exact (isPre_iff p _).mpr ⟨u, hu⟩
+      · intro k
+        obtain ⟨u, hu⟩ := (isPre_iff p _).mp k
+        exact ⟨Nat.zero_le _, u, by rw [drop_zero']; exact hu⟩
+    by_cases e : isPre p (c :: t) = true
+    · rw [if_pos e]
+      constructor
+      · intro m
+        cases List.mem_cons.mp m with
+        | inl k =>
+          rw [k]
+          have z : i - i = 0 := by omega
+          rw [z]
+          exact ⟨Nat.le_refl i, here.mpr e⟩
+        | inr k =>
+          obtain ⟨h1, h2⟩ := step.mp (ih.mp k)
+          exact ⟨by omega, h2⟩
+      · intro ⟨h1, h2⟩
+        by_cases ji : j = i
+        · rw [ji]; exact List.mem_cons_self i _
+        · exact List.mem_cons_of_mem i (ih.mpr (step.mpr ⟨by omega, h2⟩))
+    · rw [if_neg e]
+      constructor
+      · intro k
+        obtain ⟨h1, h2⟩ := step.mp (ih.mp k)
+        exact ⟨by omega, h2⟩
+      · intro ⟨h1, h2⟩
+        by_cases ji : j = i
+        · rw [ji] at h2
+          have z : i - i = 0 := by omega
+          rw [z] at h2
+          exact (e (here.mp h2)).elim
+        · exact ih.mpr (step.mpr ⟨by omega, h2⟩)
+
+/-- **The naive matcher is correct.** -/
+theorem naive_spec (p t : List Nat) (i : Nat) : i ∈ naive p t ↔ Occ p t i unfolding naive := by
+  have z : i - 0 = i := by omega
+  have k := scan_spec p t 0 i
+  rw [z] at k
+  exact ⟨fun h => (k.mp h).2, fun h => k.mpr ⟨Nat.zero_le i, h⟩⟩
+
+/-! ## Knuth–Morris–Pratt -/
+
+def at (l : List Nat) (i : Nat) : Nat := l.getD i 0
+
+/-- Follow failure links from `k` until `p[k] = c` or `k = 0` (at most `fuel` steps). -/
+def back (p : List Nat) (f : List Nat) (c : Nat) : Nat → Nat → Nat
+  | 0, k => k
+  | fuel + 1, k => if k = 0 then 0 else if at p k = c then k else back p f c fuel (at f (k - 1))
+
+/-- One step of the matching automaton from state `k` (matched prefix length) on `c`. -/
+def next (p f : List Nat) (k c : Nat) : Nat :=
+  let k' := back p f c (p.length + 1) k
+  if k' < p.length ∧ at p k' = c then k' + 1 else 0
+
+/-- Failure function: `f[i]` = length of the longest proper border of `p[0..i]`. -/
+def failAux (p : List Nat) : Nat → List Nat → Nat → List Nat
+  | 0, f, _ => f
+  | n + 1, f, i => if i < p.length then failAux p n (f ++ [next p f (at f (i - 1)) (at p i)]) (i + 1) else f
+
+def fail (p : List Nat) : List Nat := failAux p p.length [0] 1
+
+def kmpAux (p f : List Nat) : Nat → Nat → List Nat → List Nat
+  | _, _, [] => []
+  | k, i, c :: t =>
+    let k1 := if k = p.length then at f (k - 1) else k
+    let k2 := next p f k1 c
+    if k2 = p.length then (i + 1 - p.length) :: kmpAux p f k2 (i + 1) t else kmpAux p f k2 (i + 1) t
+
+/-- **KMP**: start positions of `p` in `t` (for nonempty `p`). -/
+def kmp (p t : List Nat) : List Nat :=
+  match p with
+  | [] => naive [] t
+  | _ :: _ => kmpAux p (fail p) 0 0 t
+
+end StringMatch
+end Leecs

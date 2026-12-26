@@ -26,6 +26,8 @@ lee test         # 執行 tests/
 | `Leecs.Complexity.SAT` | CNF、分裂式 SAT 求解器 | 求解器可靠且完備 |
 | `Leecs.Complexity.NP` | 驗證器、P、NP、coNP | P ⊆ NP、P ⊆ coNP、SAT ∈ NP；P vs NP 只陳述 |
 | `Leecs.Complexity.Graph` | 獨立集、頂點覆蓋、團、Karp 的 3-SAT → IS | IS ↔ VC、團 ↔ 補圖的獨立集 |
+| `Leecs.Logic.Prop` | 命題邏輯、Hilbert 系統、自然演繹 | 真值表判定有效性；Hilbert 與 ND 可靠；演繹定理；Hilbert → ND |
+| `Leecs.Logic.LK` | Gentzen 相繼式演算、證明搜尋 | LK 可靠且完備；cut 可消去 |
 | `Leecs.Grammar.CFG` | 上下文無關文法、推導樹語意 | `S → aSb \| ε` 恰好產生 aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | 無限制文法、喬姆斯基層級、BFS 產生器 | 算出的改寫都是推導步；產生的字都在語言中 |
 | `Leecs.Grammar.Examples` | aⁿbᵐ、aⁿbⁿ、回文、括號、aⁿbⁿcⁿ、a^(2^k) | 短字上文法 = 辨識器（測試） |

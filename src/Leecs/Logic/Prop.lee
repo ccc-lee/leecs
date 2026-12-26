@@ -1,0 +1,332 @@
+/-! # Propositional logic: semantics, Hilbert system, natural deduction
+
+Syntax `var n | ⊥ | A → B | A ∧ B (conj) | A ∨ B (disj)`, with `¬A := A → ⊥`; semantics by
+assignments `Nat → Bool`.
+
+Proved:
+- `taut_iff`: the truth-table checker decides tautology;
+- `hil_sound` (Hilbert system: axioms K, S, double negation, ∧/∨ axioms, and
+  modus ponens) and the **deduction theorem** `deduction`;
+- `nd_sound`: natural deduction (Gentzen's NK) is sound;
+- `hil_to_nd`: every Hilbert derivation becomes a natural deduction. -/
+import Leecs.Complexity.SAT
+import Leecs.Complexity.Graph
+import Leecs.Turing.Universal
+import Leecs.Prelude
+import Std.Arith
+import Std.ListLemmas
+
+namespace Leecs
+namespace Logic
+
+inductive Form where
+  | var (n : Nat)
+  | bot
+  | imp (a b : Form)
+  | conj (a b : Form)
+  | disj (a b : Form)
+deriving DecidableEq
+
+open Form
+
+def neg (a : Form) : Form := imp a bot
+
+open Leecs.SAT (bnot band bor)
+
+/-- `a → b` on booleans. -/
+def bimp : Bool → Bool → Bool
+  | false, _ => true
+  | true, b => b
+
+def eval (σ : Nat → Bool) : Form → Bool
+  | var n => σ n
+  | bot => false
+  | imp a b => bimp (eval σ a) (eval σ b)
+  | conj a b => band (eval σ a) (eval σ b)
+  | disj a b => bor (eval σ a) (eval σ b)
+
+theorem eval_var (σ : Nat → Bool) (n : Nat) : eval σ (var n) = σ n := by rw [eval]
+theorem eval_bot (σ : Nat → Bool) : eval σ bot = false := by rw [eval]
+theorem eval_imp (σ : Nat → Bool) (a b : Form) : eval σ (imp a b) = bimp (eval σ a) (eval σ b) := by rw [eval]
+theorem eval_and (σ : Nat → Bool) (a b : Form) : eval σ (conj a b) = band (eval σ a) (eval σ b) := by rw [eval]
+theorem eval_or (σ : Nat → Bool) (a b : Form) : eval σ (disj a b) = bor (eval σ a) (eval σ b) := by rw [eval]
+
+/-- Truth under every assignment. -/
+def Valid (a : Form) : Prop := ∀ σ, eval σ a = true
+
+/-- `Γ ⊨ a`. -/
+def Entails (Γ : List Form) (a : Form) : Prop := ∀ σ, (∀ g, g ∈ Γ → eval σ g = true) → eval σ a = true
+
+/-! ## Boolean facts -/
+
+theorem bimp_true_iff (a b : Bool) : bimp a b = true ↔ (a = true → b = true) := by
+  cases a with
+  | false => rw [bimp]; exact ⟨fun _ e => (Bool.false_ne_true e).elim, fun _ => rfl⟩
+  | true => rw [bimp]; exact ⟨fun h _ => h, fun h => h rfl⟩
+
+theorem band_true_iff (a b : Bool) : band a b = true ↔ (a = true ∧ b = true) := by
+  cases a with
+  | false => rw [Leecs.SAT.band]; exact ⟨fun e => (Bool.false_ne_true e).elim, fun h => h.1⟩
+  | true => rw [Leecs.SAT.band]; exact ⟨fun h => ⟨rfl, h⟩, fun h => h.2⟩
+
+theorem bor_true_iff (a b : Bool) : bor a b = true ↔ (a = true ∨ b = true) := by
+  cases a with
+  | false =>
+    rw [Leecs.SAT.bor]
+    exact ⟨fun h => Or.inr h, fun h => by
+      cases h with
+      | inl e => exact (Bool.false_ne_true e).elim
+      | inr e => exact e⟩
+  | true => rw [Leecs.SAT.bor]; exact ⟨fun _ => Or.inl rfl, fun _ => rfl⟩
+
+theorem not_true {b : Bool} (h : ¬ b = true) : b = false := by
+  cases b with
+  | false => rfl
+  | true => exact (h rfl).elim
+
+theorem imp_true {σ : Nat → Bool} {a b : Form} : eval σ (imp a b) = true ↔ (eval σ a = true → eval σ b = true) := by
+  rw [eval_imp]
+  exact bimp_true_iff _ _
+
+theorem and_true {σ : Nat → Bool} {a b : Form} : eval σ (conj a b) = true ↔ (eval σ a = true ∧ eval σ b = true) := by
+  rw [eval_and]
+  exact band_true_iff _ _
+
+theorem or_true {σ : Nat → Bool} {a b : Form} : eval σ (disj a b) = true ↔ (eval σ a = true ∨ eval σ b = true) := by
+  rw [eval_or]
+  exact bor_true_iff _ _
+
+theorem bot_false (σ : Nat → Bool) : ¬ eval σ bot = true := by
+  rw [eval_bot]
+  exact Bool.false_ne_true
+
+/-! ## Truth tables -/
+
+def maxV : Form → Nat
+  | var n => n
+  | bot => 0
+  | imp a b => Nat.max (maxV a) (maxV b)
+  | conj a b => Nat.max (maxV a) (maxV b)
+  | disj a b => Nat.max (maxV a) (maxV b)
+
+theorem eval_congr {σ τ : Nat → Bool} : (a : Form) → (∀ v, v ≤ maxV a → σ v = τ v) → eval σ a = eval τ a
+  | var n, h => by rw [eval_var, eval_var, h n (by rw [maxV]; exact Nat.le_refl _)]
+  | bot, _ => by rw [eval_bot, eval_bot]
+  | imp a b, h => by
+    rw [maxV] at h
+    rw [eval_imp, eval_imp, eval_congr a (fun v hv => h v (Nat.le_trans hv (Nat.le_max_left _ _))),
+      eval_congr b (fun v hv => h v (Nat.le_trans hv (Nat.le_max_right _ _)))]
+  | conj a b, h => by
+    rw [maxV] at h
+    rw [eval_and, eval_and, eval_congr a (fun v hv => h v (Nat.le_trans hv (Nat.le_max_left _ _))),
+      eval_congr b (fun v hv => h v (Nat.le_trans hv (Nat.le_max_right _ _)))]
+  | disj a b, h => by
+    rw [maxV] at h
+    rw [eval_or, eval_or, eval_congr a (fun v hv => h v (Nat.le_trans hv (Nat.le_max_left _ _))),
+      eval_congr b (fun v hv => h v (Nat.le_trans hv (Nat.le_max_right _ _)))]
+
+/-- All bit lists of length `n`. -/
+def rows : Nat → List (List Bool)
+  | 0 => [[]]
+  | n + 1 => (rows n).flatMap (fun l => [false :: l, true :: l])
+
+theorem rows_zero : rows 0 = [[]] := by rw [rows]
+theorem rows_succ (n : Nat) : rows (n + 1) = (rows n).flatMap (fun l => [false :: l, true :: l]) := by rw [rows]
+
+theorem tab_mem_rows (f : Nat → Bool) : (n k : Nat) → Turing.tab f k n ∈ rows n
+  | 0, k => by rw [Turing.tab_zero, rows_zero]; exact List.mem_cons_self _ _
+  | n + 1, k => by
+    rw [Turing.tab_succ, rows_succ]
+    refine List.mem_flatMap.mpr ⟨Turing.tab f (k + 1) n, tab_mem_rows f n (k + 1), ?_⟩
+    cases f k with
+    | false => exact List.mem_cons_self _ _
+    | true => exact List.mem_cons_of_mem _ (List.mem_cons_self _ _)
+
+def taut (a : Form) : Bool := (rows (maxV a + 1)).all (fun r => eval (Turing.nthB r) a)
+
+/-- **The truth-table method decides validity.** -/
+theorem taut_iff (a : Form) : taut a = true ↔ Valid a unfolding taut Valid := by
+  constructor
+  · intro h σ
+    have m := tab_mem_rows σ (maxV a + 1) 0
+    have k := (all_iff _).mp h _ m
+    rw [eval_congr a (τ := σ) (fun v hv => by rw [Turing.nthB_tab, if_pos (by omega), Nat.zero_add])] at k
+    exact k
+  · intro h
+    exact (all_iff _).mpr (fun r _ => h _)
+
+/-! ## The Hilbert system -/
+
+inductive Hil : List Form → Form → Prop where
+  | hyp {Γ : List Form} {a : Form} : a ∈ Γ → Hil Γ a
+  | k (Γ : List Form) (a b : Form) : Hil Γ (imp a (imp b a))
+  | s (Γ : List Form) (a b c : Form) : Hil Γ (imp (imp a (imp b c)) (imp (imp a b) (imp a c)))
+  | dne (Γ : List Form) (a : Form) : Hil Γ (imp (neg (neg a)) a)
+  | andI (Γ : List Form) (a b : Form) : Hil Γ (imp a (imp b (conj a b)))
+  | andL (Γ : List Form) (a b : Form) : Hil Γ (imp (conj a b) a)
+  | andR (Γ : List Form) (a b : Form) : Hil Γ (imp (conj a b) b)
+  | orL (Γ : List Form) (a b : Form) : Hil Γ (imp a (disj a b))
+  | orR (Γ : List Form) (a b : Form) : Hil Γ (imp b (disj a b))
+  | orE (Γ : List Form) (a b c : Form) : Hil Γ (imp (imp a c) (imp (imp b c) (imp (disj a b) c)))
+  | mp {Γ : List Form} {a b : Form} : Hil Γ (imp a b) → Hil Γ a → Hil Γ b
+
+theorem neg_eq (a : Form) : neg a = imp a bot unfolding neg := rfl
+
+/-- **Soundness of the Hilbert system.** -/
+theorem hil_sound {Γ : List Form} {a : Form} (h : Hil Γ a) : Entails Γ a unfolding Entails := by
+  induction h with
+  | hyp m => intro σ hσ; exact hσ _ m
+  | k Γ a b => intro σ _; exact imp_true.mpr (fun ha => imp_true.mpr (fun _ => ha))
+  | s Γ a b c =>
+    intro σ _
+    exact imp_true.mpr (fun h1 => imp_true.mpr (fun h2 => imp_true.mpr (fun ha =>
+      imp_true.mp (imp_true.mp h1 ha) (imp_true.mp h2 ha))))
+  | dne Γ a =>
+    intro σ _
+    refine imp_true.mpr (fun h => ?_)
+    rw [neg_eq, neg_eq] at h
+    cases e : eval σ a with
+    | true => rfl
+    | false =>
+      have : eval σ (imp a bot) = true := imp_true.mpr (fun x => by rw [e] at x; exact (Bool.false_ne_true x).elim)
+      exact (bot_false σ (imp_true.mp h this)).elim
+  | andI Γ a b => intro σ _; exact imp_true.mpr (fun ha => imp_true.mpr (fun hb => and_true.mpr ⟨ha, hb⟩))
+  | andL Γ a b => intro σ _; exact imp_true.mpr (fun h => (and_true.mp h).1)
+  | andR Γ a b => intro σ _; exact imp_true.mpr (fun h => (and_true.mp h).2)
+  | orL Γ a b => intro σ _; exact imp_true.mpr (fun h => or_true.mpr (Or.inl h))
+  | orR Γ a b => intro σ _; exact imp_true.mpr (fun h => or_true.mpr (Or.inr h))
+  | orE Γ a b c =>
+    intro σ _
+    exact imp_true.mpr (fun f => imp_true.mpr (fun g => imp_true.mpr (fun h => by
+      cases or_true.mp h with
+      | inl ha => exact imp_true.mp f ha
+      | inr hb => exact imp_true.mp g hb)))
+  | mp _ _ ih1 ih2 => intro σ hσ; exact imp_true.mp (ih1 σ hσ) (ih2 σ hσ)
+
+/-- `⊢ a → a` from K and S. -/
+theorem hil_id (Γ : List Form) (a : Form) : Hil Γ (imp a a) :=
+  Hil.mp (Hil.mp (Hil.s Γ a (imp a a) a) (Hil.k Γ a (imp a a))) (Hil.k Γ a a)
+
+/-- **Deduction theorem**: `a, Γ ⊢ b` gives `Γ ⊢ a → b`. -/
+theorem deduction {Γ : List Form} {a b : Form} (h : Hil (a :: Γ) b) : Hil Γ (imp a b) := by
+  generalize e : a :: Γ = Δ at h
+  induction h with
+  | hyp m =>
+    rw [← e] at m
+    cases List.mem_cons.mp m with
+    | inl x => rw [x]; exact hil_id Γ a
+    | inr x => exact Hil.mp (Hil.k Γ _ a) (Hil.hyp x)
+  | k _ c d => exact Hil.mp (Hil.k Γ _ a) (Hil.k Γ c d)
+  | s _ c d f => exact Hil.mp (Hil.k Γ _ a) (Hil.s Γ c d f)
+  | dne _ c => exact Hil.mp (Hil.k Γ _ a) (Hil.dne Γ c)
+  | andI _ c d => exact Hil.mp (Hil.k Γ _ a) (Hil.andI Γ c d)
+  | andL _ c d => exact Hil.mp (Hil.k Γ _ a) (Hil.andL Γ c d)
+  | andR _ c d => exact Hil.mp (Hil.k Γ _ a) (Hil.andR Γ c d)
+  | orL _ c d => exact Hil.mp (Hil.k Γ _ a) (Hil.orL Γ c d)
+  | orR _ c d => exact Hil.mp (Hil.k Γ _ a) (Hil.orR Γ c d)
+  | orE _ c d f => exact Hil.mp (Hil.k Γ _ a) (Hil.orE Γ c d f)
+  | @mp _ c d _ _ ih1 ih2 => exact Hil.mp (Hil.mp (Hil.s Γ a c d) (ih1 e)) (ih2 e)
+
+/-! ## Natural deduction (NK) -/
+
+inductive ND : List Form → Form → Prop where
+  | hyp {Γ : List Form} {a : Form} : a ∈ Γ → ND Γ a
+  | impI {Γ : List Form} {a b : Form} : ND (a :: Γ) b → ND Γ (imp a b)
+  | impE {Γ : List Form} {a b : Form} : ND Γ (imp a b) → ND Γ a → ND Γ b
+  | andI {Γ : List Form} {a b : Form} : ND Γ a → ND Γ b → ND Γ (conj a b)
+  | andE1 {Γ : List Form} {a b : Form} : ND Γ (conj a b) → ND Γ a
+  | andE2 {Γ : List Form} {a b : Form} : ND Γ (conj a b) → ND Γ b
+  | orI1 {Γ : List Form} {a b : Form} : ND Γ a → ND Γ (disj a b)
+  | orI2 {Γ : List Form} {a b : Form} : ND Γ b → ND Γ (disj a b)
+  | orE {Γ : List Form} {a b c : Form} : ND Γ (disj a b) → ND (a :: Γ) c → ND (b :: Γ) c → ND Γ c
+  | botE {Γ : List Form} {a : Form} : ND Γ bot → ND Γ a
+  | raa {Γ : List Form} {a : Form} : ND (neg a :: Γ) bot → ND Γ a
+
+theorem entails_cons {σ : Nat → Bool} {a : Form} {Γ : List Form} (ha : eval σ a = true)
+    (hΓ : ∀ g, g ∈ Γ → eval σ g = true) : ∀ g, g ∈ a :: Γ → eval σ g = true := by
+  intro g m
+  cases List.mem_cons.mp m with
+  | inl x => rw [x]; exact ha
+  | inr x => exact hΓ g x
+
+/-- **Soundness of natural deduction.** -/
+theorem nd_sound {Γ : List Form} {a : Form} (h : ND Γ a) : Entails Γ a unfolding Entails := by
+  induction h with
+  | hyp m => intro σ hσ; exact hσ _ m
+  | impI _ ih => intro σ hσ; exact imp_true.mpr (fun ha => ih σ (entails_cons ha hσ))
+  | impE _ _ ih1 ih2 => intro σ hσ; exact imp_true.mp (ih1 σ hσ) (ih2 σ hσ)
+  | andI _ _ ih1 ih2 => intro σ hσ; exact and_true.mpr ⟨ih1 σ hσ, ih2 σ hσ⟩
+  | andE1 _ ih => intro σ hσ; exact (and_true.mp (ih σ hσ)).1
+  | andE2 _ ih => intro σ hσ; exact (and_true.mp (ih σ hσ)).2
+  | orI1 _ ih => intro σ hσ; exact or_true.mpr (Or.inl (ih σ hσ))
+  | orI2 _ ih => intro σ hσ; exact or_true.mpr (Or.inr (ih σ hσ))
+  | orE _ _ _ ih ih1 ih2 =>
+    intro σ hσ
+    cases or_true.mp (ih σ hσ) with
+    | inl x => exact ih1 σ (entails_cons x hσ)
+    | inr x => exact ih2 σ (entails_cons x hσ)
+  | botE _ ih => intro σ hσ; exact (bot_false σ (ih σ hσ)).elim
+  | @raa _ a _ ih =>
+    intro σ hσ
+    cases e : eval σ a with
+    | true => rfl
+    | false =>
+      have hn : eval σ (neg a) = true := by
+        rw [neg_eq]
+        exact imp_true.mpr (fun x => by rw [e] at x; exact (Bool.false_ne_true x).elim)
+      exact (bot_false σ (ih σ (entails_cons hn hσ))).elim
+
+/-! ## From Hilbert to natural deduction -/
+
+theorem sub_cons {Γ Δ : List Form} (a : Form) (h : ∀ x, x ∈ Γ → x ∈ Δ) : ∀ x, x ∈ a :: Γ → x ∈ a :: Δ := by
+  intro x m
+  cases List.mem_cons.mp m with
+  | inl e => rw [e]; exact List.mem_cons_self _ _
+  | inr k => exact List.mem_cons_of_mem _ (h x k)
+
+/-- **Weakening** for natural deduction. -/
+theorem nd_weaken {Γ : List Form} {a : Form} (h : ND Γ a) : ∀ Δ, (∀ x, x ∈ Γ → x ∈ Δ) → ND Δ a := by
+  induction h with
+  | hyp m => intro Δ hs; exact ND.hyp (hs _ m)
+  | @impI _ c _ _ ih => intro Δ hs; exact ND.impI (ih _ (sub_cons c hs))
+  | impE _ _ ih1 ih2 => intro Δ hs; exact ND.impE (ih1 Δ hs) (ih2 Δ hs)
+  | andI _ _ ih1 ih2 => intro Δ hs; exact ND.andI (ih1 Δ hs) (ih2 Δ hs)
+  | andE1 _ ih => intro Δ hs; exact ND.andE1 (ih Δ hs)
+  | andE2 _ ih => intro Δ hs; exact ND.andE2 (ih Δ hs)
+  | orI1 _ ih => intro Δ hs; exact ND.orI1 (ih Δ hs)
+  | orI2 _ ih => intro Δ hs; exact ND.orI2 (ih Δ hs)
+  | @orE _ c d _ _ _ _ ih ih1 ih2 => intro Δ hs; exact ND.orE (ih Δ hs) (ih1 _ (sub_cons c hs)) (ih2 _ (sub_cons d hs))
+  | botE _ ih => intro Δ hs; exact ND.botE (ih Δ hs)
+  | @raa _ c _ ih => intro Δ hs; exact ND.raa (ih _ (sub_cons (neg c) hs))
+
+theorem m0 {x : Form} {l : List Form} : x ∈ x :: l := List.mem_cons_self _ _
+theorem m1 {x y : Form} {l : List Form} : x ∈ y :: x :: l := List.mem_cons_of_mem _ (List.mem_cons_self _ _)
+theorem m2 {x y z : Form} {l : List Form} : x ∈ z :: y :: x :: l :=
+  List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_cons_self _ _))
+
+/-- **Every Hilbert derivation is a natural deduction.** -/
+theorem hil_to_nd {Γ : List Form} {a : Form} (h : Hil Γ a) : ND Γ a := by
+  induction h with
+  | hyp m => exact ND.hyp m
+  | k Γ a b => exact ND.impI (ND.impI (ND.hyp m1))
+  | s Γ a b c => exact ND.impI (ND.impI (ND.impI (ND.impE (ND.impE (ND.hyp m2) (ND.hyp m0))
+      (ND.impE (ND.hyp m1) (ND.hyp m0)))))
+  | dne Γ a =>
+    refine ND.impI (ND.raa ?_)
+    have e : neg (neg a) = imp (neg a) bot := neg_eq _
+    have hn : ND (neg a :: neg (neg a) :: Γ) (imp (neg a) bot) := by
+      rw [← e]
+      exact ND.hyp m1
+    exact ND.impE hn (ND.hyp m0)
+  | andI Γ a b => exact ND.impI (ND.impI (ND.andI (ND.hyp m1) (ND.hyp m0)))
+  | andL Γ a b => exact ND.impI (ND.andE1 (ND.hyp m0))
+  | andR Γ a b => exact ND.impI (ND.andE2 (ND.hyp m0))
+  | orL Γ a b => exact ND.impI (ND.orI1 (ND.hyp m0))
+  | orR Γ a b => exact ND.impI (ND.orI2 (ND.hyp m0))
+  | orE Γ a b c =>
+    exact ND.impI (ND.impI (ND.impI (ND.orE (ND.hyp m0) (ND.impE (ND.hyp (List.mem_cons_of_mem _ m2)) (ND.hyp m0))
+      (ND.impE (ND.hyp m2) (ND.hyp m0)))))
+  | mp _ _ ih1 ih2 => exact ND.impE ih1 ih2
+
+end Logic
+end Leecs

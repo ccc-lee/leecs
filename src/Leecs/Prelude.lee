@@ -2,7 +2,7 @@
 
 `DecidableEq Char`: Lee's core has none (doc/lee-requests.md #1). A `Char`
 is a structure around its code point, so equality reduces to `Nat` equality.
-List helpers: `dedup` (`mem_dedup`), `any_iff`, `optList` (`mem_optList`). -/
+List helpers: `dedup` (`mem_dedup`), `any_iff`, `all_iff`, `optList` (`mem_optList`). -/
 import Std.ListLemmas
 
 namespace Leecs
@@ -99,6 +99,28 @@ theorem any_iff {Q : Type} {p : Q → Bool} : (l : List Q) → (l.any p = true �
           exact (Bool.false_ne_true px).elim
         | inr m2 => exact ih.mpr ⟨x, m2, px⟩
     · exact ⟨fun _ => ⟨y, List.mem_cons_self y ys, hy⟩, fun _ => rfl⟩
+
+theorem all_iff {Q : Type} {p : Q → Bool} : (l : List Q) → (l.all p = true ↔ ∀ x, x ∈ l → p x = true)
+  | [] => by
+    rw [List.all]
+    exact ⟨fun _ x m => False.elim ((List.mem_nil_iff x).mp m), fun _ => rfl⟩
+  | y :: ys => by
+    have ih := all_iff (p := p) ys
+    rw [List.all]
+    cases hy : p y
+    · show false = true ↔ _
+      exact ⟨fun h => (Bool.false_ne_true h).elim, fun h => by
+        have := h y (List.mem_cons_self y ys)
+        rw [hy] at this
+        exact this⟩
+    · show ys.all p = true ↔ _
+      constructor
+      · intro h x m
+        cases List.mem_cons.mp m with
+        | inl e => rw [e]; exact hy
+        | inr m2 => exact ih.mp h x m2
+      · intro h
+        exact ih.mpr (fun x m => h x (List.mem_cons_of_mem y m))
 
 /-- An option as a list of at most one element. -/
 def optList {α : Type} : Option α → List α

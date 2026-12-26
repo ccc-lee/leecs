@@ -23,3 +23,5 @@ import Leecs.Computability.Mu
 import Leecs.Complexity.SAT
 import Leecs.Complexity.NP
 import Leecs.Complexity.Graph
+import Leecs.Logic.Prop
+import Leecs.Logic.LK

@@ -1,0 +1,496 @@
+/-! # Gentzen's sequent calculus LK (cut-free, G3 style)
+
+A sequent `Γ ⊢ Δ` is valid when every assignment making all of `Γ` true makes
+some formula of `Δ` true. The rules keep their principal formula (so
+contraction is built in) and pick it anywhere by membership.
+
+Proved:
+- `lk_sound`: derivable sequents are valid;
+- `srch_sound`, `srch_complete`: the proof search either builds a derivation
+  or returns a countermodel;
+- **`lk_complete`**: every valid sequent has a cut-free derivation;
+- **`cut_admissible`**: adding the cut rule proves nothing new (semantic cut
+  elimination). -/
+import Leecs.Logic.Prop
+
+namespace Leecs
+namespace Logic
+
+open Form
+
+inductive LK : List Form → List Form → Prop where
+  | ax {Γ Δ : List Form} {p : Nat} : var p ∈ Γ → var p ∈ Δ → LK Γ Δ
+  | botL {Γ Δ : List Form} : bot ∈ Γ → LK Γ Δ
+  | impL {Γ Δ : List Form} {a b : Form} : imp a b ∈ Γ → LK Γ (a :: Δ) → LK (b :: Γ) Δ → LK Γ Δ
+  | impR {Γ Δ : List Form} {a b : Form} : imp a b ∈ Δ → LK (a :: Γ) (b :: Δ) → LK Γ Δ
+  | andL {Γ Δ : List Form} {a b : Form} : conj a b ∈ Γ → LK (a :: b :: Γ) Δ → LK Γ Δ
+  | andR {Γ Δ : List Form} {a b : Form} : conj a b ∈ Δ → LK Γ (a :: Δ) → LK Γ (b :: Δ) → LK Γ Δ
+  | orL {Γ Δ : List Form} {a b : Form} : disj a b ∈ Γ → LK (a :: Γ) Δ → LK (b :: Γ) Δ → LK Γ Δ
+  | orR {Γ Δ : List Form} {a b : Form} : disj a b ∈ Δ → LK Γ (a :: b :: Δ) → LK Γ Δ
+
+def AllT (σ : Nat → Bool) (Γ : List Form) : Prop := ∀ g, g ∈ Γ → eval σ g = true
+def AllF (σ : Nat → Bool) (Δ : List Form) : Prop := ∀ d, d ∈ Δ → eval σ d = false
+
+/-- `Γ ⊢ Δ` is valid. -/
+def SValid (Γ Δ : List Form) : Prop := ∀ σ, AllT σ Γ → ∃ d, d ∈ Δ ∧ eval σ d = true
+
+theorem allT_cons {σ : Nat → Bool} {a : Form} {Γ : List Form} (ha : eval σ a = true) (h : AllT σ Γ) :
+    AllT σ (a :: Γ) unfolding AllT := by
+  intro g m
+  cases List.mem_cons.mp m with
+  | inl e => rw [e]; exact ha
+  | inr k => exact h g k
+
+/-- Either the head is true, or some later formula is. -/
+theorem some_cons {σ : Nat → Bool} {a : Form} {Δ : List Form} (h : ∃ d, d ∈ a :: Δ ∧ eval σ d = true) :
+    eval σ a = true ∨ ∃ d, d ∈ Δ ∧ eval σ d = true := by
+  obtain ⟨d, m, hd⟩ := h
+  cases List.mem_cons.mp m with
+  | inl e => rw [← e]; exact Or.inl hd
+  | inr k => exact Or.inr ⟨d, k, hd⟩
+
+/-- **Soundness of LK.** -/
+theorem lk_sound {Γ Δ : List Form} (h : LK Γ Δ) : SValid Γ Δ unfolding SValid AllT := by
+  induction h with
+  | @ax Γ Δ p m1 m2 => intro σ hσ; exact ⟨var p, m2, hσ _ m1⟩
+  | botL m => intro σ hσ; exact (bot_false σ (hσ _ m)).elim
+  | @impL Γ Δ a b m _ _ ih1 ih2 =>
+    intro σ hσ
+    cases some_cons (ih1 σ hσ) with
+    | inr x => exact x
+    | inl ha => exact ih2 σ (allT_cons (imp_true.mp (hσ _ m) ha) hσ)
+  | @impR Γ Δ a b m _ ih =>
+    intro σ hσ
+    cases e : eval σ a with
+    | false =>
+      exact ⟨imp a b, m, imp_true.mpr (fun x => by rw [e] at x; exact (Bool.false_ne_true x).elim)⟩
+    | true =>
+      cases some_cons (ih σ (allT_cons e hσ)) with
+      | inl hb => exact ⟨imp a b, m, imp_true.mpr (fun _ => hb)⟩
+      | inr x => exact x
+  | @andL Γ Δ a b m _ ih =>
+    intro σ hσ
+    have k := and_true.mp (hσ _ m)
+    exact ih σ (allT_cons k.1 (allT_cons k.2 hσ))
+  | @andR Γ Δ a b m _ _ ih1 ih2 =>
+    intro σ hσ
+    cases some_cons (ih1 σ hσ) with
+    | inr x => exact x
+    | inl ha =>
+      cases some_cons (ih2 σ hσ) with
+      | inr x => exact x
+      | inl hb => exact ⟨conj a b, m, and_true.mpr ⟨ha, hb⟩⟩
+  | @orL Γ Δ a b m _ _ ih1 ih2 =>
+    intro σ hσ
+    cases or_true.mp (hσ _ m) with
+    | inl ha => exact ih1 σ (allT_cons ha hσ)
+    | inr hb => exact ih2 σ (allT_cons hb hσ)
+  | @orR Γ Δ a b m _ ih =>
+    intro σ hσ
+    cases some_cons (ih σ hσ) with
+    | inl ha => exact ⟨disj a b, m, or_true.mpr (Or.inl ha)⟩
+    | inr x =>
+      cases some_cons x with
+      | inl hb => exact ⟨disj a b, m, or_true.mpr (Or.inr hb)⟩
+      | inr y => exact y
+
+/-- **Weakening** (and any reordering) is admissible. -/
+theorem lk_mono {Γ Δ : List Form} (h : LK Γ Δ) : ∀ Γ' Δ', (∀ x, x ∈ Γ → x ∈ Γ') → (∀ x, x ∈ Δ → x ∈ Δ') → LK Γ' Δ' := by
+  induction h with
+  | ax m1 m2 => intro Γ' Δ' h1 h2; exact LK.ax (h1 _ m1) (h2 _ m2)
+  | botL m => intro Γ' Δ' h1 _; exact LK.botL (h1 _ m)
+  | @impL _ _ a b m _ _ ih1 ih2 =>
+    intro Γ' Δ' h1 h2
+    exact LK.impL (h1 _ m) (ih1 Γ' (a :: Δ') h1 (sub_cons a h2)) (ih2 (b :: Γ') Δ' (sub_cons b h1) h2)
+  | @impR _ _ a b m _ ih =>
+    intro Γ' Δ' h1 h2
+    exact LK.impR (h2 _ m) (ih (a :: Γ') (b :: Δ') (sub_cons a h1) (sub_cons b h2))
+  | @andL _ _ a b m _ ih =>
+    intro Γ' Δ' h1 h2
+    exact LK.andL (h1 _ m) (ih (a :: b :: Γ') Δ' (sub_cons a (sub_cons b h1)) h2)
+  | @andR _ _ a b m _ _ ih1 ih2 =>
+    intro Γ' Δ' h1 h2
+    exact LK.andR (h2 _ m) (ih1 Γ' (a :: Δ') h1 (sub_cons a h2)) (ih2 Γ' (b :: Δ') h1 (sub_cons b h2))
+  | @orL _ _ a b m _ _ ih1 ih2 =>
+    intro Γ' Δ' h1 h2
+    exact LK.orL (h1 _ m) (ih1 (a :: Γ') Δ' (sub_cons a h1) h2) (ih2 (b :: Γ') Δ' (sub_cons b h1) h2)
+  | @orR _ _ a b m _ ih =>
+    intro Γ' Δ' h1 h2
+    exact LK.orR (h2 _ m) (ih Γ' (a :: b :: Δ') h1 (sub_cons a (sub_cons b h2)))
+
+/-! ## Proof search -/
+
+def memN (p : Nat) : List Nat → Bool
+  | [] => false
+  | q :: l => if p = q then true else memN p l
+
+def meets (A B : List Nat) : Bool := A.any (fun p => memN p B)
+
+theorem meets_eq (A B : List Nat) : meets A B = A.any (fun p => memN p B) unfolding meets := rfl
+
+def srch : Nat → List Nat → List Nat → List Form → List Form → Bool
+  | 0, _, _, _, _ => false
+  | n + 1, A, B, g :: Γ, Δ => match g with
+    | var p => srch n (p :: A) B Γ Δ
+    | bot => true
+    | imp a b => SAT.band (srch n A B Γ (a :: Δ)) (srch n A B (b :: Γ) Δ)
+    | conj a b => srch n A B (a :: b :: Γ) Δ
+    | disj a b => SAT.band (srch n A B (a :: Γ) Δ) (srch n A B (b :: Γ) Δ)
+  | n + 1, A, B, [], d :: Δ => match d with
+    | var p => srch n A (p :: B) [] Δ
+    | bot => srch n A B [] Δ
+    | imp a b => srch n A B [a] (b :: Δ)
+    | conj a b => SAT.band (srch n A B [] (a :: Δ)) (srch n A B [] (b :: Δ))
+    | disj a b => srch n A B [] (a :: b :: Δ)
+  | _ + 1, A, B, [], [] => meets A B
+
+section Eqns
+variable (n : Nat) (A B : List Nat) (Γ Δ : List Form) (a b : Form) (p : Nat)
+theorem srch_zero : srch 0 A B Γ Δ = false unfolding srch := rfl
+theorem srch_lvar : srch (n + 1) A B (var p :: Γ) Δ = srch n (p :: A) B Γ Δ unfolding srch := rfl
+theorem srch_lbot : srch (n + 1) A B (bot :: Γ) Δ = true unfolding srch := rfl
+theorem srch_limp : srch (n + 1) A B (imp a b :: Γ) Δ = SAT.band (srch n A B Γ (a :: Δ)) (srch n A B (b :: Γ) Δ)
+  unfolding srch := rfl
+theorem srch_land : srch (n + 1) A B (conj a b :: Γ) Δ = srch n A B (a :: b :: Γ) Δ unfolding srch := rfl
+theorem srch_lor : srch (n + 1) A B (disj a b :: Γ) Δ = SAT.band (srch n A B (a :: Γ) Δ) (srch n A B (b :: Γ) Δ)
+  unfolding srch := rfl
+theorem srch_rvar : srch (n + 1) A B [] (var p :: Δ) = srch n A (p :: B) [] Δ unfolding srch := rfl
+theorem srch_rbot : srch (n + 1) A B [] (bot :: Δ) = srch n A B [] Δ unfolding srch := rfl
+theorem srch_rimp : srch (n + 1) A B [] (imp a b :: Δ) = srch n A B [a] (b :: Δ) unfolding srch := rfl
+theorem srch_rand : srch (n + 1) A B [] (conj a b :: Δ) = SAT.band (srch n A B [] (a :: Δ)) (srch n A B [] (b :: Δ))
+  unfolding srch := rfl
+theorem srch_ror : srch (n + 1) A B [] (disj a b :: Δ) = srch n A B [] (a :: b :: Δ) unfolding srch := rfl
+theorem srch_leaf : srch (n + 1) A B [] [] = meets A B unfolding srch := rfl
+end Eqns
+
+def atoms : List Nat → List Form
+  | [] => []
+  | p :: A => var p :: atoms A
+
+theorem atoms_nil : atoms [] = [] := by rw [atoms]
+theorem atoms_cons (p : Nat) (A : List Nat) : atoms (p :: A) = var p :: atoms A := by rw [atoms]
+
+theorem mem_atoms {p : Nat} : {A : List Nat} → p ∈ A → var p ∈ atoms A
+  | [], h => False.elim ((List.mem_nil_iff p).mp h)
+  | q :: A, h => by
+    rw [atoms_cons]
+    cases List.mem_cons.mp h with
+    | inl e => rw [e]; exact List.mem_cons_self _ _
+    | inr k => exact List.mem_cons_of_mem _ (mem_atoms k)
+
+theorem memN_iff (p : Nat) : (l : List Nat) → (memN p l = true ↔ p ∈ l)
+  | [] => by
+    rw [memN]
+    exact ⟨fun e => (Bool.false_ne_true e).elim, fun m => False.elim ((List.mem_nil_iff p).mp m)⟩
+  | q :: l => by
+    rw [memN]
+    by_cases e : p = q
+    · rw [if_pos e, e]
+      exact ⟨fun _ => List.mem_cons_self _ _, fun _ => rfl⟩
+    · rw [if_neg e]
+      constructor
+      · intro h
+        exact List.mem_cons_of_mem _ ((memN_iff p l).mp h)
+      · intro m
+        cases List.mem_cons.mp m with
+        | inl x => exact (e x).elim
+        | inr x => exact (memN_iff p l).mpr x
+
+theorem band_true_split {x y : Bool} (h : SAT.band x y = true) : x = true ∧ y = true := (band_true_iff x y).mp h
+
+/-- A tiny tactic-free helper for the membership side conditions. -/
+theorem sub_append_l {Γ As : List Form} (x : Form) (m : x ∈ Γ ++ As) (g : Form) : x ∈ g :: Γ ++ As := by
+  rw [List.cons_append]
+  exact List.mem_cons_of_mem _ m
+
+/-- **The search builds derivations.** -/
+theorem srch_sound : (n : Nat) → (A B : List Nat) → (Γ Δ : List Form) → srch n A B Γ Δ = true →
+    LK (Γ ++ atoms A) (Δ ++ atoms B)
+  | 0, A, B, Γ, Δ, h => by rw [srch_zero] at h; exact (Bool.false_ne_true h).elim
+  | n + 1, A, B, g :: Γ, Δ, h => by
+    cases g with
+    | var p =>
+      rw [srch_lvar] at h
+      have ih := srch_sound n (p :: A) B Γ Δ h
+      rw [atoms_cons] at ih
+      refine lk_mono ih _ _ (fun x m => ?_) (fun x m => m)
+      rw [List.cons_append]
+      cases List.mem_append.mp m with
+      | inl k => exact List.mem_cons_of_mem _ (List.mem_append.mpr (Or.inl k))
+      | inr k =>
+        cases List.mem_cons.mp k with
+        | inl e => rw [e]; exact List.mem_cons_self _ _
+        | inr k2 => exact List.mem_cons_of_mem _ (List.mem_append.mpr (Or.inr k2))
+    | bot =>
+      rw [List.cons_append]
+      exact LK.botL (List.mem_cons_self _ _)
+    | imp a b =>
+      rw [srch_limp] at h
+      have k := band_true_split h
+      have ih1 := srch_sound n A B Γ (a :: Δ) k.1
+      have ih2 := srch_sound n A B (b :: Γ) Δ k.2
+      rw [List.cons_append] at ih1 ih2
+      rw [List.cons_append]
+      exact LK.impL (List.mem_cons_self _ _)
+        (lk_mono ih1 _ _ (fun x m => List.mem_cons_of_mem _ m) (fun x m => m))
+        (lk_mono ih2 _ _ (sub_cons b (fun x m => List.mem_cons_of_mem _ m)) (fun x m => m))
+    | conj a b =>
+      rw [srch_land] at h
+      have ih := srch_sound n A B (a :: b :: Γ) Δ h
+      rw [List.cons_append, List.cons_append] at ih
+      rw [List.cons_append]
+      exact LK.andL (List.mem_cons_self _ _)
+        (lk_mono ih _ _ (sub_cons a (sub_cons b (fun x m => List.mem_cons_of_mem _ m))) (fun x m => m))
+    | disj a b =>
+      rw [srch_lor] at h
+      have k := band_true_split h
+      have ih1 := srch_sound n A B (a :: Γ) Δ k.1
+      have ih2 := srch_sound n A B (b :: Γ) Δ k.2
+      rw [List.cons_append] at ih1 ih2
+      rw [List.cons_append]
+      exact LK.orL (List.mem_cons_self _ _)
+        (lk_mono ih1 _ _ (sub_cons a (fun x m => List.mem_cons_of_mem _ m)) (fun x m => m))
+        (lk_mono ih2 _ _ (sub_cons b (fun x m => List.mem_cons_of_mem _ m)) (fun x m => m))
+  | n + 1, A, B, [], d :: Δ, h => by
+    cases d with
+    | var p =>
+      rw [srch_rvar] at h
+      have ih := srch_sound n A (p :: B) [] Δ h
+      rw [atoms_cons] at ih
+      refine lk_mono ih _ _ (fun x m => m) (fun x m => ?_)
+      rw [List.cons_append]
+      cases List.mem_append.mp m with
+      | inl k => exact List.mem_cons_of_mem _ (List.mem_append.mpr (Or.inl k))
+      | inr k =>
+        cases List.mem_cons.mp k with
+        | inl e => rw [e]; exact List.mem_cons_self _ _
+        | inr k2 => exact List.mem_cons_of_mem _ (List.mem_append.mpr (Or.inr k2))
+    | bot =>
+      rw [srch_rbot] at h
+      exact lk_mono (srch_sound n A B [] Δ h) _ _ (fun x m => m) (fun x m => by
+        rw [List.cons_append]; exact List.mem_cons_of_mem _ m)
+    | imp a b =>
+      rw [srch_rimp] at h
+      have ih := srch_sound n A B [a] (b :: Δ) h
+      rw [List.cons_append, List.cons_append] at ih
+      rw [List.cons_append]
+      exact LK.impR (List.mem_cons_self _ _)
+        (lk_mono ih _ _ (fun x m => m) (sub_cons b (fun x m => List.mem_cons_of_mem _ m)))
+    | conj a b =>
+      rw [srch_rand] at h
+      have k := band_true_split h
+      have ih1 := srch_sound n A B [] (a :: Δ) k.1
+      have ih2 := srch_sound n A B [] (b :: Δ) k.2
+      rw [List.cons_append] at ih1 ih2
+      rw [List.cons_append]
+      exact LK.andR (List.mem_cons_self _ _)
+        (lk_mono ih1 _ _ (fun x m => m) (sub_cons a (fun x m => List.mem_cons_of_mem _ m)))
+        (lk_mono ih2 _ _ (fun x m => m) (sub_cons b (fun x m => List.mem_cons_of_mem _ m)))
+    | disj a b =>
+      rw [srch_ror] at h
+      have ih := srch_sound n A B [] (a :: b :: Δ) h
+      rw [List.cons_append, List.cons_append] at ih
+      rw [List.cons_append]
+      exact LK.orR (List.mem_cons_self _ _)
+        (lk_mono ih _ _ (fun x m => m) (sub_cons a (sub_cons b (fun x m => List.mem_cons_of_mem _ m))))
+  | n + 1, A, B, [], [], h => by
+    rw [srch_leaf, meets_eq] at h
+    have h' : A.any (fun p => memN p B) = true := h
+    obtain ⟨p, m, hp⟩ := (any_iff A).mp h'
+    rw [List.nil_append, List.nil_append]
+    exact LK.ax (mem_atoms m) (mem_atoms ((memN_iff p B).mp hp))
+
+/-! ## Countermodels -/
+
+def fsize : Form → Nat
+  | var _ => 1
+  | bot => 1
+  | imp a b => fsize a + fsize b + 1
+  | conj a b => fsize a + fsize b + 1
+  | disj a b => fsize a + fsize b + 1
+
+def lsize : List Form → Nat
+  | [] => 0
+  | a :: l => fsize a + lsize l
+
+/-- A countermodel to `Γ, A ⊢ Δ, B`. -/
+def Counter (A B : List Nat) (Γ Δ : List Form) : Prop :=
+  ∃ σ : Nat → Bool, (∀ p, p ∈ A → σ p = true) ∧ (∀ p, p ∈ B → σ p = false) ∧ AllT σ Γ ∧ AllF σ Δ
+
+theorem band_false_split {x y : Bool} (h : SAT.band x y = false) : x = false ∨ y = false := by
+  cases x with
+  | false => exact Or.inl rfl
+  | true => rw [SAT.band_true] at h; exact Or.inr h
+
+theorem not_true_false {b : Bool} (h : b = false) : ¬ b = true := by
+  rw [h]
+  exact Bool.false_ne_true
+
+theorem allT_of_cons {σ : Nat → Bool} {a : Form} {Γ : List Form} (h : AllT σ (a :: Γ)) :
+    eval σ a = true ∧ AllT σ Γ unfolding AllT :=
+  ⟨h a (List.mem_cons_self _ _), fun g m => h g (List.mem_cons_of_mem _ m)⟩
+
+theorem allF_of_cons {σ : Nat → Bool} {a : Form} {Δ : List Form} (h : AllF σ (a :: Δ)) :
+    eval σ a = false ∧ AllF σ Δ unfolding AllF :=
+  ⟨h a (List.mem_cons_self _ _), fun g m => h g (List.mem_cons_of_mem _ m)⟩
+
+theorem allF_cons {σ : Nat → Bool} {a : Form} {Δ : List Form} (ha : eval σ a = false) (h : AllF σ Δ) :
+    AllF σ (a :: Δ) unfolding AllF := by
+  intro g m
+  cases List.mem_cons.mp m with
+  | inl e => rw [e]; exact ha
+  | inr k => exact h g k
+
+theorem allT_nil (σ : Nat → Bool) : AllT σ [] unfolding AllT := fun g m => False.elim ((List.mem_nil_iff g).mp m)
+theorem allF_nil (σ : Nat → Bool) : AllF σ [] unfolding AllF := fun g m => False.elim ((List.mem_nil_iff g).mp m)
+
+theorem false_of_not_true {b : Bool} (h : ¬ b = true) : b = false := not_true h
+
+/-- **The search finds countermodels**: with enough fuel, failure means a countermodel. -/
+theorem srch_complete : (n : Nat) → (A B : List Nat) → (Γ Δ : List Form) → lsize Γ + lsize Δ < n →
+    srch n A B Γ Δ = false → Counter A B Γ Δ
+    unfolding Counter
+  | 0, _, _, _, _, hs, _ => by omega
+  | n + 1, A, B, g :: Γ, Δ, hs, h => by
+    rw [lsize] at hs
+    cases g with
+    | var p =>
+      rw [srch_lvar] at h
+      rw [fsize] at hs
+      obtain ⟨σ, hA, hB, hΓ, hΔ⟩ := srch_complete n (p :: A) B Γ Δ (by omega) h
+      exact ⟨σ, fun q m => hA q (List.mem_cons_of_mem _ m), hB,
+        allT_cons (by rw [eval_var]; exact hA p (List.mem_cons_self _ _)) hΓ, hΔ⟩
+    | bot => rw [srch_lbot] at h; exact (Bool.false_ne_true h.symm).elim
+    | imp a b =>
+      rw [srch_limp] at h
+      rw [fsize] at hs
+      cases band_false_split h with
+      | inl h1 =>
+        obtain ⟨σ, hA, hB, hΓ, hΔ⟩ := srch_complete n A B Γ (a :: Δ) (by rw [lsize]; omega) h1
+        have k := allF_of_cons hΔ
+        exact ⟨σ, hA, hB, allT_cons (imp_true.mpr (fun x => (not_true_false k.1 x).elim)) hΓ, k.2⟩
+      | inr h2 =>
+        obtain ⟨σ, hA, hB, hΓ, hΔ⟩ := srch_complete n A B (b :: Γ) Δ (by rw [lsize]; omega) h2
+        have k := allT_of_cons hΓ
+        exact ⟨σ, hA, hB, allT_cons (imp_true.mpr (fun _ => k.1)) k.2, hΔ⟩
+    | conj a b =>
+      rw [srch_land] at h
+      rw [fsize] at hs
+      obtain ⟨σ, hA, hB, hΓ, hΔ⟩ := srch_complete n A B (a :: b :: Γ) Δ (by rw [lsize, lsize]; omega) h
+      have k1 := allT_of_cons hΓ
+      have k2 := allT_of_cons k1.2
+      exact ⟨σ, hA, hB, allT_cons (and_true.mpr ⟨k1.1, k2.1⟩) k2.2, hΔ⟩
+    | disj a b =>
+      rw [srch_lor] at h
+      rw [fsize] at hs
+      cases band_false_split h with
+      | inl h1 =>
+        obtain ⟨σ, hA, hB, hΓ, hΔ⟩ := srch_complete n A B (a :: Γ) Δ (by rw [lsize]; omega) h1
+        have k := allT_of_cons hΓ
+        exact ⟨σ, hA, hB, allT_cons (or_true.mpr (Or.inl k.1)) k.2, hΔ⟩
+      | inr h2 =>
+        obtain ⟨σ, hA, hB, hΓ, hΔ⟩ := srch_complete n A B (b :: Γ) Δ (by rw [lsize]; omega) h2
+        have k := allT_of_cons hΓ
+        exact ⟨σ, hA, hB, allT_cons (or_true.mpr (Or.inr k.1)) k.2, hΔ⟩
+  | n + 1, A, B, [], d :: Δ, hs, h => by
+    rw [lsize, lsize] at hs
+    cases d with
+    | var p =>
+      rw [srch_rvar] at h
+      rw [fsize] at hs
+      obtain ⟨σ, hA, hB, hΓ, hΔ⟩ := srch_complete n A (p :: B) [] Δ (by rw [lsize]; omega) h
+      exact ⟨σ, hA, fun q m => hB q (List.mem_cons_of_mem _ m), hΓ,
+        allF_cons (by rw [eval_var]; exact hB p (List.mem_cons_self _ _)) hΔ⟩
+    | bot =>
+      rw [srch_rbot] at h
+      rw [fsize] at hs
+      obtain ⟨σ, hA, hB, hΓ, hΔ⟩ := srch_complete n A B [] Δ (by rw [lsize]; omega) h
+      exact ⟨σ, hA, hB, hΓ, allF_cons (eval_bot σ) hΔ⟩
+    | imp a b =>
+      rw [srch_rimp] at h
+      rw [fsize] at hs
+      obtain ⟨σ, hA, hB, hΓ, hΔ⟩ := srch_complete n A B [a] (b :: Δ) (by rw [lsize, lsize, lsize]; omega) h
+      have ka := allT_of_cons hΓ
+      have kb := allF_of_cons hΔ
+      exact ⟨σ, hA, hB, allT_nil σ, allF_cons (false_of_not_true (fun x =>
+        not_true_false kb.1 (imp_true.mp x ka.1))) kb.2⟩
+    | conj a b =>
+      rw [srch_rand] at h
+      rw [fsize] at hs
+      cases band_false_split h with
+      | inl h1 =>
+        obtain ⟨σ, hA, hB, hΓ, hΔ⟩ := srch_complete n A B [] (a :: Δ) (by rw [lsize, lsize]; omega) h1
+        have k := allF_of_cons hΔ
+        exact ⟨σ, hA, hB, hΓ, allF_cons (false_of_not_true (fun x =>
+          not_true_false k.1 (and_true.mp x).1)) k.2⟩
+      | inr h2 =>
+        obtain ⟨σ, hA, hB, hΓ, hΔ⟩ := srch_complete n A B [] (b :: Δ) (by rw [lsize, lsize]; omega) h2
+        have k := allF_of_cons hΔ
+        exact ⟨σ, hA, hB, hΓ, allF_cons (false_of_not_true (fun x =>
+          not_true_false k.1 (and_true.mp x).2)) k.2⟩
+    | disj a b =>
+      rw [srch_ror] at h
+      rw [fsize] at hs
+      obtain ⟨σ, hA, hB, hΓ, hΔ⟩ := srch_complete n A B [] (a :: b :: Δ) (by rw [lsize, lsize, lsize]; omega) h
+      have k1 := allF_of_cons hΔ
+      have k2 := allF_of_cons k1.2
+      exact ⟨σ, hA, hB, hΓ, allF_cons (false_of_not_true (fun x => by
+        cases or_true.mp x with
+        | inl y => exact not_true_false k1.1 y
+        | inr y => exact not_true_false k2.1 y)) k2.2⟩
+  | n + 1, A, B, [], [], _, h => by
+    rw [srch_leaf, meets_eq] at h
+    refine ⟨fun p => memN p A, fun p m => (memN_iff p A).mpr m, fun p m => ?_, allT_nil _, allF_nil _⟩
+    apply false_of_not_true
+    intro hp
+    have : A.any (fun p => memN p B) = true := (any_iff A).mpr ⟨p, (memN_iff p A).mp hp, (memN_iff p B).mpr m⟩
+    rw [h] at this
+    exact Bool.false_ne_true this
+
+/-- **Completeness of cut-free LK.** -/
+theorem lk_complete {Γ Δ : List Form} (h : SValid Γ Δ) : LK Γ Δ unfolding SValid Counter AllF := by
+  cases e : srch (lsize Γ + lsize Δ + 1) [] [] Γ Δ with
+  | true =>
+    have d := srch_sound _ [] [] Γ Δ e
+    rw [atoms_nil, List.append_nil, List.append_nil] at d
+    exact d
+  | false =>
+    obtain ⟨σ, _, _, hΓ, hΔ⟩ := srch_complete _ [] [] Γ Δ (by omega) e
+    obtain ⟨d, m, hd⟩ := h σ hΓ
+    have := hΔ d m
+    rw [hd] at this
+    exact (Bool.false_ne_true this.symm).elim
+
+/-- LK with the cut rule. -/
+inductive LKc : List Form → List Form → Prop where
+  | base {Γ Δ : List Form} : LK Γ Δ → LKc Γ Δ
+  | cut {Γ Δ : List Form} (c : Form) : LKc Γ (c :: Δ) → LKc (c :: Γ) Δ → LKc Γ Δ
+
+theorem lkc_sound {Γ Δ : List Form} (h : LKc Γ Δ) : SValid Γ Δ unfolding SValid := by
+  induction h with
+  | base d => exact lk_sound d
+  | cut c _ _ ih1 ih2 =>
+    intro σ hσ
+    cases some_cons (ih1 σ hσ) with
+    | inr x => exact x
+    | inl hc => exact ih2 σ (allT_cons hc hσ)
+
+/-- **Cut is admissible**: whatever LK proves with cut, it proves without. -/
+theorem cut_admissible {Γ Δ : List Form} (h : LKc Γ Δ) : LK Γ Δ := lk_complete (lkc_sound h)
+
+/-- A formula is valid iff `⊢ a` has a cut-free derivation. -/
+theorem valid_iff_lk (a : Form) : Valid a ↔ LK [] [a] unfolding Valid SValid := by
+  constructor
+  · intro h
+    exact lk_complete (fun σ _ => ⟨a, List.mem_cons_self _ _, h σ⟩)
+  · intro d σ
+    obtain ⟨x, m, hx⟩ := lk_sound d σ (allT_nil σ)
+    cases List.mem_cons.mp m with
+    | inl e => rw [← e]; exact hx
+    | inr k => exact False.elim ((List.mem_nil_iff x).mp k)
+
+/-- The decision procedure: run the search. -/
+def prove (a : Form) : Bool := srch (fsize a + 1) [] [] [] [a]
+
+end Logic
+end Leecs

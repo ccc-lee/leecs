@@ -45,3 +45,5 @@ before writing `.lee` files: Lee looks like Lean 4 but is not Lean. Never edit t
 - `open SAT` inside `namespace Leecs.X` does not find `Leecs.SAT`: write `open Leecs.SAT`.
 - `rw [if_neg (fun e => Bool.false_ne_true e)]` may fail to elaborate: use a named `ff_ne : ¬ (false = true)`.
 - A `def … : Prop` (e.g. `InP`, `Verifier.Accepts`) must be listed in `unfolding` before `obtain`/`⟨…⟩` can see its shape.
+- `and`/`or` as constructor names clash with the Bool functions in patterns and terms: use `conj`/`disj`.
+- `(l : List α) → P l ↔ Q l` does not parse as a theorem type: parenthesize `(P l ↔ Q l)`.

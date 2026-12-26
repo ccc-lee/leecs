@@ -40,7 +40,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.7 | M3f 圖靈機與 LBA：單帶 TM 模擬器、aⁿbⁿcⁿ／ww 判定器、二進位加一、忙碌海狸；**通用圖靈機（UTM）** | ✅ |
 | v0.8 | M3g 可計算性：停機問題不可判定（對角化證明）、λ 演算、Church 1936（λ-可定義、正規形問題不可判定、Church 論題）、μ-遞迴 | ✅ |
 | v0.9 | M3h 複雜度類別 P、NP、coNP、P vs NP；SAT 與 NP-complete：CNF、DPLL（可靠＋完備）、證書驗證器、歸約 3-SAT／團／獨立集／頂點覆蓋／子集和、Cook–Levin 陳述 | ✅ |
-| v0.10 | M4a 命題（布林）邏輯：語法、真值表語意、Hilbert 系統、自然演繹、Gentzen 相繼式（LK），可靠性與完備性 | ⬜ |
+| v0.10 | M4a 命題（布林）邏輯：語法、真值表語意、Hilbert 系統、自然演繹、Gentzen 相繼式（LK），可靠性與完備性 | ✅ |
 | v0.11 | M4b 自動證明（命題）：NNF/CNF/Tseitin、resolution＋反證法（可靠＋完備）、DPLL、tableau | ⬜ |
 | v0.12 | M4c 一階邏輯：項、公式、結構與語意、代換、Hilbert／自然演繹／LK、可靠性；Skolem 化、合一（unification）、一階 resolution、Herbrand | ⬜ |
 | v0.13 | M4d 高階邏輯與型別論：簡單型別 λ 演算為基礎的 HOL、Curry–Howard、STLC 型別安全（移植 Ct） | ⬜ |
@@ -242,6 +242,12 @@ Gödel 編號 `encode`／`decode`（**`decode_encode`**）、一元位元編碼�
 主要定理是**可靠性**（可推導 → 為真）與**完備性**（為真 → 可推導），證明器另證「找到的證明是對的」。
 
 ### M4a 命題邏輯（`Leecs.Logic.Prop`）
+
+已完成（v0.10）：`Logic.Prop`：公式（`conj`／`disj` 因 `and`／`or` 是 Lee 的布林函式名）、語意、真值表
+**`taut_iff`**；Hilbert 系統 **`hil_sound`**、**`deduction`**（演繹定理）；自然演繹 NK **`nd_sound`**、
+**`nd_weaken`**、**`hil_to_nd`**。`Logic.LK`：G3 式 LK、**`lk_sound`**、證明搜尋 **`srch_sound`**／
+**`srch_complete`**（失敗即給反模型）、**`lk_complete`**（無 cut 的 LK 完備）、**`cut_admissible`**（語意版 cut 消去）、
+**`valid_iff_lk`**。這也是命題邏輯的**哥德爾完備定理**（v0.15 會再整理）。
 - 公式 `var n | ⊥ | ¬ | ∧ | ∨ | →`，指派 `Nat → Bool`，`eval`，真值表判定 tautology（窮舉，證明正確）。
 - **Hilbert 系統**：公理 K、S、`(¬B → ¬A) → (A → B)` 與 modus ponens；演繹定理（deduction theorem）證明；可靠性。
 - **自然演繹**（Gentzen 的 NJ／NK）：引入／消去規則的歸納定義；可靠性。

@@ -1,0 +1,35 @@
+-- Propositional logic: truth tables, LK proof search, Hilbert and natural deduction.
+import Leecs.Logic.LK
+
+open Leecs Leecs.Logic Leecs.Logic.Form
+
+def p : Form := var 0
+def q : Form := var 1
+def r : Form := var 2
+
+def peirce : Form := imp (imp (imp p q) p) p
+def lem : Form := disj p (neg p)
+def distrib : Form := imp (conj p (disj q r)) (disj (conj p q) (conj p r))
+def notTaut : Form := imp (imp p q) (imp q p)
+def contra : Form := imp (imp (neg q) (neg p)) (imp p q)
+
+def forms : List (String × Form) :=
+  [("peirce", peirce), ("lem", lem), ("distrib", distrib), ("converse", notTaut), ("contra", contra)]
+
+/-- Hilbert: `⊢ p → p` from K and S; natural deduction: `⊢ (p ∧ q) → (q ∧ p)`. -/
+example : Hil [] (imp p p) := hil_id [] p
+example : ND [] (imp (conj p q) (conj q p)) := ND.impI (ND.andI (ND.andE2 (ND.hyp m0)) (ND.andE1 (ND.hyp m0)))
+example (a : Form) : Valid a ↔ LK [] [a] := valid_iff_lk a
+example (Γ Δ : List Form) (h : LKc Γ Δ) : LK Γ Δ := cut_admissible h
+
+def lines : List String :=
+  forms.map (fun x => s!"{x.1} taut={taut x.2} lk={prove x.2}")
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: peirce taut=true lk=true
+-- expect: lem taut=true lk=true
+-- expect: distrib taut=true lk=true
+-- expect: converse taut=false lk=false
+-- expect: contra taut=true lk=true

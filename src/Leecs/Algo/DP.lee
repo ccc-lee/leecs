@@ -1,0 +1,337 @@
+/-! # Dynamic programming
+
+Two classic problems, each given first by its recursive definition (the
+*specification*) and then by a bottom-up table computed in polynomial time.
+
+**0/1 knapsack** (items are `(weight, value)`; a choice is a subsequence):
+- `ks_opt`: no choice within the capacity is worth more than `ks is c`;
+- `ks_ach`: some choice within the capacity is worth exactly `ks is c`;
+- `knap_eq`: the table `knap C is` equals `ks is C`.
+
+**Longest common subsequence**:
+- `lcs_sub`: `lcs a b` is a subsequence of both;
+- `lcs_opt`: every common subsequence is at most as long;
+- `lcsLen_eq`: the row-by-row table gives its length. -/
+import Std.Arith
+import Std.List
+
+namespace Leecs
+namespace DP
+
+def mx (a b : Nat) : Nat := if a ≤ b then b else a
+
+theorem mx_eq (a b : Nat) : mx a b = if a ≤ b then b else a unfolding mx := rfl
+
+theorem mx_l (a b : Nat) : a ≤ mx a b := by
+  rw [mx_eq]
+  by_cases h : a ≤ b
+  · rw [if_pos h]; exact h
+  · rw [if_neg h]; omega
+
+theorem mx_r (a b : Nat) : b ≤ mx a b := by
+  rw [mx_eq]
+  by_cases h : a ≤ b
+  · rw [if_pos h]; omega
+  · rw [if_neg h]; omega
+
+/-- `s` is a subsequence of `l`. -/
+inductive Sub {α : Type} : List α → List α → Prop where
+  | nil (l : List α) : Sub [] l
+  | skip (x : α) {s l : List α} : Sub s l → Sub s (x :: l)
+  | take (x : α) {s l : List α} : Sub s l → Sub (x :: s) (x :: l)
+
+theorem sub_nil {α : Type} (s : List α) (h : Sub s []) : s = [] := by
+  cases h
+  rfl
+
+/-! ## 0/1 knapsack -/
+
+abbrev Item := Nat × Nat
+
+def wt : List Item → Nat
+  | [] => 0
+  | it :: s => it.1 + wt s
+
+def val : List Item → Nat
+  | [] => 0
+  | it :: s => it.2 + val s
+
+/-- Best value with capacity `c` (the specification). -/
+def ks : List Item → Nat → Nat
+  | [], _ => 0
+  | it :: is, c => if it.1 ≤ c then mx (ks is c) (it.2 + ks is (c - it.1)) else ks is c
+
+theorem ks_nil (c : Nat) : ks [] c = 0 := by rw [ks]
+theorem ks_cons (it : Item) (is : List Item) (c : Nat) :
+    ks (it :: is) c = if it.1 ≤ c then mx (ks is c) (it.2 + ks is (c - it.1)) else ks is c := by rw [ks]
+theorem wt_cons (it : Item) (s : List Item) : wt (it :: s) = it.1 + wt s := by rw [wt]
+theorem val_cons (it : Item) (s : List Item) : val (it :: s) = it.2 + val s := by rw [val]
+
+/-- **Optimality.** -/
+theorem ks_opt : (is : List Item) → (c : Nat) → (s : List Item) → Sub s is → wt s ≤ c → val s ≤ ks is c
+  | [], c, s, h, _ => by rw [sub_nil s h, val, ks_nil]; exact Nat.le_refl 0
+  | it :: is, c, s, h, hw => by
+    rw [ks_cons]
+    cases h with
+    | nil _ => rw [val]; exact Nat.zero_le _
+    | skip _ h1 =>
+      have k := ks_opt is c s h1 hw
+      by_cases hc : it.1 ≤ c
+      · rw [if_pos hc]; exact Nat.le_trans k (mx_l _ _)
+      · rw [if_neg hc]; exact k
+    | take _ h1 =>
+      rw [wt_cons] at hw
+      rw [val_cons]
+      have hc : it.1 ≤ c := by omega
+      have k := ks_opt is (c - it.1) _ h1 (by omega)
+      rw [if_pos hc]
+      exact Nat.le_trans (by omega) (mx_r _ _)
+
+/-- **Achievability.** -/
+theorem ks_ach : (is : List Item) → (c : Nat) → ∃ s, Sub s is ∧ wt s ≤ c ∧ val s = ks is c
+  | [], c => ⟨[], Sub.nil [], by rw [wt]; exact Nat.zero_le c, by rw [val, ks_nil]⟩
+  | it :: is, c => by
+    rw [ks_cons]
+    by_cases hc : it.1 ≤ c
+    · rw [if_pos hc, mx_eq]
+      by_cases hm : ks is c ≤ it.2 + ks is (c - it.1)
+      · rw [if_pos hm]
+        obtain ⟨s, hs, hw, hv⟩ := ks_ach is (c - it.1)
+        refine ⟨it :: s, Sub.take it hs, ?_, ?_⟩
+        · rw [wt_cons]; omega
+        · rw [val_cons, hv]
+      · rw [if_neg hm]
+        obtain ⟨s, hs, hw, hv⟩ := ks_ach is c
+        exact ⟨s, Sub.skip it hs, hw, hv⟩
+    · rw [if_neg hc]
+      obtain ⟨s, hs, hw, hv⟩ := ks_ach is c
+      exact ⟨s, Sub.skip it hs, hw, hv⟩
+
+/-! ### The table -/
+
+def tab (f : Nat → Nat) : Nat → Nat → List Nat
+  | _, 0 => []
+  | k, m + 1 => f k :: tab f (k + 1) m
+
+def nth : List Nat → Nat → Nat
+  | [], _ => 0
+  | x :: _, 0 => x
+  | _ :: l, i + 1 => nth l i
+
+theorem nth_tab (f : Nat → Nat) : (m k i : Nat) → nth (tab f k m) i = if i < m then f (k + i) else 0
+  | 0, k, i => by rw [tab, nth, if_neg (by omega)]
+  | m + 1, k, 0 => by rw [tab, nth, if_pos (by omega), Nat.add_zero]
+  | m + 1, k, i + 1 => by
+    rw [tab, nth, nth_tab f m (k + 1) i]
+    by_cases h : i < m
+    · rw [if_pos h, if_pos (by omega), Nat.add_assoc, Nat.add_comm 1 i]
+    · rw [if_neg h, if_neg (by omega)]
+
+/-- One cell of the row for `it :: is`, read off the row `R` for `is`. -/
+def cell (it : Item) (R : List Nat) (c : Nat) : Nat :=
+  if it.1 ≤ c then mx (nth R c) (it.2 + nth R (c - it.1)) else nth R c
+
+def rowOf (C : Nat) (it : Item) (R : List Nat) : List Nat := tab (cell it R) 0 (C + 1)
+
+theorem rowOf_eq (C : Nat) (it : Item) (R : List Nat) : rowOf C it R = tab (cell it R) 0 (C + 1) unfolding rowOf := rfl
+theorem cell_eq (it : Item) (R : List Nat) (c : Nat) :
+    cell it R c = if it.1 ≤ c then mx (nth R c) (it.2 + nth R (c - it.1)) else nth R c unfolding cell := rfl
+
+/-- Row `[best for capacity 0, …, best for capacity C]`. -/
+def rows (C : Nat) : List Item → List Nat
+  | [] => tab (fun _ => 0) 0 (C + 1)
+  | it :: is => rowOf C it (rows C is)
+
+theorem rows_spec (C : Nat) : (is : List Item) → (c : Nat) → c ≤ C → nth (rows C is) c = ks is c
+  | [], c, hc => by rw [rows, nth_tab, if_pos (by omega), ks_nil]
+  | it :: is, c, hc => by
+    rw [rows, rowOf_eq, nth_tab, if_pos (by omega), Nat.zero_add, ks_cons, cell_eq,
+      rows_spec C is c hc, rows_spec C is (c - it.1) (by omega)]
+
+/-- **Knapsack by table**, `O(n·C)` cells. -/
+def knap (C : Nat) (is : List Item) : Nat := nth (rows C is) C
+
+theorem knap_eq (C : Nat) (is : List Item) : knap C is = ks is C unfolding knap :=
+  rows_spec C is C (Nat.le_refl C)
+
+/-! ## Longest common subsequence -/
+
+def longer (u v : List Nat) : List Nat := if v.length ≤ u.length then u else v
+
+theorem longer_eq (u v : List Nat) : longer u v = if v.length ≤ u.length then u else v unfolding longer := rfl
+
+theorem longer_len (u v : List Nat) : (longer u v).length = mx u.length v.length := by
+  rw [mx_eq, longer_eq]
+  by_cases h : v.length ≤ u.length
+  · rw [if_pos h]
+    by_cases h2 : u.length ≤ v.length
+    · rw [if_pos h2]; omega
+    · rw [if_neg h2]
+  · rw [if_neg h, if_pos (by omega)]
+
+theorem longer_P (P : List Nat → Prop) (u v : List Nat) (hu : P u) (hv : P v) : P (longer u v) := by
+  rw [longer_eq]
+  by_cases h : v.length ≤ u.length
+  · rw [if_pos h]; exact hu
+  · rw [if_neg h]; exact hv
+
+/-- The `b`-recursion for a fixed first letter `x`, given the answers `f` for the rest of `a`. -/
+def inner (x : Nat) (f : List Nat → List Nat) : List Nat → List Nat
+  | [] => []
+  | y :: b =>
+    if x = y then longer (x :: f b) (longer (f (y :: b)) (inner x f b))
+    else longer (f (y :: b)) (inner x f b)
+
+/-- A longest common subsequence (the specification; exponential time). -/
+def lcs : List Nat → List Nat → List Nat
+  | [], _ => []
+  | x :: a, b => inner x (lcs a) b
+
+theorem inner_nil (x : Nat) (f : List Nat → List Nat) : inner x f [] = [] := by rw [inner]
+theorem inner_cons (x : Nat) (f : List Nat → List Nat) (y : Nat) (b : List Nat) :
+    inner x f (y :: b) =
+      (if x = y then longer (x :: f b) (longer (f (y :: b)) (inner x f b))
+       else longer (f (y :: b)) (inner x f b)) := by rw [inner]
+theorem lcs_nil (b : List Nat) : lcs [] b = [] := by rw [lcs]
+theorem lcs_cons (x : Nat) (a b : List Nat) : lcs (x :: a) b = inner x (lcs a) b := by rw [lcs]
+
+/-- **`lcs a b` is a common subsequence.** -/
+theorem lcs_sub : (a b : List Nat) → Sub (lcs a b) a ∧ Sub (lcs a b) b
+  | [], b => by rw [lcs_nil]; exact ⟨Sub.nil [], Sub.nil b⟩
+  | x :: a, b => by
+    rw [lcs_cons]
+    have ih := lcs_sub a
+    have go : (b : List Nat) → Sub (inner x (lcs a) b) (x :: a) ∧ Sub (inner x (lcs a) b) b := by
+      intro b
+      induction b with
+      | nil => rw [inner_nil]; exact ⟨Sub.nil _, Sub.nil _⟩
+      | cons y b ihb =>
+        rw [inner_cons]
+        have P2 : (fun u => Sub u (x :: a) ∧ Sub u (y :: b)) (longer (lcs a (y :: b)) (inner x (lcs a) b)) :=
+          longer_P (fun u => Sub u (x :: a) ∧ Sub u (y :: b)) _ _
+            ⟨Sub.skip x (ih (y :: b)).1, (ih (y :: b)).2⟩ ⟨ihb.1, Sub.skip y ihb.2⟩
+        by_cases e : x = y
+        · rw [if_pos e]
+          refine longer_P (fun u => Sub u (x :: a) ∧ Sub u (y :: b)) _ _ ?_ P2
+          rw [← e]
+          exact ⟨Sub.take x (ih b).1, Sub.take x (ih b).2⟩
+        · rw [if_neg e]; exact P2
+    exact go b
+
+theorem inner_ge (x : Nat) (f : List Nat → List Nat) (y : Nat) (b : List Nat) :
+    (f (y :: b)).length ≤ (inner x f (y :: b)).length ∧ (inner x f b).length ≤ (inner x f (y :: b)).length ∧
+    (x = y → (f b).length + 1 ≤ (inner x f (y :: b)).length) := by
+  rw [inner_cons]
+  by_cases e : x = y
+  · rw [if_pos e, longer_len, longer_len]
+    have k1 := mx_l (x :: f b).length (mx (f (y :: b)).length (inner x f b).length)
+    have k2 := mx_r (x :: f b).length (mx (f (y :: b)).length (inner x f b).length)
+    have k3 := mx_l (f (y :: b)).length (inner x f b).length
+    have k4 := mx_r (f (y :: b)).length (inner x f b).length
+    have k5 : (x :: f b).length = (f b).length + 1 := List.length_cons x (f b)
+    exact ⟨by omega, by omega, fun _ => by omega⟩
+  · rw [if_neg e, longer_len]
+    exact ⟨mx_l _ _, mx_r _ _, fun h => (e h).elim⟩
+
+/-- **Optimality**: every common subsequence is at most as long as `lcs a b`. -/
+theorem lcs_opt : (a b s : List Nat) → Sub s a → Sub s b → s.length ≤ (lcs a b).length
+  | [], b, s, ha, _ => by rw [sub_nil s ha, List.length_nil]; exact Nat.zero_le _
+  | x :: a, b, s, ha, hb => by
+    rw [lcs_cons]
+    have ih := lcs_opt a
+    have go : (b s : List Nat) → Sub s (x :: a) → Sub s b → s.length ≤ (inner x (lcs a) b).length := by
+      intro b
+      induction b with
+      | nil => intro s _ hb; rw [sub_nil s hb, List.length_nil]; exact Nat.zero_le _
+      | cons y b ihb =>
+        intro s ha hb
+        have g := inner_ge x (lcs a) y b
+        cases ha with
+        | nil _ => rw [List.length_nil]; exact Nat.zero_le _
+        | skip _ h1 => exact Nat.le_trans (ih (y :: b) s h1 hb) g.1
+        | take _ h1 =>
+          cases hb with
+          | skip _ h2 => exact Nat.le_trans (ihb _ (Sub.take x h1) h2) g.2.1
+          | take _ h2 =>
+            rw [List.length_cons]
+            exact Nat.le_trans (Nat.succ_le_succ (ih b _ h1 h2)) (g.2.2 rfl)
+    exact go b s ha hb
+
+/-! ### The table, one row per suffix of `a` -/
+
+/-- `L a b`: length of a longest common subsequence. -/
+abbrev L (a b : List Nat) : Nat := (lcs a b).length
+
+theorem L_nil (b : List Nat) : L [] b = 0 := by show (lcs [] b).length = 0; rw [lcs_nil, List.length_nil]
+theorem L_cons_nil (x : Nat) (a : List Nat) : L (x :: a) [] = 0 := by
+  show (lcs (x :: a) []).length = 0; rw [lcs_cons, inner_nil, List.length_nil]
+theorem L_cons_cons (x y : Nat) (a b : List Nat) :
+    L (x :: a) (y :: b) =
+      (if x = y then mx (L a b + 1) (mx (L a (y :: b)) (L (x :: a) b))
+       else mx (L a (y :: b)) (L (x :: a) b)) := by
+  show (lcs (x :: a) (y :: b)).length = _
+  rw [lcs_cons, inner_cons]
+  have e1 : L (x :: a) b = (inner x (lcs a) b).length := by show (lcs (x :: a) b).length = _; rw [lcs_cons]
+  rw [e1]
+  by_cases e : x = y
+  · rw [if_pos e, if_pos e, longer_len, longer_len, List.length_cons]
+  · rw [if_neg e, if_neg e, longer_len]
+
+/-- The answers `L a b'` for every suffix `b'` of `b`, longest first. -/
+def row (a : List Nat) : List Nat → List Nat
+  | [] => [L a []]
+  | y :: b => L a (y :: b) :: row a b
+
+def hd : List Nat → Nat
+  | [] => 0
+  | v :: _ => v
+
+def cell2 (x y r0 r1 : Nat) (t : List Nat) : List Nat :=
+  (if x = y then mx (r1 + 1) (mx r0 (hd t)) else mx r0 (hd t)) :: t
+
+/-- From the row for `a` to the row for `x :: a`. -/
+def step (x : Nat) : List Nat → List Nat → List Nat
+  | [], _ => [0]
+  | _ :: _, [] => []
+  | y :: b, r0 :: rs => cell2 x y r0 (hd rs) (step x b rs)
+
+def zeros : List Nat → List Nat
+  | [] => [0]
+  | _ :: b => 0 :: zeros b
+
+def rows2 (b : List Nat) : List Nat → List Nat
+  | [] => zeros b
+  | x :: a => step x b (rows2 b a)
+
+/-- **LCS length by table**, `O(|a|·|b|)` cells. -/
+def lcsLen (a b : List Nat) : Nat := hd (rows2 b a)
+
+theorem step_nil (x : Nat) (r : List Nat) : step x [] r = [0] unfolding step := rfl
+theorem step_cons (x y r0 : Nat) (b rs : List Nat) : step x (y :: b) (r0 :: rs) = cell2 x y r0 (hd rs) (step x b rs)
+    unfolding step := rfl
+theorem hd_row (a b : List Nat) : hd (row a b) = L a b := by
+  cases b with
+  | nil => rw [row, hd]
+  | cons y b => rw [row, hd]
+
+theorem step_row (x : Nat) (a : List Nat) : (b : List Nat) → step x b (row a b) = row (x :: a) b
+  | [] => by rw [step_nil, row, L_cons_nil]
+  | y :: b => by
+    rw [row, step_cons, step_row x a b, hd_row, row]
+    show cell2 x y (L a (y :: b)) (L a b) (row (x :: a) b) = L (x :: a) (y :: b) :: row (x :: a) b
+    rw [cell2, hd_row, L_cons_cons]
+
+theorem zeros_row : (b : List Nat) → zeros b = row [] b
+  | [] => by rw [zeros, row, L_nil]
+  | y :: b => by rw [zeros, row, L_nil, zeros_row b]
+
+theorem rows2_row (b : List Nat) : (a : List Nat) → rows2 b a = row a b
+  | [] => by rw [rows2, zeros_row]
+  | x :: a => by rw [rows2, rows2_row b a, step_row]
+
+theorem lcsLen_eq (a b : List Nat) : lcsLen a b = (lcs a b).length unfolding lcsLen := by
+  show hd (rows2 b a) = _
+  rw [rows2_row, hd_row]
+
+end DP
+end Leecs

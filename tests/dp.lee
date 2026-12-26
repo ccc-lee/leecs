@@ -1,0 +1,27 @@
+-- Dynamic programming: knapsack and LCS, specification vs table.
+import Leecs.Algo.DP
+
+open Leecs Leecs.DP
+
+def items : List Item := [(12, 4), (2, 2), (1, 1), (1, 2), (4, 10)]
+
+def a1 : List Nat := [1, 2, 3, 2, 4, 1, 2]
+def b1 : List Nat := [2, 4, 3, 1, 2, 1]
+def a2 : List Nat := (List.range 60).map (fun i => i % 7)
+def b2 : List Nat := (List.range 60).map (fun i => (i * 3) % 5)
+
+def lines : List String :=
+  [s!"ks spec 15: {ks items 15}, table: {knap 15 items}",
+   s!"table caps 0..15: {rows 15 items}",
+   s!"lcs: {lcs a1 b1}, length {(lcs a1 b1).length}, table {lcsLen a1 b1}",
+   s!"lcs table on 60×60: {lcsLen a2 b2}",
+   s!"knapsack 40 items cap 100: {knap 100 ((List.range 40).map (fun i => (i % 9 + 1, (i * 7) % 11)))}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: ks spec 15: 15, table: 15
+-- expect: table caps 0..15: [0, 2, 3, 4, 10, 12, 13, 14, 15, 15, 15, 15, 15, 15, 15, 15]
+-- expect: lcs: [2, 4, 1, 2], length 4, table 4
+-- expect: lcs table on 60×60: 33
+-- expect: knapsack 40 items cap 100: 170

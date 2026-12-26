@@ -1,6 +1,6 @@
 /-! # Combinatory logic and the Church–Rosser theorem
 
-Terms built from `S`, `K` and application; weak reduction
+Terms built from `S`, `K`, variables and application; weak reduction
 `K x y → x`, `S x y z → x z (y z)` anywhere in a term.
 - `skk`: `S K K` behaves as the identity;
 - parallel reduction `Par`, and the complete development `dev` (contract every
@@ -9,7 +9,9 @@ Terms built from `S`, `K` and application; weak reduction
   property of `Par`;
 - **`church_rosser`**: weak reduction is confluent: two reduction sequences
   from the same term can always be joined. So a normal form is unique
-  (`nf_unique`). -/
+  (`nf_unique`);
+- **`abs_beta`**: combinatory completeness, `([x] t) a →* t[a/x]` for the
+  bracket abstraction `[x] t` (so every λ-term has a combinator). -/
 import Std.Arith
 
 namespace Leecs
@@ -18,6 +20,7 @@ namespace CL
 inductive Tm where
   | S
   | K
+  | var (n : Nat)
   | app (t u : Tm)
 
 open Tm
@@ -61,6 +64,7 @@ theorem skk (x : Tm) : Steps (app (app (app S K) K) x) x :=
 inductive Par : Tm → Tm → Prop where
   | S : Par S S
   | K : Par K K
+  | var (n : Nat) : Par (var n) (var n)
   | app {t t' u u' : Tm} : Par t t' → Par u u' → Par (app t u) (app t' u')
   | k {x x' : Tm} (y : Tm) : Par x x' → Par (app (app K x) y) x'
   | s {x x' y y' z z' : Tm} : Par x x' → Par y y' → Par z z' →
@@ -69,6 +73,7 @@ inductive Par : Tm → Tm → Prop where
 theorem par_refl : (t : Tm) → Par t t
   | S => Par.S
   | K => Par.K
+  | var n => Par.var n
   | app t u => Par.app (par_refl t) (par_refl u)
 
 theorem step_par {t u : Tm} (h : Step t u) : Par t u := by
@@ -82,6 +87,7 @@ theorem par_steps {t u : Tm} (h : Par t u) : Steps t u := by
   induction h with
   | S => exact Steps.refl _
   | K => exact Steps.refl _
+  | var _ => exact Steps.refl _
   | app _ _ ih1 ih2 => exact steps_app ih1 ih2
   | k y _ ih => exact Steps.head (Step.k _ y) ih
   | s _ _ _ ih1 ih2 ih3 =>
@@ -94,6 +100,10 @@ theorem inv_K {w : Tm} (h : Par K w) : w = K := by
   rfl
 
 theorem inv_S {w : Tm} (h : Par S w) : w = S := by
+  cases h
+  rfl
+
+theorem inv_var {n : Nat} {w : Tm} (h : Par (var n) w) : w = var n := by
   cases h
   rfl
 
@@ -117,6 +127,7 @@ theorem inv_Sxy {x y w : Tm} (h : Par (app (app S x) y) w) : ∃ x' y', w = app 
 def dev : Tm → Tm
   | S => S
   | K => K
+  | var n => var n
   | app (app K x) _ => dev x
   | app (app (app S x) y) z => app (app (dev x) (dev z)) (app (dev y) (dev z))
   | app t u => app (dev t) (dev u)
@@ -129,7 +140,11 @@ theorem dev_Kxy (x y : Tm) : dev (app (app K x) y) = dev x unfolding dev := rfl
 theorem dev_Sxy (x y : Tm) : dev (app (app S x) y) = app (app S (dev x)) (dev y) unfolding dev := rfl
 theorem dev_Sxyz (x y z : Tm) : dev (app (app (app S x) y) z) = app (app (dev x) (dev z)) (app (dev y) (dev z))
     unfolding dev := rfl
-theorem dev_SS (u : Tm) : dev (app S S) = app S S unfolding dev := rfl
+theorem dev_var (n : Nat) : dev (var n) = var n unfolding dev := rfl
+theorem dev_v1 (n : Nat) (u : Tm) : dev (app (var n) u) = app (var n) (dev u) unfolding dev := rfl
+theorem dev_v2 (n : Nat) (b u : Tm) : dev (app (app (var n) b) u) = app (dev (app (var n) b)) (dev u) unfolding dev := rfl
+theorem dev_v3 (n : Nat) (d b u : Tm) : dev (app (app (app (var n) d) b) u) = app (dev (app (app (var n) d) b)) (dev u)
+    unfolding dev := rfl
 theorem dev_app4 (e f d b u : Tm) : dev (app (app (app (app e f) d) b) u) = app (dev (app (app (app e f) d) b)) (dev u)
     unfolding dev := rfl
 theorem dev_appK3 (a b u : Tm) : dev (app (app (app K a) b) u) = app (dev (app (app K a) b)) (dev u) unfolding dev := rfl
@@ -139,12 +154,14 @@ theorem par_dev {t u : Tm} (h : Par t u) : Par u (dev t) := by
   induction h with
   | S => rw [dev_S]; exact Par.S
   | K => rw [dev_K]; exact Par.K
+  | var n => rw [dev_var]; exact Par.var n
   | k y _ ih => rw [dev_Kxy]; exact ih
   | s _ _ _ ih1 ih2 ih3 => rw [dev_Sxyz]; exact Par.app (Par.app ih1 ih3) (Par.app ih2 ih3)
   | @app t t' u u' h1 _ ih1 ih2 =>
     cases t with
     | S => rw [dev_Su]; rw [inv_S h1]; exact Par.app Par.S ih2
     | K => rw [dev_Ku]; rw [inv_K h1]; exact Par.app Par.K ih2
+    | var n => rw [dev_v1]; rw [inv_var h1]; exact Par.app (Par.var n) ih2
     | app a b =>
       cases a with
       | S =>
@@ -165,6 +182,7 @@ theorem par_dev {t u : Tm} (h : Par t u) : Par u (dev t) := by
         obtain ⟨b'', e2, hb⟩ := inv_Kx ih1
         cases e2
         exact Par.k u' hb
+      | var n => rw [dev_v2]; exact Par.app ih1 ih2
       | app c d =>
         cases c with
         | S =>
@@ -177,6 +195,7 @@ theorem par_dev {t u : Tm} (h : Par t u) : Par u (dev t) := by
           cases e2
           exact Par.s hd hb ih2
         | K => rw [dev_appK3]; exact Par.app ih1 ih2
+        | var n => rw [dev_v3]; exact Par.app ih1 ih2
         | app e f => rw [dev_app4]; exact Par.app ih1 ih2
 
 theorem diamond {t u v : Tm} (h1 : Par t u) (h2 : Par t v) : ∃ w, Par u w ∧ Par v w :=
@@ -234,6 +253,39 @@ theorem normal_steps {t u : Tm} (n : Normal t) (h : Steps t u) : u = t := normal
 theorem nf_unique {t u v : Tm} (h1 : Steps t u) (h2 : Steps t v) (n1 : Normal u) (n2 : Normal v) : u = v := by
   obtain ⟨w, a, b⟩ := church_rosser h1 h2
   exact (normal_steps n1 a).symm.trans (normal_steps n2 b)
+
+/-! ## Combinatory completeness (bracket abstraction) -/
+
+/-- `I = S K K`. -/
+def I : Tm := app (app S K) K
+
+theorem I_steps (a : Tm) : Steps (app I a) a unfolding I := skk a
+
+/-- `[x] t`: a term without `x` that behaves as `λx. t`. -/
+def abs (x : Nat) : Tm → Tm
+  | S => app K S
+  | K => app K K
+  | var y => if y = x then I else app K (var y)
+  | app t u => app (app S (abs x t)) (abs x u)
+
+def subst (x : Nat) (a : Tm) : Tm → Tm
+  | S => S
+  | K => K
+  | var y => if y = x then a else var y
+  | app t u => app (subst x a t) (subst x a u)
+
+/-- **Combinatory completeness**: `([x] t) a →* t[a/x]`. -/
+theorem abs_beta (x : Nat) (a : Tm) : (t : Tm) → Steps (app (abs x t) a) (subst x a t)
+  | S => by rw [abs, subst]; exact steps_one (Step.k S a)
+  | K => by rw [abs, subst]; exact steps_one (Step.k K a)
+  | var y => by
+    rw [abs, subst]
+    by_cases e : y = x
+    · rw [if_pos e, if_pos e]; exact I_steps a
+    · rw [if_neg e, if_neg e]; exact steps_one (Step.k (var y) a)
+  | app t u => by
+    rw [abs, subst]
+    exact Steps.head (Step.s _ _ a) (steps_app (abs_beta x a t) (abs_beta x a u))
 
 /-! ## A reducer (leftmost-outermost) -/
 

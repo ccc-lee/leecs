@@ -6,6 +6,7 @@ open Leecs Leecs.CL Leecs.CL.Tm
 def show' : Tm → String
   | S => "S"
   | K => "K"
+  | var n => s!"x{n}"
   | app t u => match u with
     | app _ _ => s!"{show' t}({show' u})"
     | _ => s!"{show' t}{show' u}"
@@ -25,7 +26,6 @@ def runIn : Nat → Tm → Tm
     | some t' => runIn n t'
     | none => t
 
-def I : Tm := app (app S K) K
 def B : Tm := app (app S (app K S)) K
 /-- `B K I S K`: should behave as `K (I S) K = I S = S`. -/
 def t1 : Tm := app (app (app (app B K) I) S) K
@@ -35,7 +35,9 @@ def t2 : Tm := app (app (app S (app K (app I K))) (app I S)) (app (app K S) K)
 def lines : List String :=
   [s!"I = {show' I}, I K →* {show' (run 10 (app I K))}",
    s!"B = {show' B}; B K I S K: outermost {show' (run 50 t1)}, innermost {show' (runIn 50 t1)}",
-   s!"{show' t2}: outermost {show' (run 50 t2)}, innermost {show' (runIn 50 t2)}"]
+   s!"{show' t2}: outermost {show' (run 50 t2)}, innermost {show' (runIn 50 t2)}",
+   s!"[x] x x = {show' (abs 0 (app (var 0) (var 0)))}; applied to K: {show' (run 50 (app (abs 0 (app (var 0) (var 0))) K))}",
+   s!"[x][y] y x (λx y. y x) applied to S, K: {show' (run 50 (app (app (abs 0 (abs 1 (app (var 1) (var 0)))) S) K))}"]
 
 def main : IO Unit := do
   for l in lines do
@@ -43,3 +45,5 @@ def main : IO Unit := do
 -- expect: I = SKK, I K →* K
 -- expect: B = S(KS)K; B K I S K: outermost S, innermost S
 -- expect: S(K(SKKK))(SKKS)(KSK): outermost K(SS), innermost K(SS)
+-- expect: [x] x x = S(SKK)(SKK); applied to K: KK
+-- expect: [x][y] y x (λx y. y x) applied to S, K: KS

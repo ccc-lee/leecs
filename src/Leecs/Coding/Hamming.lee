@@ -1,0 +1,170 @@
+/-! # Error-correcting codes
+
+Words are bit lists of one length; `dist` counts the positions where two words
+differ (Hamming distance).
+- `dist_self`, `dist_comm`, **`dist_triangle`**: Hamming distance is a metric;
+- **`unique_decoding`**: if distinct codewords are at distance ≥ `2t + 1`, a
+  received word is within `t` of at most one codeword (so `t` errors can be
+  corrected);
+- **`hamming_corrects`**: the Hamming(7,4) code with syndrome decoding
+  recovers the 4 data bits after any single bit flip (or none), and
+  `hamming_dmin`: its 16 codewords are pairwise at distance ≥ 3. -/
+import Std.Arith
+import Std.List
+import Leecs.Prelude
+
+namespace Leecs
+namespace Hamming
+
+def bit : Bool → Nat
+  | false => 0
+  | true => 1
+
+def diff (a b : Bool) : Nat := if a = b then 0 else 1
+
+def dist : List Bool → List Bool → Nat
+  | a :: l, b :: m => diff a b + dist l m
+  | _, _ => 0
+
+theorem dist_cons (a b : Bool) (l m : List Bool) : dist (a :: l) (b :: m) = diff a b + dist l m := by rw [dist]
+theorem dist_nil_l (m : List Bool) : dist [] m = 0 := by rw [dist]
+theorem dist_nil_r (l : List Bool) : dist l [] = 0 := by cases l <;> rw [dist]
+
+theorem diff_self (a : Bool) : diff a a = 0 unfolding diff := by
+  show (if a = a then 0 else 1) = 0
+  rw [if_pos rfl]
+
+theorem diff_comm (a b : Bool) : diff a b = diff b a unfolding diff := by cases a <;> cases b <;> rfl
+
+theorem diff_triangle (a b c : Bool) : diff a c ≤ diff a b + diff b c unfolding diff := by
+  cases a <;> cases b <;> cases c <;> decide
+
+theorem diff_zero (a b : Bool) (h : diff a b = 0) : a = b unfolding diff := by
+  revert h
+  cases a <;> cases b <;> intro h
+  · rfl
+  · cases h
+  · cases h
+  · rfl
+
+theorem dist_self : (l : List Bool) → dist l l = 0
+  | [] => dist_nil_l []
+  | a :: l => by rw [dist_cons, diff_self, dist_self l]; omega
+
+theorem dist_comm : (l m : List Bool) → dist l m = dist m l
+  | [], m => by rw [dist_nil_l, dist_nil_r]
+  | a :: l, [] => by rw [dist_nil_l, dist_nil_r]
+  | a :: l, b :: m => by rw [dist_cons, dist_cons, diff_comm, dist_comm l m]
+
+/-- **Triangle inequality** (for words of one length). -/
+theorem dist_triangle : (l m n : List Bool) → l.length = m.length → m.length = n.length →
+    dist l n ≤ dist l m + dist m n
+  | [], m, n, _, _ => by rw [dist_nil_l]; omega
+  | a :: l, [], n, h, _ => by rw [List.length_cons, List.length_nil] at h; omega
+  | a :: l, b :: m, [], _, h => by rw [List.length_cons, List.length_nil] at h; omega
+  | a :: l, b :: m, c :: n, h1, h2 => by
+    rw [dist_cons, dist_cons, dist_cons]
+    rw [List.length_cons, List.length_cons] at h1 h2
+    have := diff_triangle a b c
+    have := dist_triangle l m n (by omega) (by omega)
+    omega
+
+theorem dist_zero : (l m : List Bool) → l.length = m.length → dist l m = 0 → l = m
+  | [], [], _, _ => rfl
+  | [], b :: m, h, _ => by rw [List.length_cons, List.length_nil] at h; omega
+  | a :: l, [], h, _ => by rw [List.length_cons, List.length_nil] at h; omega
+  | a :: l, b :: m, h1, h2 => by
+    rw [dist_cons] at h2
+    rw [List.length_cons, List.length_cons] at h1
+    rw [diff_zero a b (by omega), dist_zero l m (by omega) (by omega)]
+
+/-- A code of word length `n` with minimum distance at least `d`. -/
+abbrev Code (C : List (List Bool)) (n d : Nat) : Prop :=
+  (∀ c, c ∈ C → c.length = n) ∧ ∀ c c', c ∈ C → c' ∈ C → c ≠ c' → d ≤ dist c c'
+
+/-- **Unique decoding**: within distance `t` of a codeword, no other codeword
+is within distance `t`, when the minimum distance is `2t + 1`. -/
+theorem unique_decoding (C : List (List Bool)) (n t : Nat) (hC : Code C n (2 * t + 1)) (r c c' : List Bool)
+    (hr : r.length = n) (mc : c ∈ C) (mc' : c' ∈ C) (h1 : dist r c ≤ t) (h2 : dist r c' ≤ t) : c = c' := by
+  by_cases e : c = c'
+  · exact e
+  · have big := hC.2 c c' mc mc' e
+    have tri := dist_triangle c r c' (by rw [hC.1 c mc, hr]) (by rw [hr, hC.1 c' mc'])
+    rw [dist_comm c r] at tri
+    omega
+
+/-! ## Hamming(7,4) -/
+
+def xorB : Bool → Bool → Bool
+  | false, b => b
+  | true, b => !b
+
+/-- Codeword positions 1‥7: `p₁ p₂ d₁ p₃ d₂ d₃ d₄`. -/
+def encode (d1 d2 d3 d4 : Bool) : List Bool :=
+  [xorB (xorB d1 d2) d4, xorB (xorB d1 d3) d4, d1, xorB (xorB d2 d3) d4, d2, d3, d4]
+
+def flipAt : Nat → List Bool → List Bool
+  | _, [] => []
+  | 0, b :: l => (!b) :: l
+  | i + 1, b :: l => b :: flipAt i l
+
+def getB (l : List Bool) (i : Nat) : Bool := l.getD i false
+
+/-- The syndrome is the (1-based) position of a single error, `0` for none. -/
+def syndrome (c : List Bool) : Nat :=
+  let s1 := xorB (xorB (getB c 0) (getB c 2)) (xorB (getB c 4) (getB c 6))
+  let s2 := xorB (xorB (getB c 1) (getB c 2)) (xorB (getB c 5) (getB c 6))
+  let s3 := xorB (xorB (getB c 3) (getB c 4)) (xorB (getB c 5) (getB c 6))
+  bit s1 + 2 * bit s2 + 4 * bit s3
+
+def correct (c : List Bool) : List Bool :=
+  match syndrome c with
+  | 0 => c
+  | k + 1 => flipAt k c
+
+def decode (c : List Bool) : List Bool :=
+  let c' := correct c
+  [getB c' 2, getB c' 4, getB c' 5, getB c' 6]
+
+/-- Flip position `e` (0‥6), or nothing when `e = 7`. -/
+def noise (e : Nat) (c : List Bool) : List Bool := if e < 7 then flipAt e c else c
+
+def allData : List (List Bool) :=
+  [false, true].flatMap fun a => [false, true].flatMap fun b => [false, true].flatMap fun c =>
+    [false, true].map fun d => [a, b, c, d]
+
+def enc4 (d : List Bool) : List Bool := encode (getB d 0) (getB d 1) (getB d 2) (getB d 3)
+
+def okOne (d : List Bool) (e : Nat) : Bool := decode (noise e (enc4 d)) == d
+
+def checkAll : Bool := allData.all fun d => (List.range 8).all fun e => okOne d e
+
+theorem checkAll_true : checkAll = true := by decide
+
+theorem hamming_corrects (d1 d2 d3 d4 : Bool) (e : Nat) (he : e < 8) :
+    decode (noise e (encode d1 d2 d3 d4)) = [d1, d2, d3, d4] := by
+  cases d1 <;> cases d2 <;> cases d3 <;> cases d4 <;>
+    (match e, he with
+     | 0, _ => decide
+     | 1, _ => decide
+     | 2, _ => decide
+     | 3, _ => decide
+     | 4, _ => decide
+     | 5, _ => decide
+     | 6, _ => decide
+     | 7, _ => decide
+     | k + 8, h => omega)
+
+theorem dmin_or (a b c d a' b' c' d' : Bool) :
+    [a, b, c, d] = [a', b', c', d'] ∨ 3 ≤ dist (encode a b c d) (encode a' b' c' d') := by
+  cases a <;> cases b <;> cases c <;> cases d <;> cases a' <;> cases b' <;> cases c' <;> cases d' <;> decide
+
+/-- Distinct data give codewords at distance at least 3. -/
+theorem hamming_dmin (a b c d a' b' c' d' : Bool) (h : [a, b, c, d] ≠ [a', b', c', d']) :
+    3 ≤ dist (encode a b c d) (encode a' b' c' d') := by
+  cases dmin_or a b c d a' b' c' d' with
+  | inl e => exact (h e).elim
+  | inr k => exact k
+
+end Hamming
+end Leecs

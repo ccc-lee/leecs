@@ -76,6 +76,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.43 | 組合邏輯 SK：Church–Rosser（平行歸約與完全展開）、正規形唯一 | ✅ |
 | v0.44 | 組合完備性：括號抽象 `([x] t) a →* t[a/x]` | ✅ |
 | v0.45 | Horn-SAT 多項式時間：最小模型標記法，健全且完備 | ✅ |
+| v0.46 | 錯誤更正碼：Hamming 距離是度量、最小距離 2t+1 可唯一解碼、Hamming(7,4) 更正任一位元錯誤 | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -512,6 +513,11 @@ DFS、最小生成樹、Dijkstra 留作待做。
 `Complexity.HornSAT`：Horn 子句（頭為原子或 ⊥）。標記法求最小模型：`marked_true`（被標記的原子在每個模型中為真）、
 `cnt_lt`／`lfp_closed`（每個子句至多觸發一次，燃料為子句數即達到封閉）、**`horn_sound`**（true 附模型）、**`horn_complete`**（false 即無模型）。
 對照一般 SAT 的 NP 完全，Horn-SAT 在 P。
+
+## 錯誤更正碼（v0.46 已完成）
+
+`Coding.Hamming`：Hamming 距離 `dist` 是度量（`dist_self`、`dist_comm`、**`dist_triangle`**、`dist_zero`）；**`unique_decoding`**（最小距離 ≥ 2t+1 時，距離 t 內至多一個碼字）；
+Hamming(7,4)：**`hamming_corrects`**（任一單一位元翻轉或無錯，症狀解碼都還原 4 個資料位元）、`hamming_dmin`（相異碼字距離 ≥ 3）。
 
 ## 尚未做的主題（截至 v0.30）
 

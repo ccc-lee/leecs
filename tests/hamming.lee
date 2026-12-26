@@ -1,0 +1,26 @@
+-- Hamming(7,4): encode, flip a bit, correct by syndrome.
+import Leecs.Coding.Hamming
+
+open Leecs Leecs.Hamming
+
+def bits (l : List Bool) : String := String.join (l.map (fun b => if b then "1" else "0"))
+
+def c : List Bool := encode true false true true
+
+def lines : List String :=
+  [s!"data 1011 → codeword {bits c}",
+   s!"flip position 5: {bits (flipAt 4 c)}, syndrome {syndrome (flipAt 4 c)}, decoded {bits (decode (flipAt 4 c))}",
+   s!"no error: syndrome {syndrome c}, decoded {bits (decode c)}",
+   s!"all 16 data words × 8 error patterns decoded correctly: {checkAll}",
+   s!"two errors (positions 1, 2): decoded {bits (decode (flipAt 0 (flipAt 1 c)))} (wrong: beyond t = 1)",
+   s!"distance of codewords for 1011 and 1010: {dist c (encode true false true false)}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: data 1011 → codeword 0110011
+-- expect: flip position 5: 0110111, syndrome 5, decoded 1011
+-- expect: no error: syndrome 0, decoded 1011
+-- expect: all 16 data words × 8 error patterns decoded correctly: true
+-- expect: two errors (positions 1, 2): decoded 0011 (wrong: beyond t = 1)
+-- expect: distance of codewords for 1011 and 1010: 4

@@ -67,6 +67,7 @@ lee test         # 執行 tests/
 | `Leecs.Algo.AlphaBeta` | Minimax 與 alpha-beta | 回傳夾在視窗內的 minimax 值 |
 | `Leecs.Computability.CL` | 組合邏輯 SK | Church–Rosser（平行歸約）、正規形唯一、括號抽象 |
 | `Leecs.Complexity.HornSAT` | Horn-SAT | 最小模型標記法，健全且完備，多項式時間 |
+| `Leecs.Coding.Hamming` | 錯誤更正碼 | Hamming 距離為度量、唯一解碼、Hamming(7,4) 更正單一錯誤 |
 | `Leecs.Grammar.CFG` | 上下文無關文法、推導樹語意 | `S → aSb \| ε` 恰好產生 aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | 無限制文法、喬姆斯基層級、BFS 產生器 | 算出的改寫都是推導步；產生的字都在語言中 |
 | `Leecs.Grammar.Examples` | aⁿbᵐ、aⁿbⁿ、回文、括號、aⁿbⁿcⁿ、a^(2^k) | 短字上文法 = 辨識器（測試） |

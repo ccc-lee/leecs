@@ -1,0 +1,271 @@
+/-! # Linear temporal logic on ultimately periodic words
+
+Formulas: atoms, `¬`, `∧`, `X` (next), `U` (until); `F`, `G` are derived.
+`Sat w φ i`: `φ` holds at position `i` of the infinite word `w` (a word gives
+the set of true atoms at each position).
+
+A word is ultimately periodic (`Per w L p`) when `w (i + p) = w i` for
+`i ≥ L`. Then:
+- `per_sat`: every formula is periodic too;
+- `small_witness`: an until has a witness below `max i L + p`;
+- **`dec_iff`**: the decision procedure `dec` (a bounded search per until)
+  agrees with `Sat` on every position;
+- `lasso_per`: the lasso word `u vᵚ` built from two lists is periodic.
+
+So LTL model checking of a lasso (a counterexample shape in model checkers) is
+decidable, with a proved checker. -/
+import Std.Arith
+import Leecs.Prelude
+
+namespace Leecs
+namespace LTL
+
+inductive Fm where
+  | atom (a : Nat)
+  | neg (φ : Fm)
+  | conj (φ ψ : Fm)
+  | next (φ : Fm)
+  | until (φ ψ : Fm)
+
+abbrev Word := Nat → Nat → Bool
+
+def Sat (w : Word) : Fm → Nat → Prop
+  | .atom a, i => w i a = true
+  | .neg φ, i => ¬ Sat w φ i
+  | .conj φ ψ, i => Sat w φ i ∧ Sat w ψ i
+  | .next φ, i => Sat w φ (i + 1)
+  | .until φ ψ, i => ∃ j, i ≤ j ∧ Sat w ψ j ∧ ∀ k, i ≤ k → k < j → Sat w φ k
+
+section
+variable (w : Word)
+theorem sat_atom (a i : Nat) : Sat w (.atom a) i = (w i a = true) := by rw [Sat]
+theorem sat_neg (φ : Fm) (i : Nat) : Sat w (.neg φ) i = ¬ Sat w φ i := by rw [Sat]
+theorem sat_conj (φ ψ : Fm) (i : Nat) : Sat w (.conj φ ψ) i = (Sat w φ i ∧ Sat w ψ i) := by rw [Sat]
+theorem sat_next (φ : Fm) (i : Nat) : Sat w (.next φ) i = Sat w φ (i + 1) := by rw [Sat]
+theorem sat_until (φ ψ : Fm) (i : Nat) :
+    Sat w (.until φ ψ) i = ∃ j, i ≤ j ∧ Sat w ψ j ∧ ∀ k, i ≤ k → k < j → Sat w φ k := by rw [Sat]
+end
+
+theorem iff_of_eq' {a b : Prop} (h : a = b) : a ↔ b := by rw [h]
+
+abbrev Per (w : Word) (L p : Nat) : Prop := ∀ i, L ≤ i → w (i + p) = w i
+
+/-- Formulas inherit the period. -/
+theorem per_sat (w : Word) (L p : Nat) (hw : Per w L p) : (φ : Fm) → ∀ i, L ≤ i → (Sat w φ (i + p) ↔ Sat w φ i)
+  | .atom a, i, h => by rw [sat_atom, sat_atom, hw i h]
+  | .neg φ, i, h => by
+    rw [sat_neg, sat_neg]
+    have ih := per_sat w L p hw φ i h
+    exact ⟨fun k x => k (ih.mpr x), fun k x => k (ih.mp x)⟩
+  | .conj φ ψ, i, h => by
+    rw [sat_conj, sat_conj]
+    have i1 := per_sat w L p hw φ i h
+    have i2 := per_sat w L p hw ψ i h
+    exact ⟨fun ⟨a, b⟩ => ⟨i1.mp a, i2.mp b⟩, fun ⟨a, b⟩ => ⟨i1.mpr a, i2.mpr b⟩⟩
+  | .next φ, i, h => by
+    rw [sat_next, sat_next]
+    have e : i + p + 1 = (i + 1) + p := by omega
+    rw [e]
+    exact per_sat w L p hw φ (i + 1) (by omega)
+  | .until φ ψ, i, h => by
+    rw [sat_until, sat_until]
+    constructor
+    · intro ⟨j, hj, hψ, hφ⟩
+      have e : j = (j - p) + p := by omega
+      refine ⟨j - p, by omega, ?_, ?_⟩
+      · rw [e] at hψ; exact (per_sat w L p hw ψ (j - p) (by omega)).mp hψ
+      · intro k hk1 hk2
+        exact (per_sat w L p hw φ k (by omega)).mp (hφ (k + p) (by omega) (by omega))
+    · intro ⟨j, hj, hψ, hφ⟩
+      refine ⟨j + p, by omega, (per_sat w L p hw ψ j (by omega)).mpr hψ, ?_⟩
+      intro k hk1 hk2
+      have e : k = (k - p) + p := by omega
+      rw [e]
+      exact (per_sat w L p hw φ (k - p) (by omega)).mpr (hφ (k - p) (by omega) (by omega))
+
+def mx (a b : Nat) : Nat := if a ≤ b then b else a
+theorem le_mx_l (a b : Nat) : a ≤ mx a b := by
+  rw [mx]; by_cases h : a ≤ b
+  · rw [if_pos h]; exact h
+  · rw [if_neg h]; omega
+theorem le_mx_r (a b : Nat) : b ≤ mx a b := by
+  rw [mx]; by_cases h : a ≤ b
+  · rw [if_pos h]; omega
+  · rw [if_neg h]; omega
+theorem mx_cases (a b : Nat) : mx a b = a ∨ mx a b = b := by
+  rw [mx]; by_cases h : a ≤ b
+  · rw [if_pos h]; exact Or.inr rfl
+  · rw [if_neg h]; exact Or.inl rfl
+
+abbrev Wit (w : Word) (φ ψ : Fm) (i j : Nat) : Prop := i ≤ j ∧ Sat w ψ j ∧ ∀ k, i ≤ k → k < j → Sat w φ k
+
+theorem small_aux (w : Word) (L p : Nat) (hw : Per w L p) (hp : 1 ≤ p) (φ ψ : Fm) (i : Nat) :
+    (n : Nat) → ∀ j, j < n → Wit w φ ψ i j → ∃ j', j' < mx i L + p ∧ Wit w φ ψ i j'
+  | 0, j, h, _ => by omega
+  | n + 1, j, h, ⟨hj, hψ, hφ⟩ => by
+    by_cases c : j < mx i L + p
+    · exact ⟨j, c, hj, hψ, hφ⟩
+    · have l1 := le_mx_l i L
+      have l2 := le_mx_r i L
+      have e : j = (j - p) + p := by omega
+      refine small_aux w L p hw hp φ ψ i n (j - p) (by omega) ⟨by omega, ?_, ?_⟩
+      · rw [e] at hψ; exact (per_sat w L p hw ψ (j - p) (by omega)).mp hψ
+      · intro k hk1 hk2; exact hφ k hk1 (by omega)
+
+/-- An until that holds has a witness below `max i L + p`. -/
+theorem small_witness (w : Word) (L p : Nat) (hw : Per w L p) (hp : 1 ≤ p) (φ ψ : Fm) (i j : Nat)
+    (h : Wit w φ ψ i j) : ∃ j', j' < mx i L + p ∧ Wit w φ ψ i j' :=
+  small_aux w L p hw hp φ ψ i (j + 1) j (by omega) h
+
+/-! ## The decision procedure -/
+
+def search (dφ dψ : Nat → Bool) : Nat → Nat → Bool
+  | 0, _ => false
+  | f + 1, j => dψ j || (dφ j && search dφ dψ f (j + 1))
+
+theorem search_zero (dφ dψ : Nat → Bool) (j : Nat) : search dφ dψ 0 j = false := by rw [search]
+theorem search_succ (dφ dψ : Nat → Bool) (f j : Nat) :
+    search dφ dψ (f + 1) j = (dψ j || (dφ j && search dφ dψ f (j + 1))) := by rw [search]
+
+theorem or_true_iff (a b : Bool) : (a || b) = true ↔ a = true ∨ b = true := by
+  cases a
+  · show b = true ↔ false = true ∨ b = true
+    exact ⟨fun h => Or.inr h, fun h => by
+      cases h with
+      | inl e => exact (Bool.false_ne_true e).elim
+      | inr e => exact e⟩
+  · show true = true ↔ true = true ∨ b = true
+    exact ⟨fun _ => Or.inl rfl, fun _ => rfl⟩
+
+theorem and_true_iff (a b : Bool) : (a && b) = true ↔ a = true ∧ b = true := by
+  cases a
+  · show false = true ↔ false = true ∧ b = true
+    exact ⟨fun h => (Bool.false_ne_true h).elim, fun h => h.1⟩
+  · show b = true ↔ true = true ∧ b = true
+    exact ⟨fun h => ⟨rfl, h⟩, fun h => h.2⟩
+
+theorem search_iff (dφ dψ : Nat → Bool) : (f j : Nat) → (search dφ dψ f j = true ↔
+    ∃ m, j ≤ m ∧ m < j + f ∧ dψ m = true ∧ ∀ k, j ≤ k → k < m → dφ k = true)
+  | 0, j => by
+    rw [search_zero]
+    exact ⟨fun h => by cases h, fun ⟨m, h1, h2, _⟩ => by omega⟩
+  | f + 1, j => by
+    rw [search_succ]
+    have ih := search_iff dφ dψ f (j + 1)
+    constructor
+    · intro h0
+      have h := (or_true_iff _ _).mp h0
+      cases h with
+      | inl k => exact ⟨j, Nat.le_refl j, by omega, k, fun k h1 h2 => by omega⟩
+      | inr k0 =>
+        have k := (and_true_iff _ _).mp k0
+        obtain ⟨m, h1, h2, h3, h4⟩ := ih.mp k.2
+        refine ⟨m, by omega, by omega, h3, fun x hx1 hx2 => ?_⟩
+        by_cases e : x = j
+        · rw [e]; exact k.1
+        · exact h4 x (by omega) hx2
+    · intro ⟨m, h1, h2, h3, h4⟩
+      refine (or_true_iff _ _).mpr ?_
+      by_cases e : m = j
+      · rw [e] at h3; exact Or.inl h3
+      · exact Or.inr ((and_true_iff _ _).mpr ⟨h4 j (Nat.le_refl j) (by omega),
+          ih.mpr ⟨m, by omega, by omega, h3, fun x hx1 hx2 => h4 x (by omega) hx2⟩⟩)
+
+/-- **Decide LTL** on a word with `Per w L p`. -/
+def dec (w : Word) (L p : Nat) : Fm → Nat → Bool
+  | .atom a, i => w i a
+  | .neg φ, i => !dec w L p φ i
+  | .conj φ ψ, i => dec w L p φ i && dec w L p ψ i
+  | .next φ, i => dec w L p φ (i + 1)
+  | .until φ ψ, i => search (dec w L p φ) (dec w L p ψ) (mx i L + p - i) i
+
+section
+variable (w : Word) (L p : Nat)
+theorem dec_atom (a i : Nat) : dec w L p (.atom a) i = w i a := by rw [dec]
+theorem dec_neg (φ : Fm) (i : Nat) : dec w L p (.neg φ) i = !dec w L p φ i := by rw [dec]
+theorem dec_conj (φ ψ : Fm) (i : Nat) : dec w L p (.conj φ ψ) i = (dec w L p φ i && dec w L p ψ i) := by rw [dec]
+theorem dec_next (φ : Fm) (i : Nat) : dec w L p (.next φ) i = dec w L p φ (i + 1) := by rw [dec]
+theorem dec_until (φ ψ : Fm) (i : Nat) :
+    dec w L p (.until φ ψ) i = search (dec w L p φ) (dec w L p ψ) (mx i L + p - i) i := by rw [dec]
+end
+
+theorem not_true_iff (b : Bool) : ((!b) = true) ↔ ¬ b = true := by
+  cases b
+  · show true = true ↔ ¬ false = true
+    exact ⟨fun _ => Bool.false_ne_true, fun _ => rfl⟩
+  · show false = true ↔ ¬ true = true
+    exact ⟨fun h => (Bool.false_ne_true h).elim, fun h => (h rfl).elim⟩
+
+/-- **The decision procedure is correct.** -/
+theorem dec_iff (w : Word) (L p : Nat) (hw : Per w L p) (hp : 1 ≤ p) : (φ : Fm) → ∀ i, (dec w L p φ i = true ↔ Sat w φ i)
+  | .atom a, i => by rw [dec_atom, sat_atom]
+  | .neg φ, i => by
+    rw [dec_neg, sat_neg]
+    exact (not_true_iff _).trans ⟨fun k x => k ((dec_iff w L p hw hp φ i).mpr x), fun k x => k ((dec_iff w L p hw hp φ i).mp x)⟩
+  | .conj φ ψ, i => by
+    rw [dec_conj, sat_conj]
+    have i1 := dec_iff w L p hw hp φ i
+    have i2 := dec_iff w L p hw hp ψ i
+    exact (and_true_iff _ _).trans ⟨fun ⟨a, b⟩ => ⟨i1.mp a, i2.mp b⟩, fun ⟨a, b⟩ => ⟨i1.mpr a, i2.mpr b⟩⟩
+  | .next φ, i => by rw [dec_next, sat_next]; exact dec_iff w L p hw hp φ (i + 1)
+  | .until φ ψ, i => by
+    rw [dec_until, sat_until]
+    have iφ := dec_iff w L p hw hp φ
+    have iψ := dec_iff w L p hw hp ψ
+    have l1 := le_mx_l i L
+    refine (search_iff _ _ _ i).trans ⟨?_, ?_⟩
+    · intro ⟨m, h1, _, h3, h4⟩
+      exact ⟨m, h1, (iψ m).mp h3, fun k k1 k2 => (iφ k).mp (h4 k k1 k2)⟩
+    · intro ⟨j, h1, h2, h3⟩
+      obtain ⟨j', s, k1, k2, k3⟩ := small_witness w L p hw hp φ ψ i j ⟨h1, h2, h3⟩
+      exact ⟨j', k1, by omega, (iψ j').mpr k2, fun k x1 x2 => (iφ k).mpr (k3 k x1 x2)⟩
+
+/-! ## Lasso words and derived operators -/
+
+def nthL : List (List Nat) → Nat → List Nat
+  | [], _ => []
+  | x :: _, 0 => x
+  | _ :: l, n + 1 => nthL l n
+
+def memB (a : Nat) : List Nat → Bool
+  | [] => false
+  | b :: l => if a = b then true else memB a l
+
+/-- The position in `u ++ v` that position `i` of `u vᵚ` copies. -/
+def idx (L p i : Nat) : Nat := if i < L then i else L + (i - L) % p
+
+/-- The word `u vᵚ`. -/
+def lasso (u v : List (List Nat)) : Word := fun i a => memB a (nthL (u ++ v) (idx u.length v.length i))
+
+theorem idx_per (L p i : Nat) (hp : 1 ≤ p) (h : L ≤ i) : idx L p (i + p) = idx L p i unfolding idx := by
+  show (if i + p < L then i + p else L + (i + p - L) % p) = (if i < L then i else L + (i - L) % p)
+  have c1 : ¬ i + p < L := by omega
+  by_cases c2 : i < L
+  · omega
+  · rw [if_neg c1, if_neg c2]
+    have e : i + p - L = (i - L) + p := by omega
+    rw [e, Nat.add_comm (i - L) p]
+    have m := Nat.mod_add_mul_left (i - L) 1 p hp
+    rw [Nat.mul_one] at m
+    rw [m]
+
+theorem lasso_per (u v : List (List Nat)) (hp : 1 ≤ v.length) : Per (lasso u v) u.length v.length unfolding lasso := by
+  intro i h
+  show (fun a => memB a (nthL (u ++ v) (idx u.length v.length (i + v.length)))) =
+    (fun a => memB a (nthL (u ++ v) (idx u.length v.length i)))
+  rw [idx_per _ _ i hp h]
+
+def tru : Fm := .neg (.conj (.atom 0) (.neg (.atom 0)))
+def ev (φ : Fm) : Fm := .until tru φ
+def alw (φ : Fm) : Fm := .neg (ev (.neg φ))
+def imp (φ ψ : Fm) : Fm := .neg (.conj φ (.neg ψ))
+
+/-- Check `φ` at the start of `u vᵚ`. -/
+def check (u v : List (List Nat)) (φ : Fm) : Bool := dec (lasso u v) u.length v.length φ 0
+
+theorem check_iff (u v : List (List Nat)) (hp : 1 ≤ v.length) (φ : Fm) :
+    check u v φ = true ↔ Sat (lasso u v) φ 0 unfolding check :=
+  dec_iff _ _ _ (lasso_per u v hp) hp φ 0
+
+end LTL
+end Leecs

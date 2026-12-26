@@ -1,0 +1,40 @@
+-- LTL on lasso words u vᵚ, decided by the proved checker.
+import Leecs.Verify.LTL
+
+open Leecs Leecs.LTL
+
+def red : Fm := .atom 0
+def green : Fm := .atom 1
+def yellow : Fm := .atom 2
+def req : Fm := .atom 3
+def grant : Fm := .atom 4
+def disj (a b : Fm) : Fm := .neg (.conj (.neg a) (.neg b))
+
+/-- A traffic light: red, red, green, yellow, repeated. -/
+def light : List (List Nat) := [[0], [0], [1], [2]]
+
+/-- Requests answered one step later, then a request left waiting forever. -/
+def served : List (List Nat) := [[3], [4]]
+def starved : List (List Nat) := [[3]]
+
+def lines : List String :=
+  [s!"light ⊨ G F green: {check [] light (alw (ev green))}",
+   s!"light ⊨ F G red: {check [] light (ev (alw red))}",
+   s!"light ⊨ G (yellow → X red): {check [] light (alw (imp yellow (.next red)))}",
+   s!"light ⊨ G (green → X (green ∨ yellow)): {check [] light (alw (imp green (.next (disj green yellow))))}",
+   s!"light ⊨ red U green: {check [] light (.until red green)}",
+   s!"served ⊨ G (req → F grant): {check [] served (alw (imp req (ev grant)))}",
+   s!"[grant] then starved ⊨ G (req → F grant): {check [[4]] starved (alw (imp req (ev grant)))}",
+   s!"same word ⊨ F G req: {check [[4]] starved (ev (alw req))}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: light ⊨ G F green: true
+-- expect: light ⊨ F G red: false
+-- expect: light ⊨ G (yellow → X red): true
+-- expect: light ⊨ G (green → X (green ∨ yellow)): true
+-- expect: light ⊨ red U green: true
+-- expect: served ⊨ G (req → F grant): true
+-- expect: [grant] then starved ⊨ G (req → F grant): false
+-- expect: same word ⊨ F G req: true

@@ -70,6 +70,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.37 | Dijkstra：回報的距離皆由某條路徑達成；與 Bellman–Ford 對照 | ✅ |
 | v0.38 | 費馬小定理、兩質數的中國剩餘、RSA 正確性 | ✅ |
 | v0.39 | STLC 正規化（Tait 邏輯關係，環境與閉包的大步語意） | ✅ |
+| v0.40 | LTL：在最終週期（lasso）字上可判定，判定程序證明正確 | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -478,13 +479,19 @@ DFS、最小生成樹、Dijkstra 留作待做。
 **`normalization`**（`Logic.STLC` 中封閉、型別正確的項必定求得值）、`eval_sound`（有燃料的求值器符合 `Eval`）。測試：`twice not tt = tt`，無型別的 ω 耗盡燃料。
 小步語意的強正規化（任何歸約順序）未證。
 
+## LTL（v0.40 已完成）
+
+`Verify.LTL`：原子、¬、∧、X、U（F、G 為衍生）；無窮字上的語意 `Sat`。最終週期字（`Per w L p`）上：`per_sat`（公式也週期）、
+`small_witness`（until 的見證小於 `max i L + p`）、**`dec_iff`**（有界搜尋的判定程序與語意一致）、`lasso_per`（`u vᵚ` 週期）、`check_iff`。
+測試：紅綠燈的 `G F green`、`F G red`，請求／回應的公平性 `G (req → F grant)`。Kripke 結構上的 LTL 模型檢查（Büchi 自動機）未做。
+
 ## 尚未做的主題（截至 v0.30）
 
 以下主題有價值，但證明量大或已由其他函式庫涵蓋，暫不實作：
 - 演算法：KMP 與 Dijkstra 的最優性證明、DFS、Kruskal 的最優性（交換論證）、Prim。
 - 邏輯：一階 resolution 的完備性（Herbrand 定理、提升引理）、Skolem 化；HOL 本身；STLC 小步語意的強正規化（v0.39 已證環境語意的正規化）、System F 的正規化與保持性。
 - 可計算性：μ-遞迴 ＝ 圖靈機（Ct `MuEqTuring`）；s-m-n 與遞迴定理對圖靈機的構造（v0.21 以公理化系統代替）。
-- 驗證：LTL 與公平性、Büchi 自動機；Hoare 全正確性的完備性。
+- 驗證：Kripke 結構上的 LTL 模型檢查（Büchi 自動機）；Hoare 全正確性的完備性。
 - 數論：一般的歐拉定理（v0.38 已證費馬小定理與 RSA 正確性）。
 - ZFC：冪集、分離、正則、替換、選擇在 HF 中以句子形式成立。
 

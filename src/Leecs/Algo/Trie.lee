@@ -1,0 +1,134 @@
+/-! # Binary tries
+
+A finite map from bit strings, stored as a tree that branches on each bit.
+- `lookup_insert_same`, `lookup_insert_other`: the map laws for `insert`;
+- `lookup_erase_same`, `lookup_erase_other`: the same for `erase`;
+- `ofString`: keys from the bits of a number, for maps keyed by `Nat`. -/
+import Leecs.Prelude
+
+namespace Leecs
+namespace Trie
+
+inductive T (α : Type) where
+  | nil
+  | node (v : Option α) (l r : T α)
+
+open T
+
+variable {α : Type}
+
+def val : T α → Option α
+  | nil => none
+  | node v _ _ => v
+
+def child : T α → Bool → T α
+  | nil, _ => nil
+  | node _ l _, false => l
+  | node _ _ r, true => r
+
+def lookup (t : T α) : List Bool → Option α
+  | [] => val t
+  | b :: k => lookup (child t b) k
+
+/-- Replace the value at the root. -/
+def setVal (t : T α) (v : Option α) : T α := node v (child t false) (child t true)
+
+/-- Replace one child. -/
+def setChild (t : T α) : Bool → T α → T α
+  | false, c => node (val t) c (child t true)
+  | true, c => node (val t) (child t false) c
+
+def update (t : T α) (v : Option α) : List Bool → T α
+  | [] => setVal t v
+  | b :: k => setChild t b (update (child t b) v k)
+
+def insert (t : T α) (k : List Bool) (a : α) : T α := update t (some a) k
+def erase (t : T α) (k : List Bool) : T α := update t none k
+
+theorem val_node (v : Option α) (l r : T α) : val (node v l r) = v := by rw [val]
+theorem child_false (v : Option α) (l r : T α) : child (node v l r) false = l := by rw [child]
+theorem child_true (v : Option α) (l r : T α) : child (node v l r) true = r := by rw [child]
+theorem lookup_nil (t : T α) : lookup t [] = val t := by rw [lookup]
+theorem lookup_cons (t : T α) (b : Bool) (k : List Bool) : lookup t (b :: k) = lookup (child t b) k := by
+  rw [lookup]
+theorem update_nil (t : T α) (v : Option α) : update t v [] = setVal t v := by rw [update]
+theorem update_cons (t : T α) (v : Option α) (b : Bool) (k : List Bool) :
+    update t v (b :: k) = setChild t b (update (child t b) v k) := by rw [update]
+
+theorem val_setVal (t : T α) (v : Option α) : val (setVal t v) = v unfolding setVal := val_node _ _ _
+theorem child_setVal (t : T α) (v : Option α) (b : Bool) : child (setVal t v) b = child t b unfolding setVal := by
+  cases b with
+  | false => rw [child_false]
+  | true => rw [child_true]
+theorem val_setChild (t : T α) (b : Bool) (c : T α) : val (setChild t b c) = val t := by
+  cases b with
+  | false => rw [setChild, val_node]
+  | true => rw [setChild, val_node]
+theorem child_setChild_same (t : T α) (b : Bool) (c : T α) : child (setChild t b c) b = c := by
+  cases b with
+  | false => rw [setChild, child_false]
+  | true => rw [setChild, child_true]
+theorem child_setChild_other (t : T α) (b b' : Bool) (c : T α) (h : b ≠ b') : child (setChild t b c) b' = child t b' := by
+  cases b with
+  | false =>
+    cases b' with
+    | false => exact (h rfl).elim
+    | true => rw [setChild, child_true]
+  | true =>
+    cases b' with
+    | false => rw [setChild, child_false]
+    | true => exact (h rfl).elim
+
+/-- Lookup after update at the same key. -/
+theorem lookup_update_same (v : Option α) : (k : List Bool) → (t : T α) → lookup (update t v k) k = v
+  | [], t => by rw [update_nil, lookup_nil, val_setVal]
+  | b :: k, t => by rw [update_cons, lookup_cons, child_setChild_same, lookup_update_same v k]
+
+/-- Lookup after update at another key. -/
+theorem lookup_update_other (v : Option α) : (k k' : List Bool) → (t : T α) → k ≠ k' →
+    lookup (update t v k) k' = lookup t k'
+  | [], [], _, h => (h rfl).elim
+  | [], b :: k', t, _ => by rw [update_nil, lookup_cons, lookup_cons, child_setVal]
+  | b :: k, [], t, _ => by rw [update_cons, lookup_nil, lookup_nil, val_setChild]
+  | b :: k, b' :: k', t, h => by
+    rw [update_cons, lookup_cons, lookup_cons]
+    by_cases e : b = b'
+    · rw [← e, child_setChild_same]
+      exact lookup_update_other v k k' _ (fun x => h (by rw [e, x]))
+    · rw [child_setChild_other t b b' _ e]
+
+theorem lookup_insert_same (t : T α) (k : List Bool) (a : α) : lookup (insert t k a) k = some a unfolding insert :=
+  lookup_update_same _ k t
+theorem lookup_insert_other (t : T α) (k k' : List Bool) (a : α) (h : k ≠ k') :
+    lookup (insert t k a) k' = lookup t k' unfolding insert := lookup_update_other _ k k' t h
+theorem lookup_erase_same (t : T α) (k : List Bool) : lookup (erase t k) k = none unfolding erase :=
+  lookup_update_same _ k t
+theorem lookup_erase_other (t : T α) (k k' : List Bool) (h : k ≠ k') :
+    lookup (erase t k) k' = lookup t k' unfolding erase := lookup_update_other _ k k' t h
+
+theorem lookup_empty : (k : List Bool) → lookup (nil : T α) k = none
+  | [] => by rw [lookup_nil, val]
+  | b :: k => by rw [lookup_cons, child, lookup_empty k]
+
+/-- The bits of a number, low first (a key for maps keyed by `Nat`). -/
+def bits : Nat → Nat → List Bool
+  | 0, _ => []
+  | f + 1, n => if n = 0 then [] else decide (n % 2 = 1) :: bits f (n / 2)
+
+def keyOf (n : Nat) : List Bool := bits (n + 1) n
+
+/-- Build a map from a list of pairs (earlier pairs win). -/
+def ofList : List (List Bool × α) → T α
+  | [] => nil
+  | (k, a) :: l => insert (ofList l) k a
+
+/-- The keys and values stored, in key order. -/
+def toList : T α → List (List Bool × α)
+  | nil => []
+  | node v l r =>
+    (match v with
+     | none => []
+     | some a => [([], a)]) ++ ((toList l).map (fun p => (false :: p.1, p.2)) ++ (toList r).map (fun p => (true :: p.1, p.2)))
+
+end Trie
+end Leecs

@@ -1,0 +1,85 @@
+/-! # Union–find
+
+Quick-find: every element points at the representative of its class.
+- `union_spec`: after `union a b`, `x ~ y` iff they were already together, or
+  one was with `a` and the other with `b`;
+- `classes`: the classes stay an equivalence relation (they are the kernel of `rep`);
+- `ofEdges_spec`: after uniting along a list of edges, every edge's ends are together. -/
+import Std.Arith
+
+namespace Leecs
+namespace UnionFind
+
+structure UF where
+  rep : Nat → Nat
+
+def empty : UF := ⟨fun x => x⟩
+
+abbrev Same (u : UF) (x y : Nat) : Prop := u.rep x = u.rep y
+
+def same (u : UF) (x y : Nat) : Bool := decide (u.rep x = u.rep y)
+
+def union (u : UF) (a b : Nat) : UF := ⟨fun x => if u.rep x = u.rep a then u.rep b else u.rep x⟩
+
+theorem union_rep (u : UF) (a b x : Nat) :
+    (union u a b).rep x = if u.rep x = u.rep a then u.rep b else u.rep x unfolding union := rfl
+
+/-- **Specification of `union`.** -/
+theorem union_spec (u : UF) (a b x y : Nat) :
+    Same (union u a b) x y ↔ Same u x y ∨ (Same u x a ∧ Same u y b) ∨ (Same u x b ∧ Same u y a) := by
+  show (union u a b).rep x = (union u a b).rep y ↔ u.rep x = u.rep y ∨ (u.rep x = u.rep a ∧ u.rep y = u.rep b) ∨
+    (u.rep x = u.rep b ∧ u.rep y = u.rep a)
+  rw [union_rep, union_rep]
+  by_cases hx : u.rep x = u.rep a
+  · rw [if_pos hx]
+    by_cases hy : u.rep y = u.rep a
+    · rw [if_pos hy]
+      exact ⟨fun _ => Or.inl (by omega), fun _ => rfl⟩
+    · rw [if_neg hy]
+      constructor
+      · intro e; exact Or.inr (Or.inl ⟨hx, by omega⟩)
+      · intro k; omega
+  · rw [if_neg hx]
+    by_cases hy : u.rep y = u.rep a
+    · rw [if_pos hy]
+      constructor
+      · intro e; exact Or.inr (Or.inr ⟨e, hy⟩)
+      · intro k; omega
+    · rw [if_neg hy]
+      constructor
+      · intro e; exact Or.inl e
+      · intro k; omega
+
+theorem classes (u : UF) : (∀ x, Same u x x) ∧ (∀ x y, Same u x y → Same u y x) ∧
+    (∀ x y z, Same u x y → Same u y z → Same u x z) :=
+  ⟨fun _ => rfl, fun _ _ h => h.symm, fun _ _ _ h1 h2 => h1.trans h2⟩
+
+theorem union_joins (u : UF) (a b : Nat) : Same (union u a b) a b :=
+  (union_spec u a b a b).mpr (Or.inr (Or.inl ⟨rfl, rfl⟩))
+
+theorem union_keeps (u : UF) (a b x y : Nat) (h : Same u x y) : Same (union u a b) x y :=
+  (union_spec u a b x y).mpr (Or.inl h)
+
+/-- Unite along every edge. -/
+def ofEdges (u : UF) : List (Nat × Nat) → UF
+  | [] => u
+  | e :: es => ofEdges (union u e.1 e.2) es
+
+theorem ofEdges_nil (u : UF) : ofEdges u [] = u unfolding ofEdges := rfl
+theorem ofEdges_cons (u : UF) (e : Nat × Nat) (es : List (Nat × Nat)) :
+    ofEdges u (e :: es) = ofEdges (union u e.1 e.2) es unfolding ofEdges := rfl
+
+theorem ofEdges_keeps : (es : List (Nat × Nat)) → (u : UF) → (x y : Nat) → Same u x y → Same (ofEdges u es) x y
+  | [], u, x, y, h => by rw [ofEdges_nil]; exact h
+  | e :: es, u, x, y, h => by rw [ofEdges_cons]; exact ofEdges_keeps es _ x y (union_keeps u _ _ x y h)
+
+theorem ofEdges_spec : (es : List (Nat × Nat)) → (u : UF) → ∀ e, e ∈ es → Same (ofEdges u es) e.1 e.2
+  | [], _, e, m => False.elim ((List.mem_nil_iff e).mp m)
+  | d :: es, u, e, m => by
+    rw [ofEdges_cons]
+    cases List.mem_cons.mp m with
+    | inl k => rw [k]; exact ofEdges_keeps es _ _ _ (union_joins u _ _)
+    | inr k => exact ofEdges_spec es _ e k
+
+end UnionFind
+end Leecs

@@ -36,6 +36,9 @@ lee test         # run tests/
 | `Leecs.SetTheory.ZFC` | ZFC axioms as first-order sentences | HF satisfies extensionality, empty set, pairing, union |
 | `Leecs.Logic.Goedel` | Gödel numbering, diagonal lemma, provability logic | first incompleteness (semantic and syntactic), Tarski, Löb, second incompleteness, via halting |
 | `Leecs.Algo.Sorting` | insertion, merge and quick sort; binary search | each sort returns a sorted permutation; binary search finds x iff x occurs |
+| `Leecs.Algo.Heap` | skew heap, heapsort | meld keeps elements and heap order; root is the minimum; heapsort is correct |
+| `Leecs.Algo.UnionFind` | quick-find union–find | exact specification of union |
+| `Leecs.Algo.Trie` | binary tries | map laws for insert and erase |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

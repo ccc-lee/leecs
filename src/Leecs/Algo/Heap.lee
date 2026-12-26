@@ -1,0 +1,226 @@
+/-! # Skew heaps and heapsort
+
+A heap is a binary tree whose root is at most everything below it.
+- `meld_perm`, `meld_heap`: merging keeps the elements and the heap property;
+- `insert`, `deleteMin`, and `root_min`: the root is the minimum;
+- `hsort_sorted`, `hsort_perm`: heapsort returns a sorted permutation. -/
+import Std.Arith
+import Std.ListLemmas
+import Std.Perm
+import Leecs.Algo.Sorting
+
+namespace Leecs
+namespace Heap
+
+open List Leecs.Sorting
+
+inductive Tree where
+  | leaf
+  | node (l : Tree) (x : Nat) (r : Tree)
+
+open Tree
+
+def toList : Tree → List Nat
+  | leaf => []
+  | node l x r => x :: (toList l ++ toList r)
+
+theorem toList_leaf : toList leaf = [] := by rw [toList]
+theorem toList_node (l : Tree) (x : Nat) (r : Tree) : toList (node l x r) = x :: (toList l ++ toList r) := by
+  rw [toList]
+
+def size (h : Tree) : Nat := (toList h).length
+
+inductive IsHeap : Tree → Prop where
+  | leaf : IsHeap leaf
+  | node {l r : Tree} {x : Nat} : IsHeap l → IsHeap r → (∀ z, z ∈ toList l → x ≤ z) → (∀ z, z ∈ toList r → x ≤ z) →
+      IsHeap (node l x r)
+
+/-- Merge, with fuel. -/
+def meld : Nat → Tree → Tree → Tree
+  | 0, a, _ => a
+  | _ + 1, leaf, b => b
+  | _ + 1, node l x r, leaf => node l x r
+  | f + 1, node l1 x r1, node l2 y r2 =>
+    if x ≤ y then node (meld f r1 (node l2 y r2)) x l1 else node (meld f (node l1 x r1) r2) y l2
+
+theorem meld_zero (a b : Tree) : meld 0 a b = a unfolding meld := rfl
+theorem meld_leaf (f : Nat) (b : Tree) : meld (f + 1) leaf b = b unfolding meld := rfl
+theorem meld_leaf' (f : Nat) (l : Tree) (x : Nat) (r : Tree) : meld (f + 1) (node l x r) leaf = node l x r
+    unfolding meld := rfl
+theorem meld_node (f : Nat) (l1 : Tree) (x : Nat) (r1 l2 : Tree) (y : Nat) (r2 : Tree) :
+    meld (f + 1) (node l1 x r1) (node l2 y r2) =
+      (if x ≤ y then node (meld f r1 (node l2 y r2)) x l1 else node (meld f (node l1 x r1) r2) y l2)
+    unfolding meld := rfl
+
+theorem len_node (l : Tree) (x : Nat) (r : Tree) :
+    (toList (node l x r)).length = (toList l).length + (toList r).length + 1 := by
+  rw [toList_node, List.length_cons, List.length_append]
+
+theorem meld_perm : (f : Nat) → (a b : Tree) → (toList a).length + (toList b).length ≤ f →
+    Perm (toList (meld f a b)) (toList a ++ toList b)
+  | 0, leaf, leaf, _ => by
+    rw [meld_zero, toList_leaf, List.nil_append]; exact Perm.nil
+  | 0, node l x r, _, h => by rw [len_node] at h; omega
+  | 0, leaf, node l x r, h => by rw [len_node] at h; omega
+  | f + 1, leaf, b, _ => by rw [meld_leaf, toList_leaf, List.nil_append]; exact Perm.refl _
+  | f + 1, node l x r, leaf, _ => by rw [meld_leaf', toList_leaf, List.append_nil]; exact Perm.refl _
+  | f + 1, node l1 x r1, node l2 y r2, h => by
+    rw [len_node, len_node] at h
+    rw [meld_node]
+    by_cases c : x ≤ y
+    · rw [if_pos c, toList_node, toList_node l1 x r1, List.cons_append]
+      have ih := meld_perm f r1 (node l2 y r2) (by rw [len_node]; omega)
+      apply Perm.cons x
+      -- meld r1 B ++ l1  ~  l1 ++ r1 ++ B
+      refine Perm.trans (perm_comm _ _) ?_
+      rw [List.append_assoc]
+      exact Perm.append_left _ ih
+    · rw [if_neg c, toList_node, toList_node l2 y r2]
+      have ih := meld_perm f (node l1 x r1) r2 (by rw [len_node]; omega)
+      -- y :: (meld A r2 ++ l2) ~ (x :: (l1 ++ r1)) ++ y :: (l2 ++ r2)
+      refine Perm.trans ?_ (Perm.middle y _ _)
+      apply Perm.cons y
+      refine Perm.trans (perm_app ih (Perm.refl _)) ?_
+      rw [List.append_assoc]
+      exact Perm.append_left _ (perm_comm _ _)
+
+theorem mem_meld {f : Nat} {a b : Tree} (h : (toList a).length + (toList b).length ≤ f) {z : Nat}
+    (m : z ∈ toList (meld f a b)) : z ∈ toList a ∨ z ∈ toList b :=
+  List.mem_append.mp ((meld_perm f a b h).mem m)
+
+theorem meld_heap : (f : Nat) → (a b : Tree) → (toList a).length + (toList b).length ≤ f →
+    IsHeap a → IsHeap b → IsHeap (meld f a b)
+  | 0, leaf, leaf, _, _, _ => by rw [meld_zero]; exact IsHeap.leaf
+  | 0, node l x r, _, h, _, _ => by rw [len_node] at h; omega
+  | 0, leaf, node l x r, h, _, _ => by rw [len_node] at h; omega
+  | f + 1, leaf, b, _, _, hb => by rw [meld_leaf]; exact hb
+  | f + 1, node l x r, leaf, _, ha, _ => by rw [meld_leaf']; exact ha
+  | f + 1, node l1 x r1, node l2 y r2, h, ha, hb => by
+    rw [len_node, len_node] at h
+    rw [meld_node]
+    cases ha with
+    | node hl1 hr1 ml1 mr1 =>
+      by_cases c : x ≤ y
+      · rw [if_pos c]
+        refine IsHeap.node (meld_heap f r1 _ (by rw [len_node]; omega) hr1 hb) hl1 (fun z m => ?_) ml1
+        cases mem_meld (by rw [len_node]; omega) m with
+        | inl k => exact mr1 z k
+        | inr k =>
+          rw [toList_node] at k
+          cases hb with
+          | node _ _ ml2 mr2 =>
+            cases List.mem_cons.mp k with
+            | inl e => rw [e]; exact c
+            | inr k2 =>
+              cases List.mem_append.mp k2 with
+              | inl k3 => have := ml2 z k3; omega
+              | inr k3 => have := mr2 z k3; omega
+      · rw [if_neg c]
+        cases hb with
+        | node hl2 hr2 ml2 mr2 =>
+          refine IsHeap.node (meld_heap f _ r2 (by rw [len_node]; omega) (IsHeap.node hl1 hr1 ml1 mr1) hr2) hl2
+            (fun z m => ?_) ml2
+          cases mem_meld (by rw [len_node]; omega) m with
+          | inr k => exact mr2 z k
+          | inl k =>
+            rw [toList_node] at k
+            cases List.mem_cons.mp k with
+            | inl e => rw [e]; omega
+            | inr k2 =>
+              cases List.mem_append.mp k2 with
+              | inl k3 => have := ml1 z k3; omega
+              | inr k3 => have := mr1 z k3; omega
+
+/-- **The root is the minimum.** -/
+theorem root_min {l r : Tree} {x : Nat} (h : IsHeap (node l x r)) : ∀ z, z ∈ toList (node l x r) → x ≤ z := by
+  intro z m
+  rw [toList_node] at m
+  cases h with
+  | node _ _ ml mr =>
+    cases List.mem_cons.mp m with
+    | inl e => rw [e]; exact Nat.le_refl _
+    | inr k =>
+      cases List.mem_append.mp k with
+      | inl k1 => exact ml z k1
+      | inr k2 => exact mr z k2
+
+def insert (x : Nat) (h : Tree) : Tree := meld ((toList h).length + 1) (node leaf x leaf) h
+
+theorem len_single (x : Nat) : (toList (node leaf x leaf)).length = 1 := by
+  rw [len_node, toList_leaf, List.length_nil]; omega
+
+theorem insert_perm (x : Nat) (h : Tree) : Perm (toList (insert x h)) (x :: toList h) unfolding insert := by
+  have p := meld_perm ((toList h).length + 1) (node leaf x leaf) h (by rw [len_single]; omega)
+  rw [toList_node, toList_leaf, List.nil_append, List.cons_append, List.nil_append] at p
+  exact p
+
+theorem single_heap (x : Nat) : IsHeap (node leaf x leaf) :=
+  IsHeap.node IsHeap.leaf IsHeap.leaf (fun z m => by rw [toList_leaf] at m; exact False.elim ((List.mem_nil_iff z).mp m))
+    (fun z m => by rw [toList_leaf] at m; exact False.elim ((List.mem_nil_iff z).mp m))
+
+theorem insert_heap (x : Nat) (h : Tree) (hh : IsHeap h) : IsHeap (insert x h) unfolding insert :=
+  meld_heap _ _ _ (by rw [len_single]; omega) (single_heap x) hh
+
+/-- Build a heap from a list. -/
+def build : List Nat → Tree
+  | [] => leaf
+  | x :: l => insert x (build l)
+
+theorem build_perm : (l : List Nat) → Perm (toList (build l)) l
+  | [] => by rw [build, toList_leaf]; exact Perm.nil
+  | x :: l => by rw [build]; exact Perm.trans (insert_perm x _) (Perm.cons x (build_perm l))
+
+theorem build_heap : (l : List Nat) → IsHeap (build l)
+  | [] => by rw [build]; exact IsHeap.leaf
+  | x :: l => by rw [build]; exact insert_heap x _ (build_heap l)
+
+/-- Repeatedly remove the minimum, with fuel. -/
+def drain : Nat → Tree → List Nat
+  | 0, _ => []
+  | _ + 1, leaf => []
+  | f + 1, node l x r => x :: drain f (meld ((toList l).length + (toList r).length) l r)
+
+theorem drain_leaf (f : Nat) : drain (f + 1) leaf = [] unfolding drain := rfl
+theorem drain_node (f : Nat) (l : Tree) (x : Nat) (r : Tree) :
+    drain (f + 1) (node l x r) = x :: drain f (meld ((toList l).length + (toList r).length) l r) unfolding drain := rfl
+theorem drain_zero (h : Tree) : drain 0 h = [] unfolding drain := rfl
+
+theorem drain_perm : (f : Nat) → (h : Tree) → (toList h).length ≤ f → Perm (drain f h) (toList h)
+  | 0, leaf, _ => by rw [drain_zero, toList_leaf]; exact Perm.nil
+  | 0, node l x r, hl => by rw [len_node] at hl; omega
+  | f + 1, leaf, _ => by rw [drain_leaf, toList_leaf]; exact Perm.nil
+  | f + 1, node l x r, hl => by
+    rw [len_node] at hl
+    rw [drain_node, toList_node]
+    have p := meld_perm _ l r (Nat.le_refl _)
+    exact Perm.cons x (Perm.trans (drain_perm f _ (by rw [p.length_eq, List.length_append]; omega)) p)
+
+theorem drain_sorted : (f : Nat) → (h : Tree) → (toList h).length ≤ f → IsHeap h → Sorted (drain f h)
+  | 0, _, _, _ => by rw [drain_zero]; exact Sorted.nil
+  | f + 1, leaf, _, _ => by rw [drain_leaf]; exact Sorted.nil
+  | f + 1, node l x r, hl, hh => by
+    rw [len_node] at hl
+    rw [drain_node]
+    have mn := root_min hh
+    have p := meld_perm _ l r (Nat.le_refl _)
+    have fuel : (toList (meld ((toList l).length + (toList r).length) l r)).length ≤ f := by
+      rw [p.length_eq, List.length_append]; omega
+    cases hh with
+    | node hl' hr' _ _ =>
+      refine Sorted.cons (fun z m => ?_) (drain_sorted f _ fuel (meld_heap _ l r (Nat.le_refl _) hl' hr'))
+      have k := p.mem ((drain_perm f _ fuel).mem m)
+      apply mn z
+      rw [toList_node]
+      exact List.mem_cons_of_mem _ k
+
+/-- **Heapsort.** -/
+def hsort (l : List Nat) : List Nat := drain l.length (build l)
+
+theorem hsort_perm (l : List Nat) : Perm (hsort l) l unfolding hsort :=
+  Perm.trans (drain_perm _ _ (by rw [(build_perm l).length_eq]; exact Nat.le_refl _)) (build_perm l)
+
+theorem hsort_sorted (l : List Nat) : Sorted (hsort l) unfolding hsort :=
+  drain_sorted _ _ (by rw [(build_perm l).length_eq]; exact Nat.le_refl _) (build_heap l)
+
+end Heap
+end Leecs

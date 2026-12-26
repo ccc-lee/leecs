@@ -33,3 +33,6 @@ import Leecs.SetTheory.HF
 import Leecs.SetTheory.ZFC
 import Leecs.Logic.Goedel
 import Leecs.Algo.Sorting
+import Leecs.Algo.Heap
+import Leecs.Algo.UnionFind
+import Leecs.Algo.Trie

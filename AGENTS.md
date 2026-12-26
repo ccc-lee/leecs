@@ -59,3 +59,5 @@ before writing `.lee` files: Lee looks like Lean 4 but is not Lean. Never edit t
 - `Sort` is a keyword (the universe): a namespace cannot be called `Sort`.
 - `def lo p l := l.filter …` hides the filter from `List.mem_filter`: use `abbrev`. Same for a `def … : Prop`
   used as a function (`Mono p i j …`).
+- `open Leecs.Sorting` brings `merge_perm` etc. into scope and shadows same-named lemmas of the current file: pick distinct names (`meld`).
+- `omega` does not see through an `abbrev` Prop (`Same u x y`): `show` the unfolded statement first.

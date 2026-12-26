@@ -1,0 +1,196 @@
+/-! # Deterministic finite automata
+
+A `DFA σ Q` over the alphabet `σ` has a start state, a total transition
+function and a set of accepting states (a `Bool` test). `Q` may be any type;
+the machines built here have finitely many reachable states.
+
+Proved: running on `u ++ v` is running on `u` then on `v`; the complement,
+product (intersection, union) and difference constructions recognize the
+complement, intersection, union and difference of the languages. Examples:
+"an even number of `true`s" and "binary numbers divisible by 3", each proved
+against its arithmetic definition. -/
+import Std.Arith
+import Std.List
+
+namespace Leecs
+
+structure DFA (σ Q : Type) where
+  start : Q
+  step : Q → σ → Q
+  accept : Q → Bool
+
+namespace DFA
+
+variable {σ Q P : Type}
+
+/-- The state reached from `q` after reading `w`. -/
+def run (d : DFA σ Q) : Q → List σ → Q
+  | q, [] => q
+  | q, a :: w => run d (d.step q a) w
+
+def accepts (d : DFA σ Q) (w : List σ) : Bool := d.accept (d.run d.start w)
+
+theorem run_nil (d : DFA σ Q) (q : Q) : d.run q [] = q := by rw [run]
+
+theorem run_cons (d : DFA σ Q) (q : Q) (a : σ) (w : List σ) :
+    d.run q (a :: w) = d.run (d.step q a) w := by rw [run]
+
+theorem run_append (d : DFA σ Q) : (q : Q) → (u v : List σ) → d.run q (u ++ v) = d.run (d.run q u) v
+  | q, [], v => by rw [List.nil_append, run_nil]
+  | q, a :: u, v => by rw [List.cons_append, run_cons, run_cons, run_append d (d.step q a) u v]
+
+/-! ## Closure properties -/
+
+/-- Accept exactly the words `d` rejects. -/
+def compl (d : DFA σ Q) : DFA σ Q := ⟨d.start, d.step, fun q => !d.accept q⟩
+
+theorem run_compl (d : DFA σ Q) : (q : Q) → (w : List σ) → d.compl.run q w = d.run q w
+    unfolding compl
+  | q, [] => by rw [run_nil, run_nil]
+  | q, a :: w => by
+    rw [run_cons, run_cons]
+    exact run_compl d (d.step q a) w
+
+theorem accepts_compl (d : DFA σ Q) (w : List σ) : d.compl.accepts w = !d.accepts w
+    unfolding accepts compl := by
+  show (!d.accept (d.compl.run d.start w)) = !d.accept (d.run d.start w)
+  rw [run_compl]
+
+/-- Run two machines side by side; `f` combines their verdicts. -/
+def prod (d₁ : DFA σ Q) (d₂ : DFA σ P) (f : Bool → Bool → Bool) : DFA σ (Q × P) :=
+  ⟨(d₁.start, d₂.start), fun s a => (d₁.step s.1 a, d₂.step s.2 a), fun s => f (d₁.accept s.1) (d₂.accept s.2)⟩
+
+theorem run_prod (d₁ : DFA σ Q) (d₂ : DFA σ P) (f : Bool → Bool → Bool) :
+    (q : Q) → (p : P) → (w : List σ) → (prod d₁ d₂ f).run (q, p) w = (d₁.run q w, d₂.run p w)
+    unfolding prod
+  | q, p, [] => by rw [run_nil, run_nil, run_nil]
+  | q, p, a :: w => by
+    rw [run_cons, run_cons, run_cons]
+    exact run_prod d₁ d₂ f (d₁.step q a) (d₂.step p a) w
+
+theorem accepts_prod (d₁ : DFA σ Q) (d₂ : DFA σ P) (f : Bool → Bool → Bool) (w : List σ) :
+    (prod d₁ d₂ f).accepts w = f (d₁.accepts w) (d₂.accepts w) unfolding accepts prod := by
+  show f (d₁.accept ((prod d₁ d₂ f).run (d₁.start, d₂.start) w).1)
+      (d₂.accept ((prod d₁ d₂ f).run (d₁.start, d₂.start) w).2) = _
+  rw [run_prod]
+  rfl
+
+def inter (d₁ : DFA σ Q) (d₂ : DFA σ P) : DFA σ (Q × P) := prod d₁ d₂ (fun a b => a && b)
+def union (d₁ : DFA σ Q) (d₂ : DFA σ P) : DFA σ (Q × P) := prod d₁ d₂ (fun a b => a || b)
+def diff (d₁ : DFA σ Q) (d₂ : DFA σ P) : DFA σ (Q × P) := prod d₁ d₂ (fun a b => a && !b)
+
+theorem accepts_inter (d₁ : DFA σ Q) (d₂ : DFA σ P) (w : List σ) :
+    (inter d₁ d₂).accepts w = (d₁.accepts w && d₂.accepts w) unfolding inter :=
+  accepts_prod d₁ d₂ _ w
+
+theorem accepts_union (d₁ : DFA σ Q) (d₂ : DFA σ P) (w : List σ) :
+    (union d₁ d₂).accepts w = (d₁.accepts w || d₂.accepts w) unfolding union :=
+  accepts_prod d₁ d₂ _ w
+
+theorem accepts_diff (d₁ : DFA σ Q) (d₂ : DFA σ P) (w : List σ) :
+    (diff d₁ d₂).accepts w = (d₁.accepts w && !d₂.accepts w) unfolding diff :=
+  accepts_prod d₁ d₂ _ w
+
+/-! ## Examples -/
+
+/-- A bit as a number. -/
+def bit : Bool → Nat
+  | false => 0
+  | true => 1
+
+theorem bit_false : bit false = 0 := by rw [bit]
+theorem bit_true : bit true = 1 := by rw [bit]
+theorem bit_le (b : Bool) : bit b ≤ 1 := by
+  cases b
+  · rw [bit_false]; decide
+  · rw [bit_true]; decide
+
+/-- Parity of the number of `true`s: the state is "odd so far". -/
+def evenTrues : DFA Bool Bool := ⟨false, fun q b => q != b, fun q => !q⟩
+
+def countTrue : List Bool → Nat
+  | [] => 0
+  | b :: w => bit b + countTrue w
+
+/-- Odd number of `true`s, as a Boolean recursion. -/
+def oddTrues : List Bool → Bool
+  | [] => false
+  | b :: w => b != oddTrues w
+
+theorem ne_true_of_false {b : Bool} (h : b = false) : ¬(b = true) := by
+  intro k
+  rw [h] at k
+  exact Bool.false_ne_true k
+
+theorem oddTrues_spec : (w : List Bool) → (oddTrues w = true ↔ countTrue w % 2 = 1)
+  | [] => by
+    rw [oddTrues, countTrue]
+    exact ⟨fun h => (Bool.false_ne_true h).elim, fun h => by omega⟩
+  | b :: w => by
+    have ih := oddTrues_spec w
+    rw [oddTrues, countTrue]
+    cases b <;> cases h : oddTrues w <;> first | rw [bit_false] | rw [bit_true]
+    · have : ¬(countTrue w % 2 = 1) := fun k => ne_true_of_false h (ih.mpr k)
+      exact ⟨fun e => (Bool.false_ne_true e).elim, fun e => False.elim (by omega)⟩
+    · have k := ih.mp h
+      exact ⟨fun _ => by omega, fun _ => rfl⟩
+    · have : ¬(countTrue w % 2 = 1) := fun k => ne_true_of_false h (ih.mpr k)
+      exact ⟨fun _ => by omega, fun _ => rfl⟩
+    · have k := ih.mp h
+      exact ⟨fun e => (Bool.false_ne_true e).elim, fun e => False.elim (by omega)⟩
+
+theorem evenTrues_run : (q : Bool) → (w : List Bool) → evenTrues.run q w = (q != oddTrues w)
+    unfolding evenTrues
+  | q, [] => by
+    rw [run_nil, oddTrues]
+    cases q <;> rfl
+  | q, b :: w => by
+    rw [run_cons, evenTrues_run (evenTrues.step q b) w, oddTrues]
+    show ((q != b) != oddTrues w) = (q != (b != oddTrues w))
+    cases q <;> cases b <;> cases oddTrues w <;> rfl
+
+theorem evenTrues_accepts (w : List Bool) : evenTrues.accepts w = true ↔ countTrue w % 2 = 0
+    unfolding accepts evenTrues := by
+  show (!evenTrues.run false w) = true ↔ _
+  rw [evenTrues_run]
+  have k := oddTrues_spec w
+  cases h : oddTrues w
+  · have : ¬(countTrue w % 2 = 1) := fun e => ne_true_of_false h (k.mpr e)
+    exact ⟨fun _ => by omega, fun _ => rfl⟩
+  · have := k.mp h
+    exact ⟨fun e => (Bool.false_ne_true e).elim, fun e => False.elim (by omega)⟩
+
+/-- The value of a binary numeral read most significant bit first, after a prefix worth `acc`. -/
+def binFrom : Nat → List Bool → Nat
+  | acc, [] => acc
+  | acc, b :: w => binFrom (2 * acc + bit b) w
+
+def binVal (w : List Bool) : Nat := binFrom 0 w
+
+/-- Remainder modulo 3 of the bits read so far. -/
+def div3 : DFA Bool Nat := ⟨0, fun q b => (2 * q + bit b) % 3, fun q => q == 0⟩
+
+theorem div3_run : (w : List Bool) → (q : Nat) → div3.run (q % 3) w = binFrom q w % 3
+    unfolding div3
+  | [], q => by rw [run_nil, binFrom]
+  | b :: w, q => by
+    rw [run_cons, binFrom]
+    have e : div3.step (q % 3) b = (2 * q + bit b) % 3 := by
+      show (2 * (q % 3) + bit b) % 3 = _
+      have := bit_le b
+      omega
+    rw [e]
+    exact div3_run w (2 * q + bit b)
+
+/-- The machine accepts exactly the binary numerals divisible by 3. -/
+theorem div3_accepts (w : List Bool) : div3.accepts w = true ↔ binVal w % 3 = 0
+    unfolding accepts binVal div3 := by
+  show (div3.run 0 w == 0) = true ↔ binFrom 0 w % 3 = 0
+  have k := div3_run w 0
+  have z : (0 : Nat) % 3 = 0 := by decide
+  rw [z] at k
+  rw [k]
+  exact ⟨fun h => Nat.eq_of_beq_eq_true _ _ h, fun h => by rw [h]; exact Nat.beq_refl 0⟩
+
+end DFA
+end Leecs

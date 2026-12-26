@@ -6,6 +6,23 @@ leecs 是用 Lee 寫的計算機科學函式庫：資料結構、演算法、計
 
 圖例：✅ 完成　🚧 進行中　⬜ 未開始
 
+## 參考
+
+計算理論部分以 Ct（`/Users/Shared/ccc/project/muse/lean/leanai/sci/ct/Ct`，純 Lean 4 核心的計算理論教學庫）為藍本移植，
+並在 Ct 較淺的地方加深：Ct 已證的（子集構造 `toDFA_accepts_iff`、停機問題對角化、SAT→ILP 化約、STLC 型別安全、
+CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文法、圖靈機、正規表示式、PDA 不存在）在 leecs 補上定理。
+
+| Ct 模組 | leecs 對應 | 版本 |
+|---|---|---|
+| `Fsm`、`Automata` | `Leecs.Automata.DFA`、`NFA` | v0.2 ✅ |
+| `Regex` | `Leecs.Automata.Regex`（加上 derivative 正確性定理） | v0.3 |
+| `Grammar` | `Leecs.Grammar`（加上推導 ↔ 語言定義的定理） | v0.4 |
+| （無） | `Leecs.Automata.PDA`、抽取引理 | v0.5–v0.6 |
+| `Turing` | `Leecs.Turing` | v0.7 |
+| `Halting`、`Mu`、`MuEqTuring`、`Lambda`、`CurryHoward`、`Stlc*`、`SystemF` | `Leecs.Computability`、`Leecs.Lambda` | v0.8 |
+| `NPHard` | `Leecs.Complexity` | v0.9 |
+| `Temporal`、`ModelChecking` | `Leecs.Verify`（LTL 不變式、CTL 模型檢查） | v0.14（新增） |
+
 ## 版本順序
 
 使用者的優先順序（2026-12-26）：計算理論（自動機、圖靈機、喬姆斯基階層、SAT／NP-complete）優先；
@@ -14,7 +31,7 @@ leecs 是用 Lee 寫的計算機科學函式庫：資料結構、演算法、計
 | 版本 | 內容 | 狀態 |
 |---|---|---|
 | v0.1 | 套件骨架；M1 前半：Stack、Queue、BST | ✅ |
-| v0.2 | M3a 有限自動機：DFA、NFA、子集構造、DFA/NFA 等價 | ⬜ |
+| v0.2 | M3a 有限自動機：DFA、NFA、子集構造、DFA/NFA 等價 | ✅ |
 | v0.3 | M3b 正規表示式：Thompson 構造、derivative 比對、與 NFA 等價 | ⬜ |
 | v0.4 | M3c 文法與喬姆斯基階層：Type 0–3 文法、推導、範例語言 | ⬜ |
 | v0.5 | M3d 堆疊自動機（PDA）：aⁿbⁿ、回文、括號；CFG → PDA | ⬜ |
@@ -26,6 +43,7 @@ leecs 是用 Lee 寫的計算機科學函式庫：資料結構、演算法、計
 | v0.11 | M2 排序：插入／合併／快速排序，已排序＋排列定理；二分搜尋 | ⬜ |
 | v0.12 | M2 圖演算法：BFS、DFS、最短路徑、最小生成樹；動態規劃 | ⬜ |
 | v0.13 | M3i 剖析：CYK、LL(1)/遞迴下降，與文法語意等價 | ⬜ |
+| v0.14 | 形式化驗證（移植 Ct）：Kripke 結構、LTL 歸納不變式、CTL 模型檢查與 `sat_iff` | ⬜ |
 
 ## M1 資料結構（`src/Leecs/`）
 
@@ -58,6 +76,11 @@ leecs 是用 Lee 寫的計算機科學函式庫：資料結構、演算法、計
 | 停機的機器編碼 | Type 0 遞迴可列舉、不可判定 | 模擬 TM 的無限制文法 | 通用 TM（只能半判定） | 停機問題不可判定（對角化） | v0.7–v0.8 |
 
 ### M3a 有限狀態機（`Leecs.Automata.DFA`, `NFA`）
+已完成（v0.2）：`DFA.run_append`、`accepts_compl`、`accepts_inter`／`union`／`diff`（乘積構造）；
+`evenTrues_accepts`（偶數個 1 ↔ `countTrue w % 2 = 0`）、`div3_accepts`（DFA 接受 ↔ 二進位值可被 3 整除）；
+`NFA.accepts_iff`（模擬器 ↔ 路徑語意）、`toDFA_accepts_iff`（子集構造）、`ofDFA_lang_iff`（DFA 即 NFA）。
+Mealy／Moore 機與以 `aⁿbᵐ` 為例的 DFA 留到 v0.4 與文法一起做。
+
 - `DFA σ Q`：`start`、`step`、`accept : Q → Bool`；`run`、`accepts`；狀態可為任意型別（有限性以 `List Q` 列舉）。
 - `NFA`：轉移到 `List Q`（ε 轉移另以 ε-NFA 處理）；`accepts` 以狀態集合（list）模擬。
 - 子集構造 `NFA.toDFA`；**定理**：`(n.toDFA).accepts w = n.accepts w`。

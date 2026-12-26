@@ -1,0 +1,219 @@
+/-! # Nondeterministic finite automata and the subset construction
+
+An `NFA σ Q` has a list of start states, a transition relation given as a
+function to lists of successors, and accepting states. Its language is defined
+by paths (`Reach`), independently of any algorithm.
+
+Proved (Rabin–Scott 1959): the subset construction `toDFA` accepts exactly the
+NFA's language (`toDFA_accepts_iff`), and every DFA is an NFA with the same
+language (`ofDFA_lang_iff`). So DFAs and NFAs recognize the same languages.
+Ported from Ct (`Ct/Automata.lean`), generalized to any state type with
+decidable equality. -/
+import Leecs.Automata.DFA
+import Std.ListLemmas
+
+namespace Leecs
+
+/-- Add `x` unless it is already there. -/
+def insertNew {Q : Type} [DecidableEq Q] (x : Q) (l : List Q) : List Q := if x ∈ l then l else x :: l
+
+/-- Remove duplicates, keeping the last occurrence. -/
+def dedup {Q : Type} [DecidableEq Q] : List Q → List Q
+  | [] => []
+  | x :: xs => insertNew x (dedup xs)
+
+theorem dedup_nil {Q : Type} [DecidableEq Q] : dedup ([] : List Q) = [] unfolding dedup := rfl
+
+theorem dedup_cons {Q : Type} [DecidableEq Q] (x : Q) (xs : List Q) :
+    dedup (x :: xs) = insertNew x (dedup xs) unfolding dedup := rfl
+
+theorem mem_dedup {Q : Type} [DecidableEq Q] {a : Q} : (l : List Q) → (a ∈ dedup l ↔ a ∈ l)
+  | [] => by
+    rw [dedup_nil]
+  | x :: xs => by
+    have ih := mem_dedup (a := a) xs
+    rw [dedup_cons, insertNew]
+    by_cases h : x ∈ dedup xs
+    · rw [if_pos h]
+      constructor
+      · intro m
+        exact List.mem_cons_of_mem x (ih.mp m)
+      · intro m
+        cases List.mem_cons.mp m with
+        | inl e => rw [e]; exact h
+        | inr m2 => exact ih.mpr m2
+    · rw [if_neg h]
+      constructor
+      · intro m
+        cases List.mem_cons.mp m with
+        | inl e => rw [e]; exact List.mem_cons_self x xs
+        | inr m2 => exact List.mem_cons_of_mem x (ih.mp m2)
+      · intro m
+        cases List.mem_cons.mp m with
+        | inl e => rw [e]; exact List.mem_cons_self x _
+        | inr m2 => exact List.mem_cons_of_mem x (ih.mpr m2)
+
+theorem any_iff {Q : Type} {p : Q → Bool} : (l : List Q) → (l.any p = true ↔ ∃ x, x ∈ l ∧ p x = true)
+  | [] => by
+    rw [List.any]
+    exact ⟨fun h => (Bool.false_ne_true h).elim,
+      fun ⟨x, m, _⟩ => False.elim ((List.mem_nil_iff x).mp m)⟩
+  | y :: ys => by
+    have ih := any_iff (p := p) ys
+    rw [List.any]
+    cases hy : p y
+    · show ys.any p = true ↔ _
+      constructor
+      · intro h
+        obtain ⟨x, m, px⟩ := ih.mp h
+        exact ⟨x, List.mem_cons_of_mem y m, px⟩
+      · intro ⟨x, m, px⟩
+        cases List.mem_cons.mp m with
+        | inl e =>
+          rw [e, hy] at px
+          exact (Bool.false_ne_true px).elim
+        | inr m2 => exact ih.mpr ⟨x, m2, px⟩
+    · exact ⟨fun _ => ⟨y, List.mem_cons_self y ys, hy⟩, fun _ => rfl⟩
+
+structure NFA (σ Q : Type) where
+  start : List Q
+  step : Q → σ → List Q
+  accept : Q → Bool
+
+namespace NFA
+
+variable {σ Q : Type}
+
+/-- `Reach n q w t`: reading `w` from `q` can end in `t`. -/
+inductive Reach (n : NFA σ Q) : Q → List σ → Q → Prop where
+  | nil (q : Q) : Reach n q [] q
+  | cons (q r : Q) (a : σ) (w : List σ) (t : Q) : r ∈ n.step q a → Reach n r w t → Reach n q (a :: w) t
+
+/-- The language, defined by paths. -/
+def Lang (n : NFA σ Q) (w : List σ) : Prop :=
+  ∃ q, q ∈ n.start ∧ ∃ f, n.accept f = true ∧ Reach n q w f
+
+variable [DecidableEq Q]
+
+/-- One step on a set of states. -/
+def stepSet (n : NFA σ Q) (S : List Q) (a : σ) : List Q := dedup (S.flatMap (fun p => n.step p a))
+
+def runSet (n : NFA σ Q) : List Q → List σ → List Q
+  | S, [] => S
+  | S, a :: w => runSet n (n.stepSet S a) w
+
+/-- Accept by simulating all paths at once. -/
+def accepts (n : NFA σ Q) (w : List σ) : Bool := (n.runSet (dedup n.start) w).any n.accept
+
+/-- The subset construction: a DFA whose states are sets (lists) of NFA states. -/
+def toDFA (n : NFA σ Q) : DFA σ (List Q) := ⟨dedup n.start, n.stepSet, fun S => S.any n.accept⟩
+
+theorem mem_stepSet (n : NFA σ Q) (S : List Q) (a : σ) (q : Q) :
+    q ∈ n.stepSet S a ↔ ∃ p, p ∈ S ∧ q ∈ n.step p a unfolding stepSet := by
+  show q ∈ dedup (S.flatMap (fun p => n.step p a)) ↔ _
+  have k := mem_dedup (a := q) (S.flatMap (fun p => n.step p a))
+  exact Iff.trans k List.mem_flatMap
+
+/-- The simulated set is exactly the set of states reachable from `S` along `w`. -/
+theorem runSet_spec (n : NFA σ Q) : (w : List σ) → (S : List Q) → (q : Q) →
+    (q ∈ n.runSet S w ↔ ∃ p, p ∈ S ∧ Reach n p w q)
+  | [], S, q => by
+    rw [runSet]
+    constructor
+    · intro h
+      exact ⟨q, h, Reach.nil q⟩
+    · intro ⟨p, hp, hr⟩
+      cases hr
+      exact hp
+  | a :: w, S, q => by
+    have ih := runSet_spec n w (n.stepSet S a) q
+    rw [runSet]
+    constructor
+    · intro h
+      obtain ⟨r, hr, hreach⟩ := ih.mp h
+      obtain ⟨p, hp, hpr⟩ := (mem_stepSet n S a r).mp hr
+      exact ⟨p, hp, Reach.cons p r a w q hpr hreach⟩
+    · intro ⟨p, hp, hreach⟩
+      cases hreach with
+      | cons _ r _ _ _ hpr hrw => exact ih.mpr ⟨r, (mem_stepSet n S a r).mpr ⟨p, hp, hpr⟩, hrw⟩
+
+/-- The simulator is correct: it accepts exactly the language defined by paths. -/
+theorem accepts_iff (n : NFA σ Q) (w : List σ) : n.accepts w = true ↔ n.Lang w
+    unfolding accepts Lang := by
+  have k := any_iff (p := n.accept) (n.runSet (dedup n.start) w)
+  constructor
+  · intro h
+    obtain ⟨f, hf, af⟩ := k.mp h
+    obtain ⟨p, hp, hr⟩ := (runSet_spec n w _ f).mp hf
+    exact ⟨p, (mem_dedup n.start).mp hp, f, af, hr⟩
+  · intro ⟨p, hp, f, af, hr⟩
+    exact k.mpr ⟨f, (runSet_spec n w _ f).mpr ⟨p, (mem_dedup n.start).mpr hp, hr⟩, af⟩
+
+theorem toDFA_run (n : NFA σ Q) : (S : List Q) → (w : List σ) → n.toDFA.run S w = n.runSet S w
+    unfolding toDFA
+  | S, [] => by rw [DFA.run_nil, runSet]
+  | S, a :: w => by
+    rw [DFA.run_cons, runSet]
+    exact toDFA_run n (n.stepSet S a) w
+
+/-- **Subset construction** (Rabin–Scott): the DFA accepts exactly the NFA's language. -/
+theorem toDFA_accepts_iff (n : NFA σ Q) (w : List σ) : n.toDFA.accepts w = true ↔ n.Lang w
+    unfolding DFA.accepts toDFA accepts := by
+  show (n.toDFA.run (dedup n.start) w).any n.accept = true ↔ _
+  rw [toDFA_run]
+  exact accepts_iff n w
+
+end NFA
+
+namespace NFA
+
+variable {σ Q : Type}
+
+/-- A DFA seen as an NFA with exactly one successor per step. -/
+def ofDFA (d : DFA σ Q) : NFA σ Q := ⟨[d.start], fun q a => [d.step q a], d.accept⟩
+
+theorem ofDFA_reach (d : DFA σ Q) : (q : Q) → (w : List σ) → (t : Q) →
+    (Reach (ofDFA d) q w t ↔ d.run q w = t) unfolding ofDFA
+  | q, [], t => by
+    rw [DFA.run_nil]
+    constructor
+    · intro h
+      cases h
+      rfl
+    · intro h
+      rw [h]
+      exact Reach.nil t
+  | q, a :: w, t => by
+    have ih := ofDFA_reach d (d.step q a) w t
+    rw [DFA.run_cons]
+    constructor
+    · intro h
+      cases h with
+      | cons _ r _ _ _ hr hrw =>
+        have e : r = d.step q a := by
+          cases List.mem_cons.mp hr with
+          | inl e => exact e
+          | inr m => exact False.elim ((List.mem_nil_iff r).mp m)
+        rw [e] at hrw
+        exact ih.mp hrw
+    · intro h
+      exact Reach.cons q (d.step q a) a w t (List.mem_cons_self _ _) (ih.mpr h)
+
+/-- Every DFA language is an NFA language. -/
+theorem ofDFA_lang_iff (d : DFA σ Q) (w : List σ) : (ofDFA d).Lang w ↔ d.accepts w = true
+    unfolding Lang ofDFA DFA.accepts := by
+  constructor
+  · intro ⟨q, hq, f, af, hr⟩
+    have e : q = d.start := by
+      cases List.mem_cons.mp hq with
+      | inl e => exact e
+      | inr m => exact False.elim ((List.mem_nil_iff q).mp m)
+    rw [e] at hr
+    show d.accept (d.run d.start w) = true
+    rw [(ofDFA_reach d d.start w f).mp hr]
+    exact af
+  · intro h
+    exact ⟨d.start, List.mem_cons_self _ _, d.run d.start w, h, (ofDFA_reach d d.start w _).mpr rfl⟩
+
+end NFA
+end Leecs

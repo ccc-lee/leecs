@@ -1,0 +1,35 @@
+-- Finite automata: DFA closure, the div-by-3 and parity machines, NFA and the subset construction.
+import Leecs.Automata.NFA
+
+open Leecs
+
+/-- Binary string from "0101"-style text. -/
+def bits (s : String) : List Bool := s.toList.map (fun c => c == '1')
+
+/-- NFA: the third symbol from the end is `true` (needs 8 DFA states). -/
+def third : NFA Bool Nat :=
+  ⟨[0], fun q b => match q with
+    | 0 => if b then [0, 1] else [0]
+    | 1 => [2]
+    | 2 => [3]
+    | _ => [], fun q => q == 3⟩
+
+example (w : List Bool) : third.toDFA.accepts w = true ↔ third.Lang w := NFA.toDFA_accepts_iff third w
+example (w : List Bool) : DFA.div3.accepts w = true ↔ DFA.binVal w % 3 = 0 := DFA.div3_accepts w
+
+def show3 (s : String) : String := s!"{s}:{DFA.div3.accepts (bits s)}"
+
+def main : IO Unit := do
+  IO.println (" ".intercalate (["0", "11", "110", "111", "1001", "1010"].map show3))
+  IO.println s!"even {DFA.evenTrues.accepts (bits "1011")} {DFA.evenTrues.accepts (bits "1001")}"
+  let both := DFA.inter DFA.div3 DFA.evenTrues
+  IO.println s!"div3∧even 11:{both.accepts (bits "11")} 110:{both.accepts (bits "110")} 1001:{both.accepts (bits "1001")}"
+  IO.println s!"nfa 0100:{third.accepts (bits "0100")} 0010:{third.accepts (bits "0010")}"
+  IO.println s!"dfa 0100:{third.toDFA.accepts (bits "0100")} 0010:{third.toDFA.accepts (bits "0010")}"
+  IO.println s!"ofDFA 1001:{(NFA.ofDFA DFA.div3).accepts (bits "1001")}"
+-- expect: 0:true 11:true 110:true 111:false 1001:true 1010:false
+-- expect: even false true
+-- expect: div3∧even 11:true 110:true 1001:true
+-- expect: nfa 0100:true 0010:false
+-- expect: dfa 0100:true 0010:false
+-- expect: ofDFA 1001:true

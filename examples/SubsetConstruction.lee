@@ -1,0 +1,21 @@
+-- The subset construction on "the third symbol from the end is 1":
+-- prints the DFA state (set of NFA states) after each prefix.
+-- Run: lee run examples/SubsetConstruction.lee
+import Leecs.Automata.NFA
+
+open Leecs
+
+def third : NFA Bool Nat :=
+  ⟨[0], fun q b => match q with
+    | 0 => if b then [0, 1] else [0]
+    | 1 => [2]
+    | 2 => [3]
+    | _ => [], fun q => q == 3⟩
+
+def main : IO Unit := do
+  let w := [true, false, true, true, false]
+  let d := third.toDFA
+  for k in List.range (w.length + 1) do
+    let pre := w.take k
+    let S := d.run d.start pre
+    IO.println s!"{pre.map (fun b => if b then 1 else 0)} -> {S} accept={d.accept S}"

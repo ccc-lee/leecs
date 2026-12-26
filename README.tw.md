@@ -13,6 +13,8 @@ lee test         # 執行 tests/
 | `Leecs.Stack` | 以 list 實作的堆疊 | 後進先出（LIFO）性質 |
 | `Leecs.Queue` | 雙 list（Okasaki）佇列 | 對模型 `front ++ back.reverse` 的先進先出性質 |
 | `Leecs.BST` | `Nat` 鍵的二元搜尋樹 | insert／lookup／erase 正確、保持不變式、中序走訪已排序 |
+| `Leecs.Automata.DFA` | 確定有限自動機 | 補集／交集／聯集／差集構造；偶數個 1、可被 3 整除兩台機器的正確性 |
+| `Leecs.Automata.NFA` | 非確定有限自動機 | 模擬器 ↔ 路徑語意；子集構造接受相同語言；DFA 都是 NFA |
 
 計畫：[doc/roadmap.md](doc/roadmap.md)——接下來是有限自動機、正規表示式、喬姆斯基階層的文法、堆疊自動機、圖靈機、
 SAT 與 NP-complete，之後是排序與圖演算法。

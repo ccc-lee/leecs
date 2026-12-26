@@ -18,3 +18,11 @@ before writing `.lee` files: Lee looks like Lean 4 but is not Lean. Never edit t
   use `List.nil_append`, `List.cons_append`.
 - `rw` with an `↔` lemma inside a term needs `propext`; use `.mp`/`.mpr` instead.
 - `if x < k` on `Nat`: `by_cases h : x < k` then `rw [if_pos h]` / `rw [if_neg h]`; `omega` needs `import Std.Arith`.
+- A `Bool` `if b then x else y` is `cond`: `if_pos` does not apply. Prefer a helper def by arms
+  (`bit : Bool → Nat`) with lemmas `bit_false`/`bit_true` and `cases b`.
+- `rw [f]` with a def that takes an instance argument (`[DecidableEq Q]`) may unfold to `brecOn`; state
+  the equations yourself (`theorem dedup_cons … unfolding dedup := rfl`) and rewrite with those.
+- Refute `false = true` with `Bool.false_ne_true` (there is no `Bool.noConfusion`); `false || b` is `b` by `show`.
+- A theorem about a structure value (`compl d`, `prod d₁ d₂ f`) needs `unfolding compl` so its fields reduce.
+- Reference for theory of computation: Ct, `/Users/Shared/ccc/project/muse/lean/leanai/sci/ct/Ct` (Lean 4); port, don't copy blindly.
+- Each version: bump `lee.toml`, tests green, commit, `git push origin main` (user's instruction).

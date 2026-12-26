@@ -6,3 +6,5 @@ imported alone. -/
 import Leecs.Stack
 import Leecs.Queue
 import Leecs.BST
+import Leecs.Automata.DFA
+import Leecs.Automata.NFA

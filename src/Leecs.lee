@@ -32,3 +32,4 @@ import Leecs.Logic.STLC
 import Leecs.SetTheory.HF
 import Leecs.SetTheory.ZFC
 import Leecs.Logic.Goedel
+import Leecs.Algo.Sorting

@@ -35,6 +35,7 @@ lee test         # 執行 tests/
 | `Leecs.SetTheory.HF` | Russell、Cantor；以 Ackermann 編碼的遺傳有限集合 | 外延、配對、聯集、分離、冪集、正則；無窮公理不成立 |
 | `Leecs.SetTheory.ZFC` | ZFC 公理寫成一階句子 | HF 滿足外延、空集、配對、聯集 |
 | `Leecs.Logic.Goedel` | Gödel 編號、對角化引理、可證性邏輯 | 第一不完備（語意與語法版）、Tarski、Löb、第二不完備、經由停機問題 |
+| `Leecs.Algo.Sorting` | 插入、合併、快速排序；二分搜尋 | 每種排序都輸出已排序的排列；二分搜尋找到 x ⟺ x 存在 |
 | `Leecs.Grammar.CFG` | 上下文無關文法、推導樹語意 | `S → aSb \| ε` 恰好產生 aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | 無限制文法、喬姆斯基層級、BFS 產生器 | 算出的改寫都是推導步；產生的字都在語言中 |
 | `Leecs.Grammar.Examples` | aⁿbᵐ、aⁿbⁿ、回文、括號、aⁿbⁿcⁿ、a^(2^k) | 短字上文法 = 辨識器（測試） |

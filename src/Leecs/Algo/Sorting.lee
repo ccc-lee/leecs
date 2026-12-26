@@ -1,0 +1,394 @@
+/-! # Sorting and binary search on `Nat`
+
+Each sort returns a sorted permutation of its input:
+- insertion sort: `isort_sorted`, `isort_perm`;
+- merge sort: `msort_sorted`, `msort_perm` (`sort l = msort l.length l`);
+- quicksort: `qsort_sorted`, `qsort_perm`.
+
+Binary search: `lb p lo hi` finds the least index in `[lo, hi)` where a
+monotone predicate holds (`lb_spec`); `bsearch_iff`: on a sorted array it
+finds `x` exactly when `x` occurs. -/
+import Std.Arith
+import Std.ListLemmas
+import Std.Perm
+
+namespace Leecs
+namespace Sorting
+
+open List
+
+/-- Every element is at most every later one. -/
+inductive Sorted : List Nat → Prop where
+  | nil : Sorted []
+  | cons {a : Nat} {l : List Nat} : (∀ x, x ∈ l → a ≤ x) → Sorted l → Sorted (a :: l)
+
+/-! ## Permutation helpers -/
+
+theorem perm_append_right {l₁ l₂ : List Nat} (h : Perm l₁ l₂) (m : List Nat) : Perm (l₁ ++ m) (l₂ ++ m) := by
+  induction h with
+  | nil => exact Perm.refl _
+  | cons x _ ih => rw [List.cons_append, List.cons_append]; exact Perm.cons x ih
+  | swap x y l => rw [List.cons_append, List.cons_append, List.cons_append, List.cons_append]; exact Perm.swap x y _
+  | trans _ _ ih1 ih2 => exact Perm.trans ih1 ih2
+
+theorem perm_app {a a' b b' : List Nat} (h1 : Perm a a') (h2 : Perm b b') : Perm (a ++ b) (a' ++ b') :=
+  Perm.trans (perm_append_right h1 b) (Perm.append_left a' h2)
+
+theorem perm_comm : (x y : List Nat) → Perm (x ++ y) (y ++ x)
+  | [], y => by rw [List.nil_append, List.append_nil]; exact Perm.refl _
+  | a :: x, y => by
+    rw [List.cons_append]
+    exact Perm.trans (Perm.cons a (perm_comm x y)) (Perm.middle a y x)
+
+theorem mem_of_perm {x : Nat} {l m : List Nat} (h : Perm l m) (k : x ∈ l) : x ∈ m := h.mem k
+
+/-! ## Insertion sort -/
+
+def ins (x : Nat) : List Nat → List Nat
+  | [] => [x]
+  | y :: l => if x ≤ y then x :: y :: l else y :: ins x l
+
+def isort : List Nat → List Nat
+  | [] => []
+  | x :: l => ins x (isort l)
+
+theorem ins_nil (x : Nat) : ins x [] = [x] := by rw [ins]
+theorem ins_cons (x y : Nat) (l : List Nat) : ins x (y :: l) = if x ≤ y then x :: y :: l else y :: ins x l := by
+  rw [ins]
+
+theorem ins_perm (x : Nat) : (l : List Nat) → Perm (ins x l) (x :: l)
+  | [] => by rw [ins_nil]; exact Perm.refl _
+  | y :: l => by
+    rw [ins_cons]
+    by_cases h : x ≤ y
+    · rw [if_pos h]; exact Perm.refl _
+    · rw [if_neg h]
+      exact Perm.trans (Perm.cons y (ins_perm x l)) (Perm.swap x y l)
+
+theorem ins_sorted (x : Nat) : (l : List Nat) → Sorted l → Sorted (ins x l)
+  | [], _ => by rw [ins_nil]; exact Sorted.cons (fun z m => False.elim ((List.mem_nil_iff z).mp m)) Sorted.nil
+  | y :: l, s => by
+    rw [ins_cons]
+    cases s with
+    | cons hy sl =>
+      by_cases h : x ≤ y
+      · rw [if_pos h]
+        refine Sorted.cons (fun z m => ?_) (Sorted.cons hy sl)
+        cases List.mem_cons.mp m with
+        | inl e => rw [e]; exact h
+        | inr k => have := hy z k; omega
+      · rw [if_neg h]
+        refine Sorted.cons (fun z m => ?_) (ins_sorted x l sl)
+        cases List.mem_cons.mp (mem_of_perm (ins_perm x l) m) with
+        | inl e => rw [e]; omega
+        | inr k => exact hy z k
+
+theorem isort_perm : (l : List Nat) → Perm (isort l) l
+  | [] => by rw [isort]; exact Perm.nil
+  | x :: l => by
+    rw [isort]
+    exact Perm.trans (ins_perm x _) (Perm.cons x (isort_perm l))
+
+theorem isort_sorted : (l : List Nat) → Sorted (isort l)
+  | [] => by rw [isort]; exact Sorted.nil
+  | x :: l => by rw [isort]; exact ins_sorted x _ (isort_sorted l)
+
+/-! ## Merge sort -/
+
+/-- Merge two lists, with fuel. -/
+def merge : Nat → List Nat → List Nat → List Nat
+  | 0, l, m => l ++ m
+  | _ + 1, [], m => m
+  | _ + 1, a :: l, [] => a :: l
+  | f + 1, a :: l, b :: m => if a ≤ b then a :: merge f l (b :: m) else b :: merge f (a :: l) m
+
+theorem merge_zero (l m : List Nat) : merge 0 l m = l ++ m unfolding merge := rfl
+theorem merge_nil (f : Nat) (m : List Nat) : merge (f + 1) [] m = m unfolding merge := rfl
+theorem merge_nil' (f a : Nat) (l : List Nat) : merge (f + 1) (a :: l) [] = a :: l unfolding merge := rfl
+theorem merge_cons (f a b : Nat) (l m : List Nat) : merge (f + 1) (a :: l) (b :: m) =
+    (if a ≤ b then a :: merge f l (b :: m) else b :: merge f (a :: l) m) unfolding merge := rfl
+
+theorem merge_perm : (f : Nat) → (l m : List Nat) → Perm (merge f l m) (l ++ m)
+  | 0, l, m => by rw [merge_zero]; exact Perm.refl _
+  | f + 1, [], m => by rw [merge_nil, List.nil_append]; exact Perm.refl _
+  | f + 1, a :: l, [] => by rw [merge_nil', List.append_nil]; exact Perm.refl _
+  | f + 1, a :: l, b :: m => by
+    rw [merge_cons]
+    by_cases h : a ≤ b
+    · rw [if_pos h, List.cons_append]
+      exact Perm.cons a (merge_perm f l (b :: m))
+    · rw [if_neg h]
+      exact Perm.trans (Perm.cons b (merge_perm f (a :: l) m)) (Perm.middle b (a :: l) m)
+
+theorem merge_sorted : (f : Nat) → (l m : List Nat) → l.length + m.length ≤ f → Sorted l → Sorted m →
+    Sorted (merge f l m)
+  | 0, [], [], _, _, _ => by rw [merge_zero, List.nil_append]; exact Sorted.nil
+  | 0, a :: l, m, h, _, _ => by rw [List.length_cons] at h; omega
+  | 0, [], b :: m, h, _, _ => by rw [List.length_cons] at h; omega
+  | f + 1, [], m, _, _, sm => by rw [merge_nil]; exact sm
+  | f + 1, a :: l, [], _, sl, _ => by rw [merge_nil']; exact sl
+  | f + 1, a :: l, b :: m, h, sl, sm => by
+    rw [List.length_cons, List.length_cons] at h
+    rw [merge_cons]
+    cases sl with
+    | cons ha sl' =>
+      cases sm with
+      | cons hb sm' =>
+        by_cases c : a ≤ b
+        · rw [if_pos c]
+          refine Sorted.cons (fun z k => ?_) (merge_sorted f l (b :: m) (by rw [List.length_cons]; omega) sl' (Sorted.cons hb sm'))
+          cases List.mem_append.mp (mem_of_perm (merge_perm f l (b :: m)) k) with
+          | inl k1 => exact ha z k1
+          | inr k2 =>
+            cases List.mem_cons.mp k2 with
+            | inl e => rw [e]; exact c
+            | inr k3 => have := hb z k3; omega
+        · rw [if_neg c]
+          refine Sorted.cons (fun z k => ?_) (merge_sorted f (a :: l) m (by rw [List.length_cons]; omega) (Sorted.cons ha sl') sm')
+          cases List.mem_append.mp (mem_of_perm (merge_perm f (a :: l) m) k) with
+          | inl k1 =>
+            cases List.mem_cons.mp k1 with
+            | inl e => rw [e]; omega
+            | inr k3 => have := ha z k3; omega
+          | inr k2 => exact hb z k2
+
+/-- Deal a list into two halves. -/
+def split : List Nat → List Nat × List Nat
+  | [] => ([], [])
+  | a :: l => swapCons a (split l)
+where
+  swapCons (a : Nat) (p : List Nat × List Nat) : List Nat × List Nat := (a :: p.2, p.1)
+
+theorem split_nil : split [] = ([], []) := by rw [split]
+theorem split_cons (a : Nat) (l : List Nat) : split (a :: l) = (a :: (split l).2, (split l).1) := by
+  rw [split, split.swapCons]
+
+theorem split_perm : (l : List Nat) → Perm ((split l).1 ++ (split l).2) l
+  | [] => by rw [split_nil]; show Perm ([] ++ []) []; rw [List.nil_append]; exact Perm.nil
+  | a :: l => by
+    rw [split_cons, List.cons_append]
+    exact Perm.cons a (Perm.trans (perm_comm _ _) (split_perm l))
+
+theorem split_len : (l : List Nat) →
+    (split l).1.length + (split l).2.length = l.length ∧ (split l).2.length ≤ (split l).1.length ∧
+      (split l).1.length ≤ (split l).2.length + 1
+  | [] => by
+    rw [split_nil]
+    show ([] : List Nat).length + ([] : List Nat).length = ([] : List Nat).length ∧ _
+    rw [List.length_nil]; omega
+  | a :: l => by
+    rw [split_cons, List.length_cons, List.length_cons]
+    have := split_len l
+    omega
+
+/-- Merge sort, with fuel. -/
+def msort : Nat → List Nat → List Nat
+  | 0, l => l
+  | f + 1, l => if l.length ≤ 1 then l else merge l.length (msort f (split l).1) (msort f (split l).2)
+
+theorem msort_zero (l : List Nat) : msort 0 l = l := by rw [msort]
+theorem msort_succ (f : Nat) (l : List Nat) : msort (f + 1) l =
+    if l.length ≤ 1 then l else merge l.length (msort f (split l).1) (msort f (split l).2) unfolding msort := rfl
+
+theorem msort_perm : (f : Nat) → (l : List Nat) → Perm (msort f l) l
+  | 0, l => by rw [msort_zero]; exact Perm.refl _
+  | f + 1, l => by
+    rw [msort_succ]
+    by_cases h : l.length ≤ 1
+    · rw [if_pos h]; exact Perm.refl _
+    · rw [if_neg h]
+      exact Perm.trans (merge_perm _ _ _)
+        (Perm.trans (perm_app (msort_perm f _) (msort_perm f _)) (split_perm l))
+
+theorem sorted_one : (l : List Nat) → l.length ≤ 1 → Sorted l
+  | [], _ => Sorted.nil
+  | [a], _ => Sorted.cons (fun z m => False.elim ((List.mem_nil_iff z).mp m)) Sorted.nil
+  | a :: b :: l, h => by rw [List.length_cons, List.length_cons] at h; omega
+
+theorem msort_sorted : (f : Nat) → (l : List Nat) → l.length ≤ f → Sorted (msort f l)
+  | 0, l, h => by rw [msort_zero]; exact sorted_one l (by omega)
+  | f + 1, l, h => by
+    rw [msort_succ]
+    by_cases c : l.length ≤ 1
+    · rw [if_pos c]; exact sorted_one l c
+    · rw [if_neg c]
+      have k := split_len l
+      have e1 := (msort_perm f (split l).1).length_eq
+      have e2 := (msort_perm f (split l).2).length_eq
+      exact merge_sorted _ _ _ (by omega) (msort_sorted f _ (by omega)) (msort_sorted f _ (by omega))
+
+def sort (l : List Nat) : List Nat := msort l.length l
+
+theorem sort_sorted (l : List Nat) : Sorted (sort l) unfolding sort := msort_sorted _ l (Nat.le_refl _)
+theorem sort_perm (l : List Nat) : Perm (sort l) l unfolding sort := msort_perm _ l
+
+/-! ## Quicksort -/
+
+theorem dec_of {p : Prop} [d : Decidable p] (h : p) : decide p = true := by
+  cases d with
+  | isTrue _ => rfl
+  | isFalse n => exact (n h).elim
+
+abbrev lo (p : Nat) (l : List Nat) : List Nat := l.filter (fun x => decide (x < p))
+abbrev hi (p : Nat) (l : List Nat) : List Nat := l.filter (fun x => !decide (x < p))
+
+theorem partition_perm (q : Nat → Bool) : (l : List Nat) → Perm (l.filter q ++ l.filter (fun x => !q x)) l
+  | [] => by rw [List.filter_nil, List.filter_nil, List.nil_append]; exact Perm.nil
+  | a :: l => by
+    cases h : q a with
+    | true =>
+      have h' : ¬ (!q a) = true := by rw [h]; exact Bool.false_ne_true
+      rw [List.filter_cons_of_pos l h, List.filter_cons_of_neg l h', List.cons_append]
+      exact Perm.cons a (partition_perm q l)
+    | false =>
+      have h1 : ¬ q a = true := by rw [h]; exact Bool.false_ne_true
+      have h2 : (!q a) = true := by rw [h]
+      rw [List.filter_cons_of_neg l h1, List.filter_cons_of_pos l h2]
+      exact Perm.trans (Perm.symm (Perm.middle a _ _)) (Perm.cons a (partition_perm q l))
+
+theorem length_filter_le (q : Nat → Bool) : (l : List Nat) → (l.filter q).length ≤ l.length
+  | [] => by rw [List.filter_nil]; exact Nat.le_refl _
+  | a :: l => by
+    have := length_filter_le q l
+    rw [List.length_cons]
+    by_cases h : q a = true
+    · rw [List.filter_cons_of_pos l h, List.length_cons]; omega
+    · rw [List.filter_cons_of_neg l h]; omega
+
+/-- Quicksort, with fuel. -/
+def qsort : Nat → List Nat → List Nat
+  | 0, l => l
+  | _ + 1, [] => []
+  | f + 1, p :: l => qsort f (lo p l) ++ p :: qsort f (hi p l)
+
+theorem qsort_zero (l : List Nat) : qsort 0 l = l unfolding qsort := rfl
+theorem qsort_nil (f : Nat) : qsort (f + 1) [] = [] unfolding qsort := rfl
+theorem qsort_cons (f p : Nat) (l : List Nat) : qsort (f + 1) (p :: l) = qsort f (lo p l) ++ p :: qsort f (hi p l)
+    unfolding qsort := rfl
+
+theorem qsort_perm : (f : Nat) → (l : List Nat) → Perm (qsort f l) l
+  | 0, l => by rw [qsort_zero]; exact Perm.refl _
+  | f + 1, [] => by rw [qsort_nil]; exact Perm.nil
+  | f + 1, p :: l => by
+    rw [qsort_cons]
+    exact Perm.trans (perm_app (qsort_perm f _) (Perm.cons p (qsort_perm f _)))
+      (Perm.trans (Perm.symm (Perm.middle p _ _)) (Perm.cons p (partition_perm (fun x => decide (x < p)) l)))
+
+theorem sorted_append : (a b : List Nat) → Sorted a → Sorted b → (∀ x y, x ∈ a → y ∈ b → x ≤ y) → Sorted (a ++ b)
+  | [], b, _, sb, _ => by rw [List.nil_append]; exact sb
+  | x :: a, b, sa, sb, h => by
+    rw [List.cons_append]
+    cases sa with
+    | cons hx sa' =>
+      refine Sorted.cons (fun z k => ?_) (sorted_append a b sa' sb (fun u v mu mv => h u v (List.mem_cons_of_mem _ mu) mv))
+      cases List.mem_append.mp k with
+      | inl k1 => exact hx z k1
+      | inr k2 => exact h x z (List.mem_cons_self _ _) k2
+
+theorem qsort_sorted : (f : Nat) → (l : List Nat) → l.length ≤ f → Sorted (qsort f l)
+  | 0, [], _ => by rw [qsort_zero]; exact Sorted.nil
+  | 0, a :: l, h => by rw [List.length_cons] at h; omega
+  | f + 1, [], _ => by rw [qsort_nil]; exact Sorted.nil
+  | f + 1, p :: l, h => by
+    rw [List.length_cons] at h
+    rw [qsort_cons]
+    have l1 := length_filter_le (fun x => decide (x < p)) l
+    have l2 := length_filter_le (fun x => !decide (x < p)) l
+    have s1 := qsort_sorted f (lo p l) (by omega)
+    have s2 := qsort_sorted f (hi p l) (by omega)
+    have hiGe : ∀ y, y ∈ qsort f (hi p l) → p ≤ y := fun y m => by
+      have k := (List.mem_filter.mp (mem_of_perm (qsort_perm f (hi p l)) m)).2
+      cases e : decide (y < p) with
+      | false =>
+        by_cases q : y < p
+        · rw [dec_of q] at e; exact (Bool.false_ne_true e.symm).elim
+        · omega
+      | true => rw [e] at k; exact (Bool.false_ne_true k).elim
+    refine sorted_append _ _ s1 (Sorted.cons hiGe s2) (fun x y mx my => ?_)
+    have kx := of_decide_eq_true (List.mem_filter.mp (mem_of_perm (qsort_perm f (lo p l)) mx)).2
+    cases List.mem_cons.mp my with
+    | inl e => rw [e]; omega
+    | inr k => have := hiGe y k; omega
+
+/-! ## Binary search -/
+
+
+
+/-- Least index in `[lo, hi)` where `p` holds (`hi` if none), with fuel. -/
+def lb (p : Nat → Bool) : Nat → Nat → Nat → Nat
+  | 0, lo, _ => lo
+  | f + 1, lo, hi =>
+    if lo < hi then
+      if p ((lo + hi) / 2) = true then lb p f lo ((lo + hi) / 2) else lb p f ((lo + hi) / 2 + 1) hi
+    else lo
+
+theorem lb_zero (p : Nat → Bool) (lo hi : Nat) : lb p 0 lo hi = lo := by rw [lb]
+theorem lb_succ (p : Nat → Bool) (f lo hi : Nat) : lb p (f + 1) lo hi =
+    (if lo < hi then
+      if p ((lo + hi) / 2) = true then lb p f lo ((lo + hi) / 2) else lb p f ((lo + hi) / 2 + 1) hi
+    else lo) := by rw [lb]
+
+abbrev Mono (p : Nat → Bool) : Prop := ∀ i j, i ≤ j → p i = true → p j = true
+
+/-- `lb` returns the boundary: false before it, true at it (when inside). -/
+theorem lb_spec (p : Nat → Bool) (mono : Mono p) : (f lo hi : Nat) → lo ≤ hi → hi - lo ≤ f →
+    lo ≤ lb p f lo hi ∧ lb p f lo hi ≤ hi ∧ (∀ i, lo ≤ i → i < lb p f lo hi → p i = false) ∧
+      (lb p f lo hi < hi → p (lb p f lo hi) = true)
+  | 0, lo, hi, h1, h2 => by
+    rw [lb_zero]
+    refine ⟨Nat.le_refl _, h1, fun i a b => by omega, fun c => by omega⟩
+  | f + 1, lo, hi, h1, h2 => by
+    rw [lb_succ]
+    by_cases c : lo < hi
+    · rw [if_pos c]
+      by_cases pm : p ((lo + hi) / 2) = true
+      · rw [if_pos pm]
+        obtain ⟨a, b, d, e⟩ := lb_spec p mono f lo ((lo + hi) / 2) (by omega) (by omega)
+        refine ⟨a, by omega, d, fun r => ?_⟩
+        by_cases q : lb p f lo ((lo + hi) / 2) < (lo + hi) / 2
+        · exact e q
+        · have eq : lb p f lo ((lo + hi) / 2) = (lo + hi) / 2 := by omega
+          rw [eq]; exact pm
+      · rw [if_neg pm]
+        obtain ⟨a, b, d, e⟩ := lb_spec p mono f ((lo + hi) / 2 + 1) hi (by omega) (by omega)
+        refine ⟨by omega, b, fun i hi1 hi2 => ?_, e⟩
+        by_cases q : i ≤ (lo + hi) / 2
+        · cases k : p i with
+          | false => rfl
+          | true => exact (pm (mono i _ q k)).elim
+        · exact d i (by omega) hi2
+    · rw [if_neg c]
+      refine ⟨Nat.le_refl _, h1, fun i a b => by omega, fun r => by omega⟩
+
+/-- Search `x` in the sorted array `a 0, …, a (n-1)`. -/
+def bsearch (a : Nat → Nat) (n x : Nat) : Bool :=
+  let i := lb (fun i => decide (x ≤ a i)) n 0 n
+  decide (i < n ∧ a i = x)
+
+abbrev MonoArr (a : Nat → Nat) : Prop := ∀ i j, i ≤ j → a i ≤ a j
+
+/-- **Binary search is correct.** -/
+theorem bsearch_iff (a : Nat → Nat) (n x : Nat) (s : MonoArr a) :
+    bsearch a n x = true ↔ ∃ i, i < n ∧ a i = x unfolding bsearch := by
+  have mono : Mono (fun i => decide (x ≤ a i)) := fun i j h k =>
+    dec_of (Nat.le_trans (of_decide_eq_true k) (s i j h))
+  obtain ⟨_, b, d, e⟩ := lb_spec _ mono n 0 n (Nat.zero_le _) (by omega)
+  constructor
+  · intro h
+    have k := of_decide_eq_true h
+    exact ⟨_, k.1, k.2⟩
+  · intro ⟨i, hi, hx⟩
+    apply dec_of
+    have r : lb (fun i => decide (x ≤ a i)) n 0 n ≤ i := by
+      by_cases q : i < lb (fun i => decide (x ≤ a i)) n 0 n
+      · have := d i (Nat.zero_le _) q
+        rw [dec_of (show x ≤ a i by omega)] at this
+        exact (Bool.false_ne_true this.symm).elim
+      · omega
+    have lt : lb (fun i => decide (x ≤ a i)) n 0 n < n := by omega
+    have g := of_decide_eq_true (e lt)
+    have le := s _ _ r
+    exact ⟨lt, by omega⟩
+
+end Sorting
+end Leecs

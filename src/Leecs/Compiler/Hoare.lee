@@ -1,0 +1,291 @@
+/-! # IMP and Hoare logic
+
+The small imperative language IMP (assignment, sequence, `if`, `while`) over
+states `Nat → Nat`, with big-step semantics `Exec c s t`.
+- `run_sound`: the fuelled interpreter agrees with `Exec`;
+- `Exec` is deterministic (`exec_det`);
+- **`hoare_sound`**: every triple derivable with the Hoare rules (skip,
+  assignment, sequence, conditional, while with an invariant, consequence)
+  is valid: from a state satisfying `P`, every terminating run ends in `Q`;
+- `mult_correct`: a derivation for a multiplication loop. -/
+import Std.Arith
+
+namespace Leecs
+namespace Hoare
+
+abbrev St := Nat → Nat
+
+inductive AE where
+  | num (n : Nat)
+  | var (x : Nat)
+  | add (a b : AE)
+  | sub (a b : AE)
+  | mul (a b : AE)
+
+inductive BE where
+  | tt
+  | ff
+  | neg (b : BE)
+  | conj (a b : BE)
+  | le (a b : AE)
+  | lt (a b : AE)
+
+inductive Com where
+  | skip
+  | assign (x : Nat) (a : AE)
+  | seq (c d : Com)
+  | ifte (b : BE) (c d : Com)
+  | while (b : BE) (c : Com)
+
+def aval (s : St) : AE → Nat
+  | .num n => n
+  | .var x => s x
+  | .add a b => aval s a + aval s b
+  | .sub a b => aval s a - aval s b
+  | .mul a b => aval s a * aval s b
+
+def bval (s : St) : BE → Bool
+  | .tt => true
+  | .ff => false
+  | .neg b => !bval s b
+  | .conj a b => bval s a && bval s b
+  | .le a b => decide (aval s a ≤ aval s b)
+  | .lt a b => decide (aval s a < aval s b)
+
+def upd (s : St) (x v : Nat) : St := fun y => if y = x then v else s y
+
+inductive Exec : Com → St → St → Prop where
+  | skip (s : St) : Exec .skip s s
+  | assign (x : Nat) (a : AE) (s : St) : Exec (.assign x a) s (upd s x (aval s a))
+  | seq {c d : Com} {s t u : St} : Exec c s t → Exec d t u → Exec (.seq c d) s u
+  | ifT {b : BE} {c d : Com} {s t : St} : bval s b = true → Exec c s t → Exec (.ifte b c d) s t
+  | ifF {b : BE} {c d : Com} {s t : St} : bval s b = false → Exec d s t → Exec (.ifte b c d) s t
+  | whileF {b : BE} {c : Com} {s : St} : bval s b = false → Exec (.while b c) s s
+  | whileT {b : BE} {c : Com} {s t u : St} : bval s b = true → Exec c s t → Exec (.while b c) t u →
+      Exec (.while b c) s u
+
+/-! ## Determinism -/
+
+theorem exec_det (c : Com) (s t : St) (h : Exec c s t) : ∀ u, Exec c s u → t = u := by
+  induction h with
+  | skip s => intro u h2; cases h2; rfl
+  | assign x a s => intro u h2; cases h2; rfl
+  | seq h1 h2 ih1 ih2 =>
+    intro u k
+    cases k with
+    | seq k1 k2 =>
+      have e := ih1 _ k1
+      rw [← e] at k2
+      exact ih2 _ k2
+  | ifT hb _ ih =>
+    intro u k
+    cases k with
+    | ifT _ k1 => exact ih _ k1
+    | ifF hb' _ => rw [hb] at hb'; cases hb'
+  | ifF hb _ ih =>
+    intro u k
+    cases k with
+    | ifT hb' _ => rw [hb] at hb'; cases hb'
+    | ifF _ k1 => exact ih _ k1
+  | whileF hb =>
+    intro u k
+    cases k with
+    | whileF _ => rfl
+    | whileT hb' _ _ => rw [hb] at hb'; cases hb'
+  | whileT hb h1 h2 ih1 ih2 =>
+    intro u k
+    cases k with
+    | whileF hb' => rw [hb] at hb'; cases hb'
+    | whileT _ k1 k2 =>
+      have e := ih1 _ k1
+      rw [← e] at k2
+      exact ih2 _ k2
+
+/-! ## An interpreter -/
+
+def run : Nat → Com → St → Option St
+  | 0, _, _ => none
+  | _ + 1, .skip, s => some s
+  | _ + 1, .assign x a, s => some (upd s x (aval s a))
+  | n + 1, .seq c d, s => andThen (run n c s) (run n d)
+  | n + 1, .ifte b c d, s => if bval s b = true then run n c s else run n d s
+  | n + 1, .while b c, s =>
+    if bval s b = true then andThen (run n c s) (run n (.while b c)) else some s
+where
+  andThen : Option St → (St → Option St) → Option St
+    | some t, k => k t
+    | none, _ => none
+
+theorem andThen_some (o : Option St) (k : St → Option St) (u : St) (h : run.andThen o k = some u) :
+    ∃ t, o = some t ∧ k t = some u := by
+  cases o with
+  | none => rw [run.andThen] at h; cases h
+  | some t => rw [run.andThen] at h; exact ⟨t, rfl, h⟩
+
+theorem run_seq (n : Nat) (c d : Com) (s : St) : run (n + 1) (.seq c d) s = run.andThen (run n c s) (run n d)
+    unfolding run := rfl
+theorem run_if (n : Nat) (b : BE) (c d : Com) (s : St) :
+    run (n + 1) (.ifte b c d) s = if bval s b = true then run n c s else run n d s unfolding run := rfl
+theorem run_while (n : Nat) (b : BE) (c : Com) (s : St) :
+    run (n + 1) (.while b c) s = if bval s b = true then run.andThen (run n c s) (run n (.while b c)) else some s
+    unfolding run := rfl
+
+theorem bool_false (b : Bool) (h : ¬ b = true) : b = false := by
+  cases b
+  · rfl
+  · exact (h rfl).elim
+
+/-- **The interpreter is sound.** -/
+theorem run_sound : (n : Nat) → (c : Com) → (s u : St) → run n c s = some u → Exec c s u
+  | 0, c, s, u, h => by rw [run] at h; cases h
+  | n + 1, .skip, s, u, h => by rw [run] at h; cases h; exact Exec.skip s
+  | n + 1, .assign x a, s, u, h => by rw [run] at h; cases h; exact Exec.assign x a s
+  | n + 1, .seq c d, s, u, h => by
+    rw [run_seq] at h
+    obtain ⟨t, h1, h2⟩ := andThen_some _ _ u h
+    exact Exec.seq (run_sound n c s t h1) (run_sound n d t u h2)
+  | n + 1, .ifte b c d, s, u, h => by
+    rw [run_if] at h
+    by_cases hb : bval s b = true
+    · rw [if_pos hb] at h; exact Exec.ifT hb (run_sound n c s u h)
+    · rw [if_neg hb] at h; exact Exec.ifF (bool_false _ hb) (run_sound n d s u h)
+  | n + 1, .while b c, s, u, h => by
+    rw [run_while] at h
+    by_cases hb : bval s b = true
+    · rw [if_pos hb] at h
+      obtain ⟨t, h1, h2⟩ := andThen_some _ _ u h
+      exact Exec.whileT hb (run_sound n c s t h1) (run_sound n (.while b c) t u h2)
+    · rw [if_neg hb] at h; cases h; exact Exec.whileF (bool_false _ hb)
+
+/-! ## Hoare logic -/
+
+abbrev Assn := St → Prop
+
+/-- `{P} c {Q}` holds (partial correctness). -/
+abbrev Valid (P : Assn) (c : Com) (Q : Assn) : Prop := ∀ s t, P s → Exec c s t → Q t
+
+inductive Der : Assn → Com → Assn → Prop where
+  | skip (P : Assn) : Der P .skip P
+  | assign (Q : Assn) (x : Nat) (a : AE) : Der (fun s => Q (upd s x (aval s a))) (.assign x a) Q
+  | seq {P Q R : Assn} {c d : Com} : Der P c Q → Der Q d R → Der P (.seq c d) R
+  | ifte {P Q : Assn} {b : BE} {c d : Com} :
+      Der (fun s => P s ∧ bval s b = true) c Q → Der (fun s => P s ∧ bval s b = false) d Q → Der P (.ifte b c d) Q
+  | while {I : Assn} {b : BE} {c : Com} :
+      Der (fun s => I s ∧ bval s b = true) c I → Der I (.while b c) (fun s => I s ∧ bval s b = false)
+  | conseq {P P' Q Q' : Assn} {c : Com} : (∀ s, P s → P' s) → Der P' c Q' → (∀ s, Q' s → Q s) → Der P c Q
+
+theorem while_sound (I : Assn) (b : BE) (c : Com)
+    (body : ∀ s t, I s ∧ bval s b = true → Exec c s t → I t) :
+    ∀ w s t, Exec w s t → w = .while b c → I s → I t ∧ bval t b = false := by
+  intro w s t h
+  induction h with
+  | skip _ => intro e; cases e
+  | assign _ _ _ => intro e; cases e
+  | seq _ _ _ _ => intro e; cases e
+  | ifT _ _ _ => intro e; cases e
+  | ifF _ _ _ => intro e; cases e
+  | whileF hb => intro e; cases e; exact fun hi => ⟨hi, hb⟩
+  | whileT hb h1 _ _ ih2 =>
+    intro e
+    cases e
+    exact fun hi => ih2 rfl (body _ _ ⟨hi, hb⟩ h1)
+
+/-- **Soundness of Hoare logic.** -/
+theorem hoare_sound (P : Assn) (c : Com) (Q : Assn) (d : Der P c Q) : Valid P c Q := by
+  induction d with
+  | skip P => intro s t hp h; cases h; exact hp
+  | assign Q x a => intro s t hp h; cases h; exact hp
+  | seq _ _ ih1 ih2 => intro s u hp h; cases h with | seq h1 h2 => exact ih2 _ _ (ih1 _ _ hp h1) h2
+  | ifte _ _ ih1 ih2 =>
+    intro s t hp h
+    cases h with
+    | ifT hb h1 => exact ih1 _ _ ⟨hp, hb⟩ h1
+    | ifF hb h1 => exact ih2 _ _ ⟨hp, hb⟩ h1
+  | while _ ih => intro s t hp h; exact while_sound _ _ _ ih _ s t h rfl hp
+  | conseq hpre _ hpost ih => intro s t hp h; exact hpost t (ih s t (hpre s hp) h)
+
+/-! ## Example: multiplication by repeated addition
+
+`x := 0; i := 0; while i < n do (x := x + k; i := i + 1)` with `n = var 2`,
+`k = var 3`, `x = var 0`, `i = var 1`. -/
+
+def mult : Com :=
+  .seq (.assign 0 (.num 0)) (.seq (.assign 1 (.num 0))
+    (.while (.lt (.var 1) (.var 2)) (.seq (.assign 0 (.add (.var 0) (.var 3))) (.assign 1 (.add (.var 1) (.num 1))))))
+
+abbrev Inv (N K : Nat) : Assn := fun s => s 0 = s 1 * K ∧ s 1 ≤ N ∧ s 2 = N ∧ s 3 = K
+
+theorem upd_same (s : St) (x v : Nat) : upd s x v x = v unfolding upd := by
+  show (if x = x then v else s x) = v
+  rw [if_pos rfl]
+theorem upd_other (s : St) (x v y : Nat) (h : ¬ y = x) : upd s x v y = s y unfolding upd := by
+  show (if y = x then v else s y) = s y
+  rw [if_neg h]
+
+theorem dec_of {p : Prop} [d : Decidable p] (h : p) : decide p = true := by
+  cases d with
+  | isTrue _ => rfl
+  | isFalse n => exact (n h).elim
+
+theorem lt_true (s : St) (h : bval s (.lt (.var 1) (.var 2)) = true) : s 1 < s 2 := by
+  have e : bval s (.lt (.var 1) (.var 2)) = decide (s 1 < s 2) := by rw [bval, aval, aval]
+  rw [e] at h
+  exact of_decide_eq_true h
+
+theorem lt_false (s : St) (h : bval s (.lt (.var 1) (.var 2)) = false) : ¬ s 1 < s 2 := by
+  have e : bval s (.lt (.var 1) (.var 2)) = decide (s 1 < s 2) := by rw [bval, aval, aval]
+  rw [e] at h
+  exact fun k => by rw [dec_of k] at h; cases h
+
+theorem ne01 : ¬ (0 : Nat) = 1 := by decide
+theorem ne10 : ¬ (1 : Nat) = 0 := by decide
+theorem ne20 : ¬ (2 : Nat) = 0 := by decide
+theorem ne21 : ¬ (2 : Nat) = 1 := by decide
+theorem ne30 : ¬ (3 : Nat) = 0 := by decide
+theorem ne31 : ¬ (3 : Nat) = 1 := by decide
+
+theorem av_num (s : St) (n : Nat) : aval s (.num n) = n := by rw [aval]
+theorem av_add (s : St) (a b : AE) : aval s (.add a b) = aval s a + aval s b := by rw [aval]
+theorem av_var (s : St) (x : Nat) : aval s (.var x) = s x := by rw [aval]
+
+/-- The loop body keeps the invariant. -/
+theorem body_ok (N K : Nat) :
+    Der (fun s => Inv N K s ∧ bval s (.lt (.var 1) (.var 2)) = true)
+      (.seq (.assign 0 (.add (.var 0) (.var 3))) (.assign 1 (.add (.var 1) (.num 1)))) (Inv N K) := by
+  refine Der.conseq ?_ (Der.seq (Der.assign _ 0 (.add (.var 0) (.var 3))) (Der.assign (Inv N K) 1 (.add (.var 1) (.num 1))))
+    (fun _ h => h)
+  intro s ⟨⟨h0, h1, h2, h3⟩, hb⟩
+  have hlt := lt_true s hb
+  show Inv N K (upd (upd s 0 (aval s (.add (.var 0) (.var 3)))) 1
+    (aval (upd s 0 (aval s (.add (.var 0) (.var 3)))) (.add (.var 1) (.num 1))))
+  rw [av_add, av_add, av_var, av_var, av_var, av_num, upd_other s 0 _ 1 ne10]
+  show _ = _ ∧ _ ∧ _ ∧ _
+  rw [upd_other _ 1 _ 0 ne01, upd_same, upd_same, upd_other _ 1 _ 2 ne21, upd_other s 0 _ 2 ne20,
+    upd_other _ 1 _ 3 ne31, upd_other s 0 _ 3 ne30]
+  refine ⟨?_, by omega, h2, h3⟩
+  rw [h0, h3, Nat.succ_mul]
+
+/-- **`mult` computes `n · k`.** -/
+theorem mult_correct (N K : Nat) : Der (fun s => s 2 = N ∧ s 3 = K) mult (fun s => s 0 = N * K) unfolding mult := by
+  have loop : Der (Inv N K) (.while (.lt (.var 1) (.var 2))
+      (.seq (.assign 0 (.add (.var 0) (.var 3))) (.assign 1 (.add (.var 1) (.num 1))))) (fun s => s 0 = N * K) := by
+    refine Der.conseq (fun _ h => h) (Der.while (body_ok N K)) ?_
+    intro s ⟨⟨h0, h1, h2, h3⟩, hb⟩
+    have hn := lt_false s hb
+    have e : s 1 = N := by omega
+    rw [h0, e]
+  refine Der.conseq ?_ (Der.seq (Der.assign _ 0 (.num 0)) (Der.seq (Der.assign (Inv N K) 1 (.num 0)) loop)) (fun _ h => h)
+  intro s ⟨h2, h3⟩
+  show Inv N K (upd (upd s 0 (aval s (.num 0))) 1 (aval (upd s 0 (aval s (.num 0))) (.num 0)))
+  rw [av_num, av_num]
+  show _ = _ ∧ _ ∧ _ ∧ _
+  rw [upd_other _ 1 _ 0 ne01, upd_same, upd_same, upd_other _ 1 _ 2 ne21, upd_other s 0 _ 2 ne20,
+    upd_other _ 1 _ 3 ne31, upd_other s 0 _ 3 ne30, Nat.zero_mul]
+  exact ⟨rfl, Nat.zero_le N, h2, h3⟩
+
+/-- So every terminating run of `mult` computes the product. -/
+theorem mult_valid (N K : Nat) (s t : St) (h2 : s 2 = N) (h3 : s 3 = K) (h : Exec mult s t) : t 0 = N * K :=
+  hoare_sound _ _ _ (mult_correct N K) s t ⟨h2, h3⟩ h
+
+end Hoare
+end Leecs

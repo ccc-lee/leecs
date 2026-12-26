@@ -1,0 +1,31 @@
+-- IMP: the interpreter on the verified multiplication loop and on Euclid's gcd.
+import Leecs.Compiler.Hoare
+
+open Leecs Leecs.Hoare
+
+def init (l : List Nat) : St := fun x => l.getD x 0
+
+/-- gcd by subtraction: `while 0 < y do if y ≤ x then x := x - y else (t := x; x := y; y := t)` on x = var 0, y = var 1. -/
+def gcd : Com :=
+  .while (.lt (.num 0) (.var 1))
+    (.ifte (.le (.var 1) (.var 0)) (.assign 0 (.sub (.var 0) (.var 1)))
+      (.seq (.assign 2 (.var 0)) (.seq (.assign 0 (.var 1)) (.assign 1 (.var 2)))))
+
+def out (o : Option St) (x : Nat) : String :=
+  match o with
+  | some s => s!"{s x}"
+  | none => "out of fuel"
+
+def lines : List String :=
+  [s!"mult 6 7 = {out (run 100 mult (init [0, 0, 6, 7])) 0}",
+   s!"mult 0 9 = {out (run 100 mult (init [0, 0, 0, 9])) 0}",
+   s!"gcd 84 36 = {out (run 100 gcd (init [84, 36])) 0}",
+   s!"gcd 84 36 with fuel 3: {out (run 3 gcd (init [84, 36])) 0}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: mult 6 7 = 42
+-- expect: mult 0 9 = 0
+-- expect: gcd 84 36 = 12
+-- expect: gcd 84 36 with fuel 3: out of fuel

@@ -39,7 +39,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.6 | M3e 抽取引理：aⁿbⁿ 非正規（pumping lemma 證明） | ⬜ |
 | v0.7 | M3f 圖靈機與 LBA：單帶 TM 模擬器、aⁿbⁿcⁿ／ww 判定器、二進位加一、忙碌海狸；**通用圖靈機（UTM）** | ⬜ |
 | v0.8 | M3g 可計算性：停機問題不可判定（對角化證明）、λ 演算小核心 | ⬜ |
-| v0.9 | M3h SAT 與 NP-complete：CNF、DPLL（可靠＋完備）、證書驗證器、歸約 3-SAT／團／獨立集／頂點覆蓋／子集和、Cook–Levin 陳述 | ⬜ |
+| v0.9 | M3h 複雜度類別 P、NP、coNP、P vs NP；SAT 與 NP-complete：CNF、DPLL（可靠＋完備）、證書驗證器、歸約 3-SAT／團／獨立集／頂點覆蓋／子集和、Cook–Levin 陳述 | ⬜ |
 | v0.10 | M4a 命題（布林）邏輯：語法、真值表語意、Hilbert 系統、自然演繹、Gentzen 相繼式（LK），可靠性與完備性 | ⬜ |
 | v0.11 | M4b 自動證明（命題）：NNF/CNF/Tseitin、resolution＋反證法（可靠＋完備）、DPLL、tableau | ⬜ |
 | v0.12 | M4c 一階邏輯：項、公式、結構與語意、代換、Hilbert／自然演繹／LK、可靠性；Skolem 化、合一（unification）、一階 resolution、Herbrand | ⬜ |
@@ -148,6 +148,28 @@ Mealy／Moore 機與以 `aⁿbᵐ` 為例的 DFA 留到 v0.4 與文法一起做�
 - 以 Lee 函式為「程式」的停機問題對角化論證：不存在 `halts : Prog → Input → Bool` 的抽象版本。
 - 無型別 λ 演算（de Bruijn）：代換、β 化簡、正規序求值；Church 數；SKI 組合子。
 - 簡單型別 λ 演算：型別保持（subject reduction）、進展（progress）。
+
+### 複雜度類別（v0.9 的前半，使用者要求）
+
+能寫成程式套件或證明的就做，做不到的（例如 P ≠ NP 本身是未解問題）以可執行範例展示觀念。
+
+- **計算成本模型**（定理基礎）：以步數計數的直譯器 `Cost`（每個基本操作記一步），或直接用 v0.7 圖靈機的步數；
+  多項式界 `PolyBound f := ∃ c k, ∀ n, f n ≤ c * n^k + c`，證明多項式在加、乘、合成下封閉。
+- **P**：判定器加上多項式步數界。範例（附正確性與步數界定理）：可被 3 整除（DFA，線性）、括號平衡、
+  2-SAT（蘊含圖＋強連通分量）、圖可達性（BFS）、二分圖判定。
+- **NP**：驗證器定義——存在多項式長度的證書 `c` 使多項式時間的 `verify x c = true`。
+  SAT、3-SAT、團、獨立集、頂點覆蓋、子集和、哈密頓路徑、3-著色、TSP（判定版）都給驗證器，並證明
+  `x 是 yes 實例 ↔ ∃ c, verify x c = true`。暴力求解器 `solve` 枚舉 2ⁿ 個證書（展示指數時間）。
+- **P ⊆ NP**（定理）：判定器就是不看證書的驗證器。
+- **coNP**：補問題的 NP。範例：TAUT（重言式）是 UNSAT 的補；以 resolution 反證（M4b）或 Lee 的 RUP 證書當「不成立的證據」，
+  展示為什麼 coNP 的「短證書」未必存在。定理：P ⊆ NP ∩ coNP；L ∈ NP ↔ 補(L) ∈ coNP（依定義）；
+  若某個 NP-complete 問題屬於 coNP 則 NP = coNP（以歸約的封閉性證明抽象版）。
+- **NP-complete 與歸約**：Karp 歸約 `≤p`（映射＋多項式界＋保持答案的定理），證明 `≤p` 遞移；
+  「若 A ≤p B 且 B ∈ P 則 A ∈ P」（定理）；歸約鏈 SAT → 3-SAT → 獨立集 → 團／頂點覆蓋，3-SAT → 子集和。
+- **P vs NP**（展示）：陳述為 Lee 中的命題 `P = NP`；證明它等價於「SAT ∈ P」（由 Cook–Levin＋歸約）；
+  展示若有 SAT 的多項式演算法，則能在多項式時間內找出解（自我歸約 search-to-decision，定理）。
+  以實測展示暴力 SAT／子集和的指數成長與 DPLL 在實際例子上的表現（不是證明）。
+- **更大的類別**（展示為主）：PSPACE（QBF 求值器）、EXP；時間階層定理的對角化觀念（與停機問題同一手法）。
 
 ### M3h SAT 與 NP-complete（`Leecs.Complexity`）
 - CNF、指派、`eval`；暴力求解器與 DPLL（單元傳播、純文字）；**定理**：DPLL 回傳的模型滿足公式（可靠性），回傳 UNSAT 時無模型（完備性）。

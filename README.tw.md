@@ -48,6 +48,7 @@ lee test         # 執行 tests/
 | `Leecs.Complexity.Tseitin` | Tseitin 轉換 | 線性大小 CNF；`equisat`：可滿足 ⟺ 其 CNF 可滿足 |
 | `Leecs.Algo.DP` | 動態規劃 | 0/1 背包與 LCS：最優且可達；表格等於遞迴規格 |
 | `Leecs.Logic.SystemF` | System F | 進展性；型別檢查器健全且完備（可判定、型別唯一）；步進器健全 |
+| `Leecs.Algo.Huffman` | 前綴碼、Huffman | 前綴無歧義；解碼∘編碼＝恆等；Huffman 樹恰含所有符號 |
 | `Leecs.Grammar.CFG` | 上下文無關文法、推導樹語意 | `S → aSb \| ε` 恰好產生 aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | 無限制文法、喬姆斯基層級、BFS 產生器 | 算出的改寫都是推導步；產生的字都在語言中 |
 | `Leecs.Grammar.Examples` | aⁿbᵐ、aⁿbⁿ、回文、括號、aⁿbⁿcⁿ、a^(2^k) | 短字上文法 = 辨識器（測試） |

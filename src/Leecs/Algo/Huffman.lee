@@ -1,0 +1,346 @@
+/-! # Prefix codes and Huffman coding
+
+A code tree has symbols at its leaves; a symbol's codeword is the path to it
+(`false` = left, `true` = right).
+- `path_walk`: reading a codeword (followed by anything) walks back to its symbol;
+- **`prefix_free`**: no codeword of one symbol is a prefix of another's;
+- **`decode_encode`**: decoding an encoding gives the message back (any tree
+  whose root is a node, for any message over its symbols);
+- `huffman` builds a tree by repeatedly joining the two lightest trees, and
+  **`huffman_leaves`** says it holds exactly the given symbols, so every
+  message over them can be encoded. (Optimality of Huffman's tree is shown by
+  the test on examples, not proved.) -/
+import Std.Arith
+import Std.List
+
+namespace Leecs
+namespace Huffman
+
+inductive Tree where
+  | leaf (a : Nat)
+  | node (l r : Tree)
+
+open Tree
+
+def leaves : Tree → List Nat
+  | leaf a => [a]
+  | node l r => leaves l ++ leaves r
+
+/-- Read one symbol off the bits. -/
+def walk : Tree → List Bool → Option (Nat × List Bool)
+  | leaf a, bs => some (a, bs)
+  | node _ _, [] => none
+  | node l _, false :: bs => walk l bs
+  | node _ r, true :: bs => walk r bs
+
+def consB (b : Bool) : Option (List Bool) → Option (List Bool)
+  | some p => some (b :: p)
+  | none => none
+
+def orElse : Option (List Bool) → Option (List Bool) → Option (List Bool)
+  | some p, _ => some p
+  | none, q => q
+
+/-- The codeword of `a`. -/
+def path : Tree → Nat → Option (List Bool)
+  | leaf b, a => if b = a then some [] else none
+  | node l r, a => orElse (consB false (path l a)) (consB true (path r a))
+
+theorem walk_leaf (a : Nat) (bs : List Bool) : walk (leaf a) bs = some (a, bs) := by rw [walk]
+theorem walk_nil (l r : Tree) : walk (node l r) [] = none unfolding walk := rfl
+theorem walk_false (l r : Tree) (bs : List Bool) : walk (node l r) (false :: bs) = walk l bs unfolding walk := rfl
+theorem walk_true (l r : Tree) (bs : List Bool) : walk (node l r) (true :: bs) = walk r bs unfolding walk := rfl
+theorem path_leaf (b a : Nat) : path (leaf b) a = if b = a then some [] else none := by rw [path]
+theorem path_node (l r : Tree) (a : Nat) : path (node l r) a = orElse (consB false (path l a)) (consB true (path r a)) := by
+  rw [path]
+
+theorem path_node_inv (l r : Tree) (a : Nat) (p : List Bool) (h : path (node l r) a = some p) :
+    (∃ q, p = false :: q ∧ path l a = some q) ∨ (∃ q, p = true :: q ∧ path r a = some q) := by
+  rw [path_node] at h
+  cases e1 : path l a with
+  | some q => rw [e1, consB, orElse] at h; cases h; exact Or.inl ⟨q, rfl, rfl⟩
+  | none =>
+    rw [e1, consB, orElse] at h
+    cases e2 : path r a with
+    | some q => rw [e2, consB] at h; cases h; exact Or.inr ⟨q, rfl, rfl⟩
+    | none => rw [e2, consB] at h; cases h
+
+/-- **Reading a codeword walks to its symbol.** -/
+theorem path_walk : (t : Tree) → (a : Nat) → (p rest : List Bool) → path t a = some p → walk t (p ++ rest) = some (a, rest)
+  | leaf b, a, p, rest, h => by
+    rw [path_leaf] at h
+    by_cases e : b = a
+    · rw [if_pos e] at h; cases h; rw [List.nil_append, walk_leaf, e]
+    · rw [if_neg e] at h; cases h
+  | node l r, a, p, rest, h => by
+    cases path_node_inv l r a p h with
+    | inl k =>
+      obtain ⟨q, ep, hq⟩ := k
+      rw [ep, List.cons_append, walk_false]; exact path_walk l a q rest hq
+    | inr k =>
+      obtain ⟨q, ep, hq⟩ := k
+      rw [ep, List.cons_append, walk_true]; exact path_walk r a q rest hq
+
+/-- **Prefix-freeness.** -/
+theorem prefix_free (t : Tree) (a b : Nat) (p q x : List Bool) (ha : path t a = some p) (hb : path t b = some q)
+    (hpre : q = p ++ x) : a = b := by
+  have e1 := path_walk t a p x ha
+  have e2 := path_walk t b q [] hb
+  rw [hpre, List.append_nil] at e2
+  rw [e1] at e2
+  cases e2
+  rfl
+
+theorem path_ne_nil (l r : Tree) (a : Nat) (p : List Bool) (h : path (node l r) a = some p) : p ≠ [] := by
+  cases path_node_inv l r a p h with
+  | inl k => obtain ⟨q, ep, _⟩ := k; rw [ep]; exact fun e => by cases e
+  | inr k => obtain ⟨q, ep, _⟩ := k; rw [ep]; exact fun e => by cases e
+
+/-- A symbol is in the tree iff it has a codeword. -/
+theorem path_of_mem : (t : Tree) → (a : Nat) → a ∈ leaves t → ∃ p, path t a = some p
+  | leaf b, a, h => by
+    rw [leaves] at h
+    have e : a = b := by
+      cases List.mem_cons.mp h with
+      | inl e => exact e
+      | inr m => cases m
+    rw [path_leaf, if_pos e.symm]
+    exact ⟨[], rfl⟩
+  | node l r, a, h => by
+    rw [leaves] at h
+    rw [path_node]
+    cases e1 : path l a with
+    | some q => rw [consB, orElse]; exact ⟨false :: q, rfl⟩
+    | none =>
+      rw [consB, orElse]
+      cases List.mem_append.mp h with
+      | inl hl =>
+        obtain ⟨q, hq⟩ := path_of_mem l a hl
+        rw [e1] at hq; cases hq
+      | inr hr =>
+        obtain ⟨q, hq⟩ := path_of_mem r a hr
+        rw [hq, consB]
+        exact ⟨true :: q, rfl⟩
+
+/-! ## Encoding and decoding -/
+
+def appOpt : Option (List Bool) → Option (List Bool) → Option (List Bool)
+  | some p, some q => some (p ++ q)
+  | some _, none => none
+  | none, _ => none
+
+def encode (t : Tree) : List Nat → Option (List Bool)
+  | [] => some []
+  | a :: s => appOpt (path t a) (encode t s)
+
+def decodeAux (t : Tree) : Nat → List Bool → List Nat
+  | 0, _ => []
+  | _ + 1, [] => []
+  | k + 1, b :: bs => match walk t (b :: bs) with
+    | some (a, rest) => a :: decodeAux t k rest
+    | none => []
+
+def decode (t : Tree) (bs : List Bool) : List Nat := decodeAux t (bs.length + 1) bs
+
+theorem decodeAux_nil (t : Tree) (k : Nat) : decodeAux t k [] = [] := by
+  cases k with
+  | zero => rw [decodeAux]
+  | succ k => rw [decodeAux]
+
+theorem decodeAux_walk (t : Tree) (k : Nat) (bs rest : List Bool) (a : Nat) (h : bs ≠ [])
+    (hw : walk t bs = some (a, rest)) : decodeAux t (k + 1) bs = a :: decodeAux t k rest := by
+  cases bs with
+  | nil => exact (h rfl).elim
+  | cons b bs =>
+    rw [decodeAux, hw]
+
+theorem encode_cons_inv (t : Tree) (a : Nat) (s : List Nat) (c : List Bool) (h : encode t (a :: s) = some c) :
+    ∃ p q, path t a = some p ∧ encode t s = some q ∧ c = p ++ q := by
+  rw [encode] at h
+  cases e1 : path t a with
+  | none => rw [e1, appOpt] at h; cases h
+  | some p =>
+    cases e2 : encode t s with
+    | none => rw [e1, e2, appOpt] at h; cases h
+    | some q => rw [e1, e2, appOpt] at h; cases h; exact ⟨p, q, rfl, rfl, rfl⟩
+
+theorem decodeAux_encode (l r : Tree) : (s : List Nat) → (c : List Bool) → (k : Nat) →
+    encode (node l r) s = some c → s.length ≤ k → decodeAux (node l r) k c = s
+  | [], c, k, h, _ => by rw [encode] at h; cases h; exact decodeAux_nil _ k
+  | a :: s, c, k, h, hk => by
+    obtain ⟨p, q, hp, hq, ec⟩ := encode_cons_inv _ a s c h
+    rw [List.length_cons] at hk
+    have hk' : k = (k - 1) + 1 := by omega
+    have hne' : p ++ q ≠ [] := by
+      have hne := path_ne_nil l r a p hp
+      cases p with
+      | nil => exact (hne rfl).elim
+      | cons b p' => rw [List.cons_append]; exact fun e => by cases e
+    rw [hk', ec, decodeAux_walk _ (k - 1) (p ++ q) q a hne' (path_walk _ a p q hp),
+      decodeAux_encode l r s q (k - 1) hq (by omega)]
+
+theorem enc_len (l r : Tree) : (s : List Nat) → (c : List Bool) → encode (node l r) s = some c → s.length ≤ c.length
+  | [], c, _ => by rw [List.length_nil]; exact Nat.zero_le _
+  | a :: s, c, h => by
+    obtain ⟨p, q, hp, hq, ec⟩ := encode_cons_inv _ a s c h
+    have ih := enc_len l r s q hq
+    have hne := path_ne_nil l r a p hp
+    rw [ec, List.length_append, List.length_cons]
+    cases p with
+    | nil => exact (hne rfl).elim
+    | cons b p' => rw [List.length_cons]; omega
+
+/-- **Decoding inverts encoding.** -/
+theorem decode_encode (l r : Tree) (s : List Nat) (c : List Bool) (h : encode (node l r) s = some c) :
+    decode (node l r) c = s unfolding decode := by
+  apply decodeAux_encode l r s c (c.length + 1) h
+  have := enc_len l r s c h
+  omega
+
+/-- Every message over the tree's symbols has an encoding. -/
+theorem encode_total (t : Tree) : (s : List Nat) → (∀ a, a ∈ s → a ∈ leaves t) → ∃ c, encode t s = some c
+  | [], _ => ⟨[], by rw [encode]⟩
+  | a :: s, h => by
+    obtain ⟨p, hp⟩ := path_of_mem t a (h a (List.mem_cons_self a s))
+    obtain ⟨q, hq⟩ := encode_total t s (fun b m => h b (List.mem_cons_of_mem a m))
+    exact ⟨p ++ q, by rw [encode, hp, hq, appOpt]⟩
+
+/-! ## Huffman's construction -/
+
+/-- A forest of weighted trees, lightest first. -/
+abbrev Forest := List (Nat × Tree)
+
+def insW (x : Nat × Tree) : Forest → Forest
+  | [] => [x]
+  | y :: f => if x.1 ≤ y.1 then x :: y :: f else y :: insW x f
+
+def leavesF : Forest → List Nat
+  | [] => []
+  | x :: f => leaves x.2 ++ leavesF f
+
+theorem leavesF_nil : leavesF [] = [] := by rw [leavesF]
+theorem leavesF_cons (x : Nat × Tree) (f : Forest) : leavesF (x :: f) = leaves x.2 ++ leavesF f := by rw [leavesF]
+theorem insW_nil (x : Nat × Tree) : insW x [] = [x] := by rw [insW]
+theorem insW_cons (x y : Nat × Tree) (f : Forest) :
+    insW x (y :: f) = if x.1 ≤ y.1 then x :: y :: f else y :: insW x f := by rw [insW]
+
+theorem length_insW (x : Nat × Tree) : (f : Forest) → (insW x f).length = f.length + 1
+  | [] => by rw [insW_nil, List.length_cons, List.length_nil]
+  | y :: f => by
+    rw [insW_cons]
+    by_cases h : x.1 ≤ y.1
+    · rw [if_pos h, List.length_cons, List.length_cons]
+    · rw [if_neg h, List.length_cons, length_insW x f, List.length_cons]
+
+theorem mem_insW (a : Nat) (x : Nat × Tree) : (f : Forest) → (a ∈ leavesF (insW x f) ↔ a ∈ leaves x.2 ++ leavesF f)
+  | [] => by rw [insW_nil, leavesF_cons, leavesF_nil]
+  | y :: f => by
+    rw [insW_cons]
+    by_cases h : x.1 ≤ y.1
+    · rw [if_pos h, leavesF_cons]
+    · rw [if_neg h, leavesF_cons, leavesF_cons]
+      have ih := mem_insW a x f
+      constructor
+      · intro m
+        cases List.mem_append.mp m with
+        | inl my => exact List.mem_append_right _ (List.mem_append_left _ my)
+        | inr mi =>
+          cases List.mem_append.mp (ih.mp mi) with
+          | inl mx => exact List.mem_append_left _ mx
+          | inr mf => exact List.mem_append_right _ (List.mem_append_right _ mf)
+      · intro m
+        cases List.mem_append.mp m with
+        | inl mx => exact List.mem_append_right _ (ih.mpr (List.mem_append_left _ mx))
+        | inr k =>
+          cases List.mem_append.mp k with
+          | inl my => exact List.mem_append_left _ my
+          | inr mf => exact List.mem_append_right _ (ih.mpr (List.mem_append_right _ mf))
+
+/-- Join the two lightest trees until one is left. -/
+def build : Nat → Forest → Tree
+  | _, [] => leaf 0
+  | _, [x] => x.2
+  | 0, x :: _ :: _ => x.2
+  | k + 1, x :: y :: f => build k (insW (x.1 + y.1, node x.2 y.2) f)
+
+theorem build_one (k : Nat) (x : Nat × Tree) : build k [x] = x.2 unfolding build := by
+  cases k with
+  | zero => rfl
+  | succ k => rfl
+theorem build_step (k : Nat) (x y : Nat × Tree) (f : Forest) :
+    build (k + 1) (x :: y :: f) = build k (insW (x.1 + y.1, node x.2 y.2) f) unfolding build := rfl
+
+theorem build_leaves (a : Nat) : (k : Nat) → (f : Forest) → f ≠ [] → f.length ≤ k + 1 →
+    (a ∈ leaves (build k f) ↔ a ∈ leavesF f)
+  | _, [], h, _ => (h rfl).elim
+  | k, [x], _, _ => by rw [build_one, leavesF_cons, leavesF_nil, List.append_nil]
+  | 0, x :: y :: f, _, hl => by rw [List.length_cons, List.length_cons] at hl; omega
+  | k + 1, x :: y :: f, _, hl => by
+    rw [build_step]
+    have hne : insW (x.1 + y.1, node x.2 y.2) f ≠ [] := by
+      intro e
+      have := length_insW (x.1 + y.1, node x.2 y.2) f
+      rw [e, List.length_nil] at this
+      omega
+    have hlen : (insW (x.1 + y.1, node x.2 y.2) f).length ≤ k + 1 := by
+      rw [length_insW]
+      rw [List.length_cons, List.length_cons] at hl
+      omega
+    refine (build_leaves a k _ hne hlen).trans ((mem_insW a _ f).trans ?_)
+    have e : leaves (x.1 + y.1, node x.2 y.2).2 = leaves x.2 ++ leaves y.2 := by
+      show leaves (node x.2 y.2) = _
+      rw [leaves]
+    rw [e, leavesF_cons, leavesF_cons, List.append_assoc]
+
+def syms : List (Nat × Nat) → List Nat
+  | [] => []
+  | p :: ws => p.2 :: syms ws
+
+def initF : List (Nat × Nat) → Forest
+  | [] => []
+  | p :: ws => insW (p.1, leaf p.2) (initF ws)
+
+theorem length_initF : (ws : List (Nat × Nat)) → (initF ws).length = ws.length
+  | [] => by rw [initF, List.length_nil, List.length_nil]
+  | p :: ws => by rw [initF, length_insW, length_initF ws, List.length_cons]
+
+theorem mem_initF (a : Nat) : (ws : List (Nat × Nat)) → (a ∈ leavesF (initF ws) ↔ a ∈ syms ws)
+  | [] => by rw [initF, leavesF_nil, syms]
+  | p :: ws => by
+    rw [initF, syms]
+    refine (mem_insW a _ _).trans ?_
+    show a ∈ leaves (leaf p.2) ++ leavesF (initF ws) ↔ a ∈ p.2 :: syms ws
+    rw [leaves]
+    have ih := mem_initF a ws
+    constructor
+    · intro m
+      cases List.mem_append.mp m with
+      | inl k => rw [List.mem_cons.mp k |>.resolve_right (fun e => by cases e)]; exact List.mem_cons_self _ _
+      | inr k => exact List.mem_cons_of_mem _ (ih.mp k)
+    · intro m
+      cases List.mem_cons.mp m with
+      | inl e => rw [e]; exact List.mem_append_left _ (List.mem_cons_self _ _)
+      | inr k => exact List.mem_append_right _ (ih.mpr k)
+
+/-- **Huffman's tree** for `(weight, symbol)` pairs. -/
+def huffman (ws : List (Nat × Nat)) : Tree := build ws.length (initF ws)
+
+/-- **The Huffman tree holds exactly the given symbols.** -/
+theorem huffman_leaves (ws : List (Nat × Nat)) (h : ws ≠ []) (a : Nat) : a ∈ leaves (huffman ws) ↔ a ∈ syms ws
+    unfolding huffman := by
+  have hne : initF ws ≠ [] := by
+    intro e
+    have := length_initF ws
+    rw [e, List.length_nil] at this
+    cases ws with
+    | nil => exact h rfl
+    | cons _ _ => rw [List.length_cons] at this; omega
+  exact (build_leaves a ws.length (initF ws) hne (by rw [length_initF]; omega)).trans (mem_initF a ws)
+
+/-- Weighted codeword length `Σ wᵢ·|codeᵢ|` (the cost Huffman minimizes). -/
+def cost (t : Tree) : List (Nat × Nat) → Nat
+  | [] => 0
+  | p :: ws => p.1 * (match path t p.2 with | some c => c.length | none => 0) + cost t ws
+
+end Huffman
+end Leecs

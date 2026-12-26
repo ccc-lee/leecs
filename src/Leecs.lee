@@ -46,3 +46,4 @@ import Leecs.Computability.Rice
 import Leecs.Complexity.Tseitin
 import Leecs.Algo.DP
 import Leecs.Logic.SystemF
+import Leecs.Algo.Huffman

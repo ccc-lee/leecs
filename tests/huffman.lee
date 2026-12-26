@@ -1,0 +1,31 @@
+-- Huffman coding: codes, cost, encode/decode round trip.
+import Leecs.Algo.Huffman
+
+open Leecs Leecs.Huffman
+
+/-- (weight, symbol): frequencies of a, b, c, d, e, f as 0..5 (CLRS example). -/
+def ws : List (Nat × Nat) := [(45, 0), (13, 1), (12, 2), (16, 3), (9, 4), (5, 5)]
+
+def bits (o : Option (List Bool)) : String :=
+  match o with
+  | some p => String.join (p.map (fun b => if b then "1" else "0"))
+  | none => "-"
+
+def t : Tree := huffman ws
+def msg : List Nat := [0, 5, 2, 0, 1, 3, 4, 0]
+
+def lines : List String :=
+  [s!"codes: {(List.range 6).map (fun a => bits (path t a))}",
+   s!"cost: {cost t ws} (fixed 3-bit code: {3 * 100})",
+   s!"encode: {bits (encode t msg)}",
+   s!"decode: {match encode t msg with | some c => decode t c | none => []}",
+   s!"symbol 9 encodes: {bits (encode t [9])}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: codes: [0, 101, 100, 111, 1101, 1100]
+-- expect: cost: 224 (fixed 3-bit code: 300)
+-- expect: encode: 01100100010111111010
+-- expect: decode: [0, 5, 2, 0, 1, 3, 4, 0]
+-- expect: symbol 9 encodes: -

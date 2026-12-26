@@ -1,0 +1,8 @@
+/-! # leecs
+
+Computer science in Lee: verified data structures, algorithms and theory of
+computation. `import Leecs` brings in every module; each `Leecs.X` can also be
+imported alone. -/
+import Leecs.Stack
+import Leecs.Queue
+import Leecs.BST

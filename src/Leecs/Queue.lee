@@ -1,0 +1,125 @@
+/-! # Queues
+
+A functional FIFO queue as two lists (Okasaki's batched queue): elements are
+taken from `front` and added to `back`, which is reversed into `front` when
+`front` runs out. Every operation is amortized O(1).
+
+Correctness is stated against the list model `toList q = q.front ++ q.back.reverse`:
+`push` appends at the end, `pop?` takes the head. -/
+import Std.List
+
+namespace Leecs
+
+structure Queue (α : Type) where
+  front : List α
+  back : List α
+
+namespace Queue
+
+variable {α : Type}
+
+def empty : Queue α := ⟨[], []⟩
+
+/-- The elements in the order they leave the queue. -/
+def toList (q : Queue α) : List α := q.front ++ q.back.reverse
+
+def push (q : Queue α) (x : α) : Queue α := ⟨q.front, x :: q.back⟩
+
+def pop? (q : Queue α) : Option (α × Queue α) :=
+  match q.front with
+  | x :: f => some (x, ⟨f, q.back⟩)
+  | [] =>
+    match q.back.reverse with
+    | [] => none
+    | x :: f => some (x, ⟨f, []⟩)
+
+def size (q : Queue α) : Nat := q.front.length + q.back.length
+
+def isEmpty (q : Queue α) : Bool := q.front.isEmpty && q.back.isEmpty
+
+def ofList (xs : List α) : Queue α := ⟨xs, []⟩
+
+theorem toList_empty : (empty : Queue α).toList = [] unfolding empty toList := by
+  show [] ++ ([] : List α).reverse = []
+  rw [List.reverse_nil, List.nil_append]
+
+theorem toList_ofList (xs : List α) : (ofList xs).toList = xs unfolding ofList toList := by
+  show xs ++ ([] : List α).reverse = xs
+  rw [List.reverse_nil, List.append_nil]
+
+theorem toList_push (q : Queue α) (x : α) : (q.push x).toList = q.toList ++ [x]
+    unfolding push toList := by
+  show q.front ++ (x :: q.back).reverse = q.front ++ q.back.reverse ++ [x]
+  rw [List.reverse_cons, List.append_assoc]
+
+theorem size_eq (q : Queue α) : q.size = q.toList.length unfolding size toList := by
+  show q.front.length + q.back.length = (q.front ++ q.back.reverse).length
+  rw [List.length_append, List.length_reverse]
+
+theorem size_push (q : Queue α) (x : α) : (q.push x).size = q.size + 1 := by
+  rw [size_eq, size_eq, toList_push, List.length_append, List.length_cons, List.length_nil]
+
+/-- `pop?` returns the first element of the model and the rest. -/
+theorem pop_some {q q' : Queue α} {x : α} (h : q.pop? = some (x, q')) :
+    q.toList = x :: q'.toList unfolding pop? toList List.append := by
+  cases q with
+  | mk f b =>
+    cases f with
+    | cons y ys =>
+      cases h
+      rfl
+    | nil =>
+      show [] ++ b.reverse = x :: (q'.front ++ q'.back.reverse)
+      revert h
+      show (match b.reverse with
+        | [] => none
+        | x :: f => some (x, (⟨f, []⟩ : Queue α))) = some (x, q') → _
+      cases b.reverse with
+      | nil => intro h; cases h
+      | cons z zs =>
+        intro h
+        cases h
+        show [] ++ z :: zs = z :: (zs ++ ([] : List α).reverse)
+        rw [List.reverse_nil, List.append_nil, List.nil_append]
+
+/-- `pop?` fails exactly on the empty queue. -/
+theorem pop_none {q : Queue α} (h : q.pop? = none) : q.toList = [] unfolding pop? toList := by
+  cases q with
+  | mk f b =>
+    cases f with
+    | cons y ys => cases h
+    | nil =>
+      revert h
+      show (match b.reverse with
+        | [] => none
+        | x :: f => some (x, (⟨f, []⟩ : Queue α))) = none → [] ++ b.reverse = []
+      cases b.reverse with
+      | nil => intro _; exact List.nil_append []
+      | cons z zs => intro h; cases h
+
+/-- The other direction: a nonempty model always pops its head. -/
+theorem pop_of_toList {q : Queue α} {x : α} {xs : List α} (h : q.toList = x :: xs) :
+    ∃ q', q.pop? = some (x, q') ∧ q'.toList = xs := by
+  cases hp : q.pop? with
+  | none =>
+    rw [pop_none hp] at h
+    cases h
+  | some p =>
+    cases p with
+    | mk y q' =>
+      have k := pop_some hp
+      rw [h] at k
+      cases k
+      exact ⟨q', rfl, rfl⟩
+
+/-- Draining a queue returns its elements in FIFO order. -/
+def drain (q : Queue α) (fuel : Nat) : List α :=
+  match fuel with
+  | 0 => []
+  | n + 1 =>
+    match q.pop? with
+    | none => []
+    | some (x, q') => x :: drain q' n
+
+end Queue
+end Leecs

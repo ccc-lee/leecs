@@ -1,0 +1,77 @@
+/-! # Stacks
+
+A stack is a list whose head is the top. Every operation is proved against the
+list model: `push` conses, `pop?` returns the head and the rest, and `size` is
+the length. -/
+import Std.List
+
+namespace Leecs
+
+structure Stack (α : Type) where
+  items : List α
+
+namespace Stack
+
+variable {α : Type}
+
+def empty : Stack α := ⟨[]⟩
+
+def push (s : Stack α) (x : α) : Stack α := ⟨x :: s.items⟩
+
+def pop? (s : Stack α) : Option (α × Stack α) :=
+  match s.items with
+  | [] => none
+  | x :: xs => some (x, ⟨xs⟩)
+
+def peek? (s : Stack α) : Option α :=
+  match s.items with
+  | [] => none
+  | x :: _ => some x
+
+def size (s : Stack α) : Nat := s.items.length
+
+def isEmpty (s : Stack α) : Bool := s.items.isEmpty
+
+def toList (s : Stack α) : List α := s.items
+
+theorem pop_push (s : Stack α) (x : α) : (s.push x).pop? = some (x, s)
+    unfolding push pop? := rfl
+
+theorem peek_push (s : Stack α) (x : α) : (s.push x).peek? = some x
+    unfolding push peek? := rfl
+
+theorem pop_empty : (empty : Stack α).pop? = none unfolding empty pop? := rfl
+
+theorem size_push (s : Stack α) (x : α) : (s.push x).size = s.size + 1
+    unfolding push size := List.length_cons x s.items
+
+theorem size_empty : (empty : Stack α).size = 0 unfolding empty size := List.length_nil
+
+/-- `pop?` takes exactly one element off. -/
+theorem size_pop {s s' : Stack α} {x : α} (h : s.pop? = some (x, s')) : s.size = s'.size + 1
+    unfolding pop? size := by
+  cases s with
+  | mk items =>
+    cases items with
+    | nil => cases h
+    | cons y ys =>
+      cases h
+      exact List.length_cons y ys
+
+/-- Pushing a list of elements and popping them gives them back reversed (LIFO). -/
+def pushAll (s : Stack α) : List α → Stack α
+  | [] => s
+  | x :: xs => pushAll (s.push x) xs
+
+theorem pushAll_items (s : Stack α) : (xs : List α) → (s.pushAll xs).items = xs.reverse ++ s.items
+    unfolding pushAll push List.append
+  | [] => by
+    show s.items = List.reverse [] ++ s.items
+    rw [List.reverse_nil, List.nil_append]
+  | x :: xs => by
+    show ((s.push x).pushAll xs).items = (x :: xs).reverse ++ s.items
+    rw [pushAll_items (s.push x) xs, List.reverse_cons, List.append_assoc]
+    rfl
+
+end Stack
+end Leecs

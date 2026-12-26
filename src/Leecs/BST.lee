@@ -1,0 +1,397 @@
+/-! # Binary search trees
+
+Unbalanced binary search trees mapping `Nat` keys to values. `insert`,
+`lookup` and `erase` are proved correct against the invariant `Ordered`
+(every key in the left subtree is smaller, every key in the right one larger). -/
+import Std.Arith
+import Std.List
+
+namespace Leecs
+
+inductive BST (β : Type) where
+  | leaf : BST β
+  | node : BST β → Nat → β → BST β → BST β
+
+namespace BST
+
+variable {β : Type}
+
+def lookup : BST β → Nat → Option β
+  | leaf, _ => none
+  | node l k v r, x => if x < k then lookup l x else if k < x then lookup r x else some v
+
+def insert : BST β → Nat → β → BST β
+  | leaf, x, w => node leaf x w leaf
+  | node l k v r, x, w =>
+    if x < k then node (insert l x w) k v r
+    else if k < x then node l k v (insert r x w)
+    else node l x w r
+
+/-- Join two trees whose keys are separated (all of `l` below all of `r`). -/
+def join : BST β → BST β → BST β
+  | leaf, r => r
+  | node a k v b, r => node a k v (join b r)
+
+def erase : BST β → Nat → BST β
+  | leaf, _ => leaf
+  | node l k v r, x =>
+    if x < k then node (erase l x) k v r
+    else if k < x then node l k v (erase r x)
+    else join l r
+
+/-- Keys in order (in-order traversal). -/
+def keys : BST β → List Nat
+  | leaf => []
+  | node l k _ r => keys l ++ k :: keys r
+
+/-- Key–value pairs in key order. -/
+def toList : BST β → List (Nat × β)
+  | leaf => []
+  | node l k v r => toList l ++ (k, v) :: toList r
+
+def size : BST β → Nat
+  | leaf => 0
+  | node l _ _ r => size l + 1 + size r
+
+def ofList (xs : List (Nat × β)) : BST β := xs.foldl (fun t p => insert t p.1 p.2) leaf
+
+/-- Every key of the tree satisfies `p`. -/
+def Forall (p : Nat → Prop) : BST β → Prop
+  | leaf => True
+  | node l k _ r => Forall p l ∧ p k ∧ Forall p r
+
+/-- The search-tree invariant. -/
+def Ordered : BST β → Prop
+  | leaf => True
+  | node l k _ r => Ordered l ∧ Ordered r ∧ Forall (fun x => x < k) l ∧ Forall (fun x => k < x) r
+
+theorem forall_leaf {p : Nat → Prop} : Forall p (leaf : BST β) := by
+  rw [Forall]
+  trivial
+
+theorem ordered_leaf : Ordered (leaf : BST β) := by
+  rw [Ordered]
+  trivial
+
+theorem forall_insert {p : Nat → Prop} : (t : BST β) → (x : Nat) → (w : β) →
+    Forall p t → p x → Forall p (insert t x w)
+  | leaf, x, w, _, hx => by
+    rw [insert]
+    rw [Forall]
+    exact ⟨forall_leaf, hx, forall_leaf⟩
+  | node l k v r, x, w, ht, hx => by
+    rw [Forall] at ht
+    obtain ⟨hl, hk, hr⟩ := ht
+    rw [insert]
+    by_cases h1 : x < k
+    · rw [if_pos h1]
+      rw [Forall]
+      exact ⟨forall_insert l x w hl hx, hk, hr⟩
+    · rw [if_neg h1]
+      by_cases h2 : k < x
+      · rw [if_pos h2]
+        rw [Forall]
+        exact ⟨hl, hk, forall_insert r x w hr hx⟩
+      · rw [if_neg h2]
+        rw [Forall]
+        exact ⟨hl, hx, hr⟩
+
+theorem ordered_insert : (t : BST β) → (x : Nat) → (w : β) → Ordered t → Ordered (insert t x w)
+  | leaf, x, w, _ => by
+    rw [insert]
+    rw [Ordered]
+    exact ⟨ordered_leaf, ordered_leaf, forall_leaf, forall_leaf⟩
+  | node l k v r, x, w, ht => by
+    rw [Ordered] at ht
+    obtain ⟨ol, or_, fl, fr⟩ := ht
+    rw [insert]
+    by_cases h1 : x < k
+    · rw [if_pos h1]
+      rw [Ordered]
+      exact ⟨ordered_insert l x w ol, or_, forall_insert l x w fl h1, fr⟩
+    · rw [if_neg h1]
+      by_cases h2 : k < x
+      · rw [if_pos h2]
+        rw [Ordered]
+        exact ⟨ol, ordered_insert r x w or_, fl, forall_insert r x w fr h2⟩
+      · rw [if_neg h2]
+        have e : x = k := by omega
+        subst e
+        rw [Ordered]
+        exact ⟨ol, or_, fl, fr⟩
+
+theorem lookup_insert_self : (t : BST β) → (x : Nat) → (w : β) → lookup (insert t x w) x = some w
+  | leaf, x, w => by
+    rw [insert]
+    rw [lookup]
+    rw [if_neg (Nat.lt_irrefl x), if_neg (Nat.lt_irrefl x)]
+  | node l k v r, x, w => by
+    rw [insert]
+    by_cases h1 : x < k
+    · rw [if_pos h1]
+      rw [lookup]
+      rw [if_pos h1]
+      exact lookup_insert_self l x w
+    · rw [if_neg h1]
+      by_cases h2 : k < x
+      · rw [if_pos h2]
+        rw [lookup]
+        rw [if_neg h1, if_pos h2]
+        exact lookup_insert_self r x w
+      · rw [if_neg h2]
+        rw [lookup]
+        rw [if_neg (Nat.lt_irrefl x), if_neg (Nat.lt_irrefl x)]
+
+
+theorem lookup_insert_other : (t : BST β) → (x y : Nat) → (w : β) → y ≠ x →
+    lookup (insert t x w) y = lookup t y
+  | leaf, x, y, w, hne => by
+    rw [insert, lookup, lookup]
+    by_cases h1 : y < x
+    · rw [if_pos h1, lookup]
+    · rw [if_neg h1]
+      have h2 : x < y := by omega
+      rw [if_pos h2, lookup]
+  | node l k v r, x, y, w, hne => by
+    rw [insert]
+    by_cases h1 : x < k
+    · rw [if_pos h1, lookup, lookup, lookup_insert_other l x y w hne]
+    · rw [if_neg h1]
+      by_cases h2 : k < x
+      · rw [if_pos h2, lookup, lookup, lookup_insert_other r x y w hne]
+      · rw [if_neg h2, lookup, lookup]
+        have e : x = k := by omega
+        subst e
+        by_cases h3 : y < x
+        · rw [if_pos h3, if_pos h3]
+        · have h4 : x < y := by omega
+          rw [if_neg h3, if_neg h3, if_pos h4, if_pos h4]
+
+/-! ## `Forall` -/
+
+theorem forall_node {p : Nat → Prop} {l r : BST β} {k : Nat} {v : β} :
+    Forall p (node l k v r) ↔ Forall p l ∧ p k ∧ Forall p r := by
+  rw [Forall]
+
+theorem Forall.imp {p q : Nat → Prop} (hpq : ∀ x, p x → q x) : (t : BST β) → Forall p t → Forall q t
+  | leaf, _ => forall_leaf
+  | node l k v r, h => by
+    obtain ⟨hl, hk, hr⟩ := forall_node.mp h
+    exact forall_node.mpr ⟨Forall.imp hpq l hl, hpq k hk, Forall.imp hpq r hr⟩
+
+/-- A key found by `lookup` is a key of the tree (no ordering needed). -/
+theorem Forall.of_lookup {p : Nat → Prop} : (t : BST β) → Forall p t → (x : Nat) → (v : β) →
+    lookup t x = some v → p x
+  | leaf, _, x, v, h => by
+    rw [lookup] at h
+    cases h
+  | node l k w r, ht, x, v, h => by
+    obtain ⟨hl, hk, hr⟩ := forall_node.mp ht
+    rw [lookup] at h
+    by_cases h1 : x < k
+    · rw [if_pos h1] at h
+      exact Forall.of_lookup l hl x v h
+    · rw [if_neg h1] at h
+      by_cases h2 : k < x
+      · rw [if_pos h2] at h
+        exact Forall.of_lookup r hr x v h
+      · have e : x = k := by omega
+        rw [e]
+        exact hk
+
+theorem lookup_eq_none {p : Nat → Prop} (t : BST β) (ht : Forall p t) (x : Nat) (hx : ¬p x) :
+    lookup t x = none := by
+  cases h : lookup t x with
+  | none => rfl
+  | some v => exact (hx (Forall.of_lookup t ht x v h)).elim
+
+theorem forall_keys {p : Nat → Prop} : (t : BST β) → (Forall p t ↔ ∀ x, x ∈ keys t → p x)
+  | leaf => by
+    rw [keys]
+    exact ⟨fun _ x m => False.elim ((List.mem_nil_iff x).mp m), fun _ => forall_leaf⟩
+  | node l k v r => by
+    have ihl := forall_keys (p := p) l
+    have ihr := forall_keys (p := p) r
+    rw [keys]
+    constructor
+    · intro h x m
+      obtain ⟨hl, hk, hr⟩ := forall_node.mp h
+      cases List.mem_append.mp m with
+      | inl ml => exact ihl.mp hl x ml
+      | inr mr =>
+        cases List.mem_cons.mp mr with
+        | inl e => rw [e]; exact hk
+        | inr m2 => exact ihr.mp hr x m2
+    · intro h
+      refine forall_node.mpr ⟨ihl.mpr (fun x m => h x (List.mem_append_left _ m)), h k ?_,
+        ihr.mpr (fun x m => h x ?_)⟩
+      · exact List.mem_append_right _ (List.mem_cons_self k _)
+      · exact List.mem_append_right _ (List.mem_cons_of_mem k m)
+
+/-- The in-order traversal of a search tree is strictly increasing. -/
+theorem keys_sorted : (t : BST β) → Ordered t → List.Pairwise (fun a b => a < b) (keys t)
+  | leaf, _ => by
+    rw [keys]
+    exact List.Pairwise.nil
+  | node l k v r, h => by
+    rw [Ordered] at h
+    obtain ⟨ol, or_, fl, fr⟩ := h
+    rw [keys]
+    have kl := (forall_keys l).mp fl
+    have kr := (forall_keys r).mp fr
+    refine List.pairwise_append.mpr ⟨keys_sorted l ol, List.Pairwise.cons ?_ (keys_sorted r or_), ?_⟩
+    · exact kr
+    · intro a ma b mb
+      have hak := kl a ma
+      cases List.mem_cons.mp mb with
+      | inl e => rw [e]; exact hak
+      | inr m => have := kr b m; omega
+
+/-! ## `join` and `erase` -/
+
+theorem forall_join {p : Nat → Prop} : (l r : BST β) → Forall p l → Forall p r → Forall p (join l r)
+  | leaf, r, _, hr => by
+    rw [join]
+    exact hr
+  | node a k v b, r, hl, hr => by
+    rw [join]
+    obtain ⟨ha, hk, hb⟩ := forall_node.mp hl
+    exact forall_node.mpr ⟨ha, hk, forall_join b r hb hr⟩
+
+theorem ordered_join {k : Nat} : (l r : BST β) → Ordered l → Ordered r →
+    Forall (fun x => x < k) l → Forall (fun x => k < x) r → Ordered (join l r)
+  | leaf, r, _, hr, _, _ => by
+    rw [join]
+    exact hr
+  | node a j u b, r, hl, hr, fl, fr => by
+    rw [join, Ordered]
+    rw [Ordered] at hl
+    obtain ⟨oa, ob, fa, fb⟩ := hl
+    obtain ⟨_, hj, fbk⟩ := forall_node.mp fl
+    refine ⟨oa, ordered_join b r ob hr fbk fr, fa, forall_join b r fb ?_⟩
+    exact Forall.imp (fun x hx => by omega) r fr
+
+/-- Looking up in a join: below the separating key, the left tree answers; above, the right. -/
+theorem lookup_join {k : Nat} : (l r : BST β) → Ordered l →
+    Forall (fun x => x < k) l → Forall (fun x => k < x) r → (y : Nat) → y ≠ k →
+    lookup (join l r) y = if y < k then lookup l y else lookup r y
+  | leaf, r, _, _, fr, y, hy => by
+    rw [join]
+    by_cases h : y < k
+    · rw [if_pos h, lookup]
+      exact lookup_eq_none r fr y (by omega)
+    · rw [if_neg h]
+  | node a j u b, r, hl, fl, fr, y, hy => by
+    rw [join]
+    rw [Ordered] at hl
+    obtain ⟨_, ob, _, _⟩ := hl
+    obtain ⟨_, hj, fbk⟩ := forall_node.mp fl
+    have ih := lookup_join b r ob fbk fr y hy
+    by_cases h : y < k
+    · rw [if_pos h, lookup, lookup]
+      by_cases h1 : y < j
+      · rw [if_pos h1, if_pos h1]
+      · rw [if_neg h1, if_neg h1]
+        by_cases h2 : j < y
+        · rw [if_pos h2, if_pos h2, ih, if_pos h]
+        · rw [if_neg h2, if_neg h2]
+    · rw [if_neg h, lookup]
+      have h1 : ¬y < j := by omega
+      have h2 : j < y := by omega
+      rw [if_neg h1, if_pos h2, ih, if_neg h]
+
+theorem forall_erase {p : Nat → Prop} : (t : BST β) → (x : Nat) → Forall p t → Forall p (erase t x)
+  | leaf, x, h => by
+    rw [erase]
+    exact h
+  | node l k v r, x, h => by
+    obtain ⟨hl, hk, hr⟩ := forall_node.mp h
+    rw [erase]
+    by_cases h1 : x < k
+    · rw [if_pos h1]
+      exact forall_node.mpr ⟨forall_erase l x hl, hk, hr⟩
+    · rw [if_neg h1]
+      by_cases h2 : k < x
+      · rw [if_pos h2]
+        exact forall_node.mpr ⟨hl, hk, forall_erase r x hr⟩
+      · rw [if_neg h2]
+        exact forall_join l r hl hr
+
+theorem ordered_erase : (t : BST β) → (x : Nat) → Ordered t → Ordered (erase t x)
+  | leaf, x, h => by
+    rw [erase]
+    exact h
+  | node l k v r, x, h => by
+    rw [Ordered] at h
+    obtain ⟨ol, or_, fl, fr⟩ := h
+    rw [erase]
+    by_cases h1 : x < k
+    · rw [if_pos h1, Ordered]
+      exact ⟨ordered_erase l x ol, or_, forall_erase l x fl, fr⟩
+    · rw [if_neg h1]
+      by_cases h2 : k < x
+      · rw [if_pos h2, Ordered]
+        exact ⟨ol, ordered_erase r x or_, fl, forall_erase r x fr⟩
+      · rw [if_neg h2]
+        exact ordered_join l r ol or_ fl fr
+
+theorem lookup_erase_self : (t : BST β) → (x : Nat) → Ordered t → lookup (erase t x) x = none
+  | leaf, x, _ => by
+    rw [erase, lookup]
+  | node l k v r, x, h => by
+    rw [Ordered] at h
+    obtain ⟨ol, or_, fl, fr⟩ := h
+    rw [erase]
+    by_cases h1 : x < k
+    · rw [if_pos h1, lookup, if_pos h1]
+      exact lookup_erase_self l x ol
+    · rw [if_neg h1]
+      by_cases h2 : k < x
+      · rw [if_pos h2, lookup, if_neg h1, if_pos h2]
+        exact lookup_erase_self r x or_
+      · rw [if_neg h2]
+        have e : x = k := by omega
+        subst e
+        have fl' : Forall (fun y => y ≠ x) l := Forall.imp (fun y hy => by omega) l fl
+        have fr' : Forall (fun y => y ≠ x) r := Forall.imp (fun y hy => by omega) r fr
+        exact lookup_eq_none (join l r) (forall_join l r fl' fr') x (fun h => h rfl)
+
+theorem lookup_erase_other : (t : BST β) → (x y : Nat) → Ordered t → y ≠ x →
+    lookup (erase t x) y = lookup t y
+  | leaf, x, y, _, _ => by
+    rw [erase]
+  | node l k v r, x, y, h, hne => by
+    rw [Ordered] at h
+    obtain ⟨ol, or_, fl, fr⟩ := h
+    rw [erase]
+    by_cases h1 : x < k
+    · rw [if_pos h1, lookup, lookup, lookup_erase_other l x y ol hne]
+    · rw [if_neg h1]
+      by_cases h2 : k < x
+      · rw [if_pos h2, lookup, lookup, lookup_erase_other r x y or_ hne]
+      · rw [if_neg h2]
+        have e : x = k := by omega
+        subst e
+        rw [lookup_join l r ol fl fr y hne, lookup]
+        by_cases h3 : y < x
+        · rw [if_pos h3, if_pos h3]
+        · rw [if_neg h3, if_neg h3]
+          have h4 : x < y := by omega
+          rw [if_pos h4]
+
+/-! ## Building trees -/
+
+theorem ordered_ofList_aux : (xs : List (Nat × β)) → (t : BST β) → Ordered t →
+    Ordered (xs.foldl (fun t p => insert t p.1 p.2) t)
+  | [], t, h => by
+    rw [List.foldl_nil]
+    exact h
+  | p :: xs, t, h => by
+    rw [List.foldl_cons]
+    exact ordered_ofList_aux xs (insert t p.1 p.2) (ordered_insert t p.1 p.2 h)
+
+theorem ordered_ofList (xs : List (Nat × β)) : Ordered (ofList xs) unfolding ofList :=
+  ordered_ofList_aux xs leaf ordered_leaf
+
+end BST
+end Leecs

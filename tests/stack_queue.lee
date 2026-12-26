@@ -1,0 +1,22 @@
+-- Stack and queue: runtime behaviour, plus the proved laws used as examples.
+import Leecs.Stack
+import Leecs.Queue
+
+open Leecs
+
+example (s : Stack Nat) : (s.push 3).pop? = some (3, s) := Stack.pop_push s 3
+example (q : Queue Nat) : (q.push 7).toList = q.toList ++ [7] := Queue.toList_push q 7
+
+def main : IO Unit := do
+  let s := (Stack.empty : Stack Nat).pushAll [1, 2, 3]
+  IO.println s!"stack {s.toList} size {s.size}"
+  match s.pop? with
+  | some (x, s') => IO.println s!"pop {x} rest {s'.toList}"
+  | none => IO.println "empty"
+  let q := ((Queue.empty : Queue Nat).push 1).push 2 |>.push 3
+  IO.println s!"queue {q.toList} size {q.size}"
+  IO.println s!"drain {(q.push 4).drain 10}"
+-- expect: stack [3, 2, 1] size 3
+-- expect: pop 3 rest [2, 1]
+-- expect: queue [1, 2, 3] size 3
+-- expect: drain [1, 2, 3, 4]

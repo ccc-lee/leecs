@@ -1,0 +1,26 @@
+-- Non-regularity: the pumping lemma and aⁿbⁿ.
+import Leecs.Automata.Pumping
+import Std.Arith
+
+open Leecs
+
+/-- The pumping lemma applied to the parity DFA (states `false`, `true`). -/
+example (w : List Bool) (hw : DFA.evenTrues.accepts w = true) (hl : 2 ≤ w.length) :
+    ∃ x y z, w = x ++ y ++ z ∧ y ≠ [] ∧ (x ++ y).length ≤ [false, true].length ∧
+      ∀ i, DFA.evenTrues.accepts (x ++ pow y i ++ z) = true :=
+  pumping DFA.evenTrues [false, true] (fun q => by cases q <;> decide) w hw (by rw [List.length_cons, List.length_cons, List.length_nil]; omega)
+
+/-- No DFA over `Bool` states recognizes aⁿbⁿ. -/
+example (d : DFA Char Bool) (h : ∀ w, d.accepts w = true ↔ ∃ k, w = rep k 'a' ++ rep k 'b') : False :=
+  anbn_not_regular d [false, true] (fun q => by cases q <;> decide) h
+
+def main : IO Unit := do
+  -- Pumping "0110" (two 1s) at y = "11" keeps the number of 1s even.
+  let x := [false]
+  let y := [true, true]
+  let z := [false]
+  let ws := (List.range 4).map (fun i => DFA.evenTrues.accepts (x ++ pow y i ++ z))
+  IO.println s!"pumped {ws}"
+  IO.println s!"del {del 3 [1, 3, 5, 3]}"
+-- expect: pumped [true, true, true, true]
+-- expect: del [1, 5, 3]

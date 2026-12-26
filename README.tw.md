@@ -17,6 +17,7 @@ lee test         # 執行 tests/
 | `Leecs.Automata.NFA` | 非確定有限自動機 | 模擬器 ↔ 路徑語意；子集構造接受相同語言；DFA 都是 NFA |
 | `Leecs.Automata.Regex` | 正規表示式、Brzozowski 導數 | 比對器 ↔ 歸納定義的語意；每個正規表示式都有 DFA |
 | `Leecs.Automata.PDA` | 堆疊自動機、CFG → PDA | 文法的 PDA 清空堆疊 ↔ 文法推導出該字；模擬器可靠 |
+| `Leecs.Automata.Pumping` | 鴿籠原理、抽取引理 | DFA 的抽取引理；aⁿbⁿ 不是正規語言 |
 | `Leecs.Grammar.CFG` | 上下文無關文法、推導樹語意 | `S → aSb \| ε` 恰好產生 aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | 無限制文法、喬姆斯基層級、BFS 產生器 | 算出的改寫都是推導步；產生的字都在語言中 |
 | `Leecs.Grammar.Examples` | aⁿbᵐ、aⁿbⁿ、回文、括號、aⁿbⁿcⁿ、a^(2^k) | 短字上文法 = 辨識器（測試） |

@@ -1,0 +1,248 @@
+/-! # Non-regular languages
+
+A DFA is finite when some list holds all its states. The pigeonhole principle
+(`pigeon`) then gives two prefixes `aⁱ` and `aʲ` (i < j) that lead to the same
+state, so a DFA for aⁿbⁿ would also accept `aʲbⁱ`.
+
+Proved: no finite DFA accepts exactly `{aⁿbⁿ}` (`anbn_not_regular`). With
+`anbn_lang` and `anbnPDA_lang` this separates the regular languages from the
+context-free ones. -/
+import Leecs.Automata.DFA
+import Leecs.Grammar.CFG
+import Leecs.Prelude
+import Std.ListLemmas
+
+namespace Leecs
+
+/-- Delete the first occurrence of `x`. -/
+def del {Q : Type} [DecidableEq Q] (x : Q) : List Q → List Q
+  | [] => []
+  | y :: l => if y = x then l else y :: del x l
+
+theorem del_nil {Q : Type} [DecidableEq Q] (x : Q) : del x [] = [] unfolding del := rfl
+theorem del_cons {Q : Type} [DecidableEq Q] (x y : Q) (l : List Q) :
+    del x (y :: l) = if y = x then l else y :: del x l unfolding del := rfl
+
+theorem length_del {Q : Type} [DecidableEq Q] (x : Q) : (l : List Q) → x ∈ l → (del x l).length + 1 = l.length
+  | [], h => False.elim ((List.mem_nil_iff x).mp h)
+  | y :: l, h => by
+    rw [del_cons]
+    by_cases e : y = x
+    · rw [if_pos e, List.length_cons]
+    · rw [if_neg e, List.length_cons, List.length_cons]
+      cases List.mem_cons.mp h with
+      | inl e2 => exact False.elim (e e2.symm)
+      | inr m => rw [length_del x l m]
+
+theorem mem_del {Q : Type} [DecidableEq Q] {x z : Q} : (l : List Q) → z ∈ l → z ≠ x → z ∈ del x l
+  | [], h, _ => False.elim ((List.mem_nil_iff z).mp h)
+  | y :: l, h, ne => by
+    rw [del_cons]
+    by_cases e : y = x
+    · rw [if_pos e]
+      cases List.mem_cons.mp h with
+      | inl e2 => rw [e2] at ne; exact False.elim (ne e)
+      | inr m => exact m
+    · rw [if_neg e]
+      cases List.mem_cons.mp h with
+      | inl e2 => rw [e2]; exact List.mem_cons_self y _
+      | inr m => exact List.mem_cons_of_mem y (mem_del l m ne)
+
+theorem decide_of {p : Prop} [d : Decidable p] (h : p) : decide p = true := by
+  cases d with
+  | isTrue _ => rfl
+  | isFalse n => exact (n h).elim
+
+/-- **Pigeonhole**: `n` values in a list shorter than `n` repeat. -/
+theorem pigeon {Q : Type} [DecidableEq Q] : (n : Nat) → (L : List Q) → L.length < n → (f : Nat → Q) →
+    (∀ i, i < n → f i ∈ L) → ∃ i j, i < j ∧ j < n ∧ f i = f j
+  | 0, L, hl, _, _ => by omega
+  | k + 1, L, hl, f, hf => by
+    cases hb : (List.range k).any (fun j => decide (f (j + 1) = f 0)) with
+    | true =>
+      obtain ⟨j, hj, e⟩ := (any_iff _).mp hb
+      have jk := List.mem_range.mp hj
+      exact ⟨0, j + 1, by omega, by omega, (of_decide_eq_true e).symm⟩
+    | false =>
+      have f0 : f 0 ∈ L := hf 0 (by omega)
+      have len := length_del (f 0) L f0
+      have hg : ∀ i, i < k → f (i + 1) ∈ del (f 0) L := by
+        intro i hi
+        refine mem_del L (hf (i + 1) (by omega)) ?_
+        intro e
+        have : (List.range k).any (fun j => decide (f (j + 1) = f 0)) = true :=
+          (any_iff _).mpr ⟨i, List.mem_range.mpr hi, decide_of e⟩
+        rw [hb] at this
+        exact Bool.false_ne_true this
+      obtain ⟨i, j, hij, hjk, e⟩ := pigeon k (del (f 0) L) (by omega) (fun i => f (i + 1)) hg
+      exact ⟨i + 1, j + 1, by omega, by omega, e⟩
+
+/-! ## Counting letters -/
+
+def cnt (c : Char) : List Char → Nat
+  | [] => 0
+  | x :: w => (if x = c then 1 else 0) + cnt c w
+
+theorem cnt_nil (c : Char) : cnt c [] = 0 := by rw [cnt]
+theorem cnt_cons (c x : Char) (w : List Char) : cnt c (x :: w) = (if x = c then 1 else 0) + cnt c w := by
+  rw [cnt]
+
+theorem cnt_append (c : Char) : (u v : List Char) → cnt c (u ++ v) = cnt c u + cnt c v
+  | [], v => by rw [List.nil_append, cnt_nil, Nat.zero_add]
+  | x :: u, v => by
+    rw [List.cons_append, cnt_cons, cnt_cons, cnt_append c u v, Nat.add_assoc]
+
+theorem cnt_rep_same (c : Char) : (n : Nat) → cnt c (rep n c) = n
+  | 0 => by rw [rep_zero, cnt_nil]
+  | n + 1 => by
+    rw [rep_succ, cnt_cons, if_pos rfl, cnt_rep_same c n]
+    omega
+
+theorem cnt_rep_other (c d : Char) (h : d ≠ c) : (n : Nat) → cnt c (rep n d) = 0
+  | 0 => by rw [rep_zero, cnt_nil]
+  | n + 1 => by rw [rep_succ, cnt_cons, if_neg h, cnt_rep_other c d h n]; rfl
+
+theorem a_ne_b : ('b' : Char) ≠ 'a' := by decide
+theorem b_ne_a : ('a' : Char) ≠ 'b' := by decide
+
+/-- `aʲbⁱ` is of the form `aᵏbᵏ` only when `i = j`. -/
+theorem anbn_eq {i j k : Nat} (h : rep j 'a' ++ rep i 'b' = rep k 'a' ++ rep k 'b') : i = j := by
+  have ha := congrArg (cnt 'a') h
+  have hb := congrArg (cnt 'b') h
+  rw [cnt_append, cnt_append, cnt_rep_same, cnt_rep_same, cnt_rep_other 'a' 'b' a_ne_b,
+    cnt_rep_other 'a' 'b' a_ne_b] at ha
+  rw [cnt_append, cnt_append, cnt_rep_same, cnt_rep_same, cnt_rep_other 'b' 'a' b_ne_a,
+    cnt_rep_other 'b' 'a' b_ne_a] at hb
+  omega
+
+/-- **aⁿbⁿ is not regular**: no DFA with finitely many states accepts exactly `{aⁿbⁿ}`. -/
+theorem anbn_not_regular {Q : Type} [DecidableEq Q] (d : DFA Char Q) (L : List Q) (hL : ∀ q, q ∈ L)
+    (h : ∀ w, d.accepts w = true ↔ ∃ k, w = rep k 'a' ++ rep k 'b') : False
+    unfolding DFA.accepts := by
+  obtain ⟨i, j, hij, _, e⟩ := pigeon (L.length + 1) L (Nat.lt_succ_self _)
+    (fun i => d.run d.start (rep i 'a')) (fun i _ => hL _)
+  have acc : d.accepts (rep i 'a' ++ rep i 'b') = true := (h _).mpr ⟨i, rfl⟩
+  have same : d.accepts (rep j 'a' ++ rep i 'b') = d.accepts (rep i 'a' ++ rep i 'b') := by
+    show d.accept (d.run d.start (rep j 'a' ++ rep i 'b')) = d.accept (d.run d.start (rep i 'a' ++ rep i 'b'))
+    rw [DFA.run_append, DFA.run_append]
+    have e' : d.run d.start (rep i 'a') = d.run d.start (rep j 'a') := e
+    rw [e']
+  rw [acc] at same
+  obtain ⟨k, hk⟩ := (h _).mp same
+  have := anbn_eq hk
+  omega
+
+/-! ## The pumping lemma -/
+
+section Pump
+
+variable {α : Type}
+
+def pre : Nat → List α → List α
+  | 0, _ => []
+  | _ + 1, [] => []
+  | n + 1, a :: w => a :: pre n w
+
+def suf : Nat → List α → List α
+  | 0, w => w
+  | _ + 1, [] => []
+  | n + 1, _ :: w => suf n w
+
+theorem pre_zero (w : List α) : pre 0 w = [] unfolding pre := rfl
+theorem pre_succ_cons (n : Nat) (a : α) (w : List α) : pre (n + 1) (a :: w) = a :: pre n w unfolding pre := rfl
+theorem pre_succ_nil (n : Nat) : pre (n + 1) ([] : List α) = [] unfolding pre := rfl
+theorem suf_zero (w : List α) : suf 0 w = w unfolding suf := rfl
+theorem suf_succ_cons (n : Nat) (a : α) (w : List α) : suf (n + 1) (a :: w) = suf n w unfolding suf := rfl
+theorem suf_succ_nil (n : Nat) : suf (n + 1) ([] : List α) = [] unfolding suf := rfl
+
+theorem pre_append_suf : (n : Nat) → (w : List α) → pre n w ++ suf n w = w
+  | 0, w => by rw [pre_zero, suf_zero, List.nil_append]
+  | n + 1, [] => by rw [pre_succ_nil, suf_succ_nil, List.nil_append]
+  | n + 1, a :: w => by rw [pre_succ_cons, suf_succ_cons, List.cons_append, pre_append_suf n w]
+
+theorem length_pre : (n : Nat) → (w : List α) → n ≤ w.length → (pre n w).length = n
+  | 0, w, _ => by rw [pre_zero, List.length_nil]
+  | n + 1, [], h => by rw [List.length_nil] at h; omega
+  | n + 1, a :: w, h => by
+    rw [List.length_cons] at h
+    rw [pre_succ_cons, List.length_cons, length_pre n w (by omega)]
+
+theorem length_suf : (n : Nat) → (w : List α) → (suf n w).length + n ≥ w.length
+  | 0, w => by rw [suf_zero]; omega
+  | n + 1, [] => by rw [suf_succ_nil, List.length_nil]; omega
+  | n + 1, a :: w => by
+    rw [suf_succ_cons, List.length_cons]
+    have := length_suf n w
+    omega
+
+theorem pre_add : (i m : Nat) → (w : List α) → pre (i + m) w = pre i w ++ pre m (suf i w)
+  | 0, m, w => by rw [Nat.zero_add, pre_zero, suf_zero, List.nil_append]
+  | i + 1, m, [] => by
+    have e : i + 1 + m = (i + m) + 1 := by omega
+    rw [e, pre_succ_nil, pre_succ_nil, suf_succ_nil, List.nil_append]
+    cases m with
+    | zero => rw [pre_zero]
+    | succ m => rw [pre_succ_nil]
+  | i + 1, m, a :: w => by
+    have e : i + 1 + m = (i + m) + 1 := by omega
+    rw [e, pre_succ_cons, pre_succ_cons, suf_succ_cons, pre_add i m w, List.cons_append]
+
+/-- `y` repeated `i` times. -/
+def pow (y : List α) : Nat → List α
+  | 0 => []
+  | i + 1 => y ++ pow y i
+
+theorem pow_zero (y : List α) : pow y 0 = [] := by rw [pow]
+theorem pow_succ (y : List α) (i : Nat) : pow y (i + 1) = y ++ pow y i := by rw [pow]
+
+end Pump
+
+theorem DFA.run_pow {σ Q : Type} (d : DFA σ Q) (q : Q) (y : List σ) (h : d.run q y = q) :
+    (i : Nat) → d.run q (pow y i) = q
+  | 0 => by rw [pow_zero, DFA.run_nil]
+  | i + 1 => by rw [pow_succ, DFA.run_append, h, DFA.run_pow d q y h i]
+
+/-- **Pumping lemma**: in a DFA whose states are among `L`, every accepted word
+of length ≥ `L.length` splits as `x ++ y ++ z` with `y` nonempty, `x ++ y` of
+length ≤ `L.length`, and `x ++ yⁱ ++ z` accepted for every `i`. -/
+theorem pumping {σ Q : Type} [DecidableEq Q] (d : DFA σ Q) (L : List Q) (hL : ∀ q, q ∈ L)
+    (w : List σ) (hw : d.accepts w = true) (hlen : L.length ≤ w.length) :
+    ∃ x y z, w = x ++ y ++ z ∧ y ≠ [] ∧ (x ++ y).length ≤ L.length ∧
+      ∀ i, d.accepts (x ++ pow y i ++ z) = true unfolding DFA.accepts := by
+  obtain ⟨i, j, hij, hj, e⟩ := pigeon (L.length + 1) L (Nat.lt_succ_self _)
+    (fun i => d.run d.start (pre i w)) (fun i _ => hL _)
+  have e' : d.run d.start (pre i w) = d.run d.start (pre j w) := e
+  obtain ⟨m, hjm⟩ : ∃ m, j = i + m := ⟨j - i, by omega⟩
+  let x := pre i w
+  let y := pre m (suf i w)
+  let z := suf m (suf i w)
+  have hw2 : w = x ++ y ++ z := by
+    show w = pre i w ++ pre m (suf i w) ++ suf m (suf i w)
+    rw [List.append_assoc, pre_append_suf, pre_append_suf]
+  have hxy : pre j w = x ++ y := by
+    show pre j w = pre i w ++ pre m (suf i w)
+    rw [hjm, pre_add]
+  have hlj := length_pre j w (by omega)
+  refine ⟨x, y, z, hw2, ?_, ?_, ?_⟩
+  · intro hy
+    have l2 := congrArg List.length hxy
+    rw [List.length_append, hy, List.length_nil, hlj] at l2
+    have := length_pre i w (by omega)
+    have l3 : x.length = i := this
+    omega
+  · rw [← hxy, hlj]
+    omega
+  · intro k
+    show d.accept (d.run d.start (x ++ pow y k ++ z)) = true
+    have loop : d.run (d.run d.start x) y = d.run d.start x := by
+      rw [← DFA.run_append, ← hxy]
+      exact e'.symm
+    rw [DFA.run_append, DFA.run_append, DFA.run_pow d _ y loop k, ← DFA.run_append]
+    have back : d.run (d.run d.start x) y = d.run d.start x := loop
+    rw [hw2] at hw
+    show d.accept (d.run d.start (x ++ z)) = true
+    have hw3 : d.accept (d.run d.start (x ++ y ++ z)) = true := hw
+    rw [DFA.run_append, DFA.run_append, back, ← DFA.run_append] at hw3
+    exact hw3
+
+end Leecs

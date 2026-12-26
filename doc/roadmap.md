@@ -36,7 +36,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.3 | M3b 正規表示式：derivative 比對器與正確性、正規表示式 → DFA | ✅ |
 | v0.4 | M3c 文法與喬姆斯基階層：Type 0–3 文法、推導、範例語言 | ✅ |
 | v0.5 | M3d 堆疊自動機（PDA）：aⁿbⁿ、回文、括號；CFG → PDA | ✅ |
-| v0.6 | M3e 抽取引理：aⁿbⁿ 非正規（pumping lemma 證明） | ⬜ |
+| v0.6 | M3e 抽取引理：aⁿbⁿ 非正規（pumping lemma 證明） | ✅ |
 | v0.7 | M3f 圖靈機與 LBA：單帶 TM 模擬器、aⁿbⁿcⁿ／ww 判定器、二進位加一、忙碌海狸；**通用圖靈機（UTM）** | ⬜ |
 | v0.8 | M3g 可計算性：停機問題不可判定（對角化證明）、λ 演算、Church 1936（λ-可定義、正規形問題不可判定、Church 論題）、μ-遞迴 | ⬜ |
 | v0.9 | M3h 複雜度類別 P、NP、coNP、P vs NP；SAT 與 NP-complete：CNF、DPLL（可靠＋完備）、證書驗證器、歸約 3-SAT／團／獨立集／頂點覆蓋／子集和、Cook–Levin 陳述 | ⬜ |
@@ -134,6 +134,10 @@ Mealy／Moore 機與以 `aⁿbᵐ` 為例的 DFA 留到 v0.4 與文法一起做�
 - CFG → PDA 的標準構造（一狀態 PDA）；**定理**：語言相等（至少健全性）。
 
 ### M3e 非正規性
+
+已完成（v0.6，`Leecs.Automata.Pumping`）：鴿籠原理 `pigeon`；**抽取引理 `pumping`**（狀態有限的 DFA，夠長的被接受字
+可分成 `x y z`，`y` 非空、`|xy| ≤ 狀態數`、`x yⁱ z` 皆被接受）；**`anbn_not_regular`**：沒有有限狀態 DFA 恰好接受 aⁿbⁿ。
+與 `anbn_lang`、`anbnPDA_lang` 合起來：正規語言 ⊊ 上下文無關語言（以 aⁿbⁿ 為證）。
 - 抽取引理（pumping lemma）對 DFA 的證明（鴿籠原理於 `run` 的狀態序列）。
 - **定理**：沒有 DFA 接受 `aⁿbⁿ`；同樣手法用於 `aⁿbⁿcⁿ` 不是 CFL 留待（CFL 抽取引理較重）。
 

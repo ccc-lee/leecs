@@ -17,6 +17,7 @@ lee test         # run tests/
 | `Leecs.Automata.NFA` | nondeterministic finite automata | simulator ↔ path semantics; subset construction accepts the same language; DFA ⊆ NFA |
 | `Leecs.Automata.Regex` | regular expressions, Brzozowski derivatives | matcher ↔ inductive semantics; every regex has a DFA |
 | `Leecs.Automata.PDA` | pushdown automata, CFG → PDA | the grammar's PDA empties its stack on `w` ↔ the grammar derives `w`; simulator sound |
+| `Leecs.Automata.Pumping` | pigeonhole, pumping lemma | pumping lemma for DFAs; aⁿbⁿ is not regular |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

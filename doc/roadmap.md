@@ -79,6 +79,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.46 | 錯誤更正碼：Hamming 距離是度量、最小距離 2t+1 可唯一解碼、Hamming(7,4) 更正任一位元錯誤 | ✅ |
 | v0.47 | SAT ≤ 3-SAT：以新變數切分子句，可滿足性等價 | ✅ |
 | v0.48 | 分散式系統：Lamport 邏輯時鐘的時鐘條件 | ✅ |
+| v0.49 | 分散式系統：Peterson 互斥演算法，互斥與無死結 | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -531,6 +532,11 @@ Hamming(7,4)：**`hamming_corrects`**（任一單一位元翻轉或無錯，症�
 
 `Distributed.Lamport`：事件序列（本地、送出、接收），每個行程的計數器；接收時先跳過訊息所帶的時間戳。happens-before `HB`（同行程次序、送出先於接收、遞移）。
 **`clock_condition`**（`a` happens-before `b` ⟹ `ts a < ts b`，訊息編號只送一次），輔助：`st_mono`、`apply_inc`、`M_stays`。測試展示逆命題不成立。
+
+## Peterson 互斥演算法（v0.49 已完成）
+
+`Distributed.Peterson`：兩個行程、共享 `flag[0], flag[1], turn`，任意交錯（`Reach`）。歸納不變量 `inv`（旗標反映程式計數器；臨界區內而對方已過 want 時 turn 指向自己），
+`inv_step` 以 128 個狀態逐案檢查；**`mutex`**（兩者不同時在臨界區）、**`no_deadlock`**；`naive_unsafe`（先檢查對方旗標再舉旗的天真協定，給出兩者同入臨界區的執行）。
 
 ## 尚未做的主題（截至 v0.30）
 

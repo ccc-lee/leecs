@@ -1,0 +1,38 @@
+-- Peterson's algorithm: explore all interleavings from the start.
+import Leecs.Distributed.Peterson
+
+open Leecs Leecs.Peterson
+
+def pcN : PC → Nat
+  | .idle => 0
+  | .want => 1
+  | .wait => 2
+  | .crit => 3
+
+def key (s : St) : Nat :=
+  pcN s.p0 + 4 * pcN s.p1 + 16 * (if s.f0 then 1 else 0) + 32 * (if s.f1 then 1 else 0) + 64 * (if s.t then 1 else 0)
+
+def addNew (seen : List St) : List St → List St
+  | [] => seen
+  | u :: us => if seen.any (fun v => key v == key u) then addNew seen us else addNew (seen ++ [u]) us
+
+def explore (nx : St → List St) : Nat → List St → List St
+  | 0, seen => seen
+  | n + 1, seen => explore nx n (addNew seen (seen.flatMap nx))
+
+def R : List St := explore next 12 [init]
+def RN : List St := explore naiveNext 12 [init]
+
+def lines : List String :=
+  [s!"Peterson: {R.length} reachable states, all satisfy the invariant: {R.all inv}",
+   s!"  some state has both in the critical section: {R.any (fun s => !safe s)}",
+   s!"  every state has a move: {R.all (fun s => !(next s).isEmpty)}",
+   s!"naive protocol: {RN.length} reachable states, both critical reachable: {RN.any (fun s => !safe s)}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: Peterson: 20 reachable states, all satisfy the invariant: true
+-- expect:   some state has both in the critical section: false
+-- expect:   every state has a move: true
+-- expect: naive protocol: 9 reachable states, both critical reachable: true

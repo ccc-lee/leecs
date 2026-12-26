@@ -70,6 +70,7 @@ lee test         # run tests/
 | `Leecs.Coding.Hamming` | error-correcting codes | Hamming distance is a metric, unique decoding at distance 2t+1, Hamming(7,4) corrects one error |
 | `Leecs.Complexity.ThreeSAT` | SAT ≤ 3-SAT | clause splitting with fresh variables, equisatisfiable |
 | `Leecs.Distributed.Lamport` | Lamport clocks | the clock condition: happens-before implies a smaller timestamp |
+| `Leecs.Distributed.Peterson` | Peterson's algorithm | mutual exclusion and deadlock freedom by an inductive invariant; a naive protocol fails |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

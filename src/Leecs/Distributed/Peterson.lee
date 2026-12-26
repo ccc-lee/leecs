@@ -1,0 +1,191 @@
+/-! # Peterson's mutual exclusion algorithm
+
+Two processes `i ∈ {0, 1}`, shared `flag[0], flag[1], turn`:
+
+    idle: flag[i] := true      want: turn := 1 - i
+    wait: await ¬flag[1-i] ∨ turn = i      crit: flag[i] := false
+
+A step is a move of either process (any interleaving); `Reach` is the set of
+states reachable from the start.
+- `inv` is an inductive invariant: it holds at the start and every step keeps
+  it (`inv_step`, checked over all 128 states by case analysis);
+- **`mutex`**: no reachable state has both processes in the critical section;
+- **`no_deadlock`**: every reachable state has a move;
+- `naive_unsafe`: checking the other flag before raising one's own lets both
+  processes in: a bad run is given. -/
+import Std.Arith
+
+namespace Leecs
+namespace Peterson
+
+inductive PC where
+  | idle | want | wait | crit
+
+structure St where
+  p0 : PC
+  p1 : PC
+  f0 : Bool
+  f1 : Bool
+  /-- `false` means turn = 0, `true` means turn = 1. -/
+  t : Bool
+
+def init : St := ⟨.idle, .idle, false, false, false⟩
+
+/-- Moves of process 0. -/
+def move0 (s : St) : List St :=
+  match s.p0 with
+  | .idle => [⟨.want, s.p1, true, s.f1, s.t⟩]
+  | .want => [⟨.wait, s.p1, s.f0, s.f1, true⟩]
+  | .wait => if (!s.f1 || !s.t) = true then [⟨.crit, s.p1, s.f0, s.f1, s.t⟩] else []
+  | .crit => [⟨.idle, s.p1, false, s.f1, s.t⟩]
+
+/-- Moves of process 1. -/
+def move1 (s : St) : List St :=
+  match s.p1 with
+  | .idle => [⟨s.p0, .want, s.f0, true, s.t⟩]
+  | .want => [⟨s.p0, .wait, s.f0, s.f1, false⟩]
+  | .wait => if (!s.f0 || s.t) = true then [⟨s.p0, .crit, s.f0, s.f1, s.t⟩] else []
+  | .crit => [⟨s.p0, .idle, s.f0, false, s.t⟩]
+
+def next (s : St) : List St := move0 s ++ move1 s
+
+inductive Reach : St → Prop where
+  | init : Reach init
+  | step {s u : St} : Reach s → u ∈ next s → Reach u
+
+/-! ## The invariant -/
+
+def busy : PC → Bool
+  | .idle => false
+  | _ => true
+
+def late : PC → Bool
+  | .wait => true
+  | .crit => true
+  | _ => false
+
+def isCrit : PC → Bool
+  | .crit => true
+  | _ => false
+
+def beq : Bool → Bool → Bool
+  | true, b => b
+  | false, b => !b
+
+/-- Flags mirror the program counters; a process in its critical section
+while the other has passed `want` means `turn` points to it. -/
+def inv (s : St) : Bool :=
+  beq s.f0 (busy s.p0) && beq s.f1 (busy s.p1) &&
+  (!(isCrit s.p0 && late s.p1) || !s.t) &&
+  (!(isCrit s.p1 && late s.p0) || s.t)
+
+def allB (f : St → Bool) : List St → Bool
+  | [] => true
+  | x :: l => f x && allB f l
+
+theorem and_tt (a b : Bool) (h : (a && b) = true) : a = true ∧ b = true := by
+  revert h; cases a <;> cases b <;> intro h
+  · cases h
+  · cases h
+  · cases h
+  · exact ⟨rfl, rfl⟩
+
+theorem allB_mem (f : St → Bool) : (l : List St) → allB f l = true → ∀ x, x ∈ l → f x = true
+  | [], _, x, m => by cases m
+  | y :: l, h, x, m => by
+    rw [allB] at h
+    have k := and_tt _ _ h
+    cases List.mem_cons.mp m with
+    | inl e => rw [e]; exact k.1
+    | inr e => exact allB_mem f l k.2 x e
+
+abbrev stepOK (s : St) : Bool := !inv s || allB inv (next s)
+
+abbrev liveOK (s : St) : Bool := !inv s || !(next s).isEmpty
+
+def safe (s : St) : Bool := !(isCrit s.p0 && isCrit s.p1)
+
+abbrev safeOK (s : St) : Bool := !inv s || safe s
+
+theorem all_states (P : St → Bool) (h : ∀ a b : PC, ∀ x y z : Bool, P ⟨a, b, x, y, z⟩ = true) (s : St) : P s = true := by
+  cases s with
+  | mk a b x y z => exact h a b x y z
+
+theorem stepOK_all (s : St) : stepOK s = true :=
+  all_states stepOK (fun a b x y z => by cases a <;> cases b <;> cases x <;> cases y <;> cases z <;> decide) s
+
+theorem liveOK_all (s : St) : liveOK s = true :=
+  all_states liveOK (fun a b x y z => by cases a <;> cases b <;> cases x <;> cases y <;> cases z <;> decide) s
+
+theorem safeOK_all (s : St) : safeOK s = true :=
+  all_states safeOK (fun a b x y z => by cases a <;> cases b <;> cases x <;> cases y <;> cases z <;> decide) s
+
+theorem or_left_false (a b : Bool) (h : (!a || b) = true) (ha : a = true) : b = true := by
+  rw [ha] at h; exact h
+
+theorem inv_step (s u : St) (hs : inv s = true) (m : u ∈ next s) : inv u = true :=
+  allB_mem inv (next s) (or_left_false _ _ (stepOK_all s) hs) u m
+
+theorem inv_reach (s : St) (h : Reach s) : inv s = true := by
+  induction h with
+  | init => decide
+  | step _ m ih => exact inv_step _ _ ih m
+
+/-- **Mutual exclusion.** -/
+theorem mutex (s : St) (h : Reach s) : safe s = true :=
+  or_left_false _ _ (safeOK_all s) (inv_reach s h)
+
+/-- **No deadlock.** -/
+theorem no_deadlock (s : St) (h : Reach s) : (next s).isEmpty = false := by
+  have k := or_left_false _ _ (liveOK_all s) (inv_reach s h)
+  revert k
+  cases (next s).isEmpty <;> intro k
+  · rfl
+  · cases k
+
+/-! ## A naive protocol is unsafe -/
+
+/-- Check the other flag, then raise one's own and enter. -/
+def naive0 (s : St) : List St :=
+  match s.p0 with
+  | .idle => if (!s.f1) = true then [⟨.want, s.p1, s.f0, s.f1, s.t⟩] else []
+  | .want => [⟨.crit, s.p1, true, s.f1, s.t⟩]
+  | _ => [⟨.idle, s.p1, false, s.f1, s.t⟩]
+
+def naive1 (s : St) : List St :=
+  match s.p1 with
+  | .idle => if (!s.f0) = true then [⟨s.p0, .want, s.f0, s.f1, s.t⟩] else []
+  | .want => [⟨s.p0, .crit, s.f0, true, s.t⟩]
+  | _ => [⟨s.p0, .idle, s.f0, false, s.t⟩]
+
+def naiveNext (s : St) : List St := naive0 s ++ naive1 s
+
+inductive NReach : St → Prop where
+  | init : NReach init
+  | step {s u : St} : NReach s → u ∈ naiveNext s → NReach u
+
+theorem nx1 : naiveNext init = [⟨.want, .idle, false, false, false⟩, ⟨.idle, .want, false, false, false⟩]
+    unfolding naiveNext naive0 naive1 init List.append := rfl
+theorem nx2 : naiveNext ⟨.want, .idle, false, false, false⟩ =
+    [⟨.crit, .idle, true, false, false⟩, ⟨.want, .want, false, false, false⟩]
+    unfolding naiveNext naive0 naive1 List.append := rfl
+theorem nx3 : naiveNext ⟨.want, .want, false, false, false⟩ =
+    [⟨.crit, .want, true, false, false⟩, ⟨.want, .crit, false, true, false⟩]
+    unfolding naiveNext naive0 naive1 List.append := rfl
+theorem nx4 : naiveNext ⟨.crit, .want, true, false, false⟩ =
+    [⟨.idle, .want, false, false, false⟩, ⟨.crit, .crit, true, true, false⟩]
+    unfolding naiveNext naive0 naive1 List.append := rfl
+
+/-- Both check the flags, then both enter. -/
+theorem naive_unsafe : ∃ s, NReach s ∧ safe s = false := by
+  refine ⟨⟨.crit, .crit, true, true, false⟩, ?_, by decide⟩
+  have r1 : NReach ⟨.want, .idle, false, false, false⟩ :=
+    NReach.step NReach.init (by rw [nx1]; exact List.mem_cons_self _ _)
+  have r2 : NReach ⟨.want, .want, false, false, false⟩ :=
+    NReach.step r1 (by rw [nx2]; exact List.mem_cons_of_mem _ (List.mem_cons_self _ _))
+  have r3 : NReach ⟨.crit, .want, true, false, false⟩ :=
+    NReach.step r2 (by rw [nx3]; exact List.mem_cons_self _ _)
+  exact NReach.step r3 (by rw [nx4]; exact List.mem_cons_of_mem _ (List.mem_cons_self _ _))
+
+end Peterson
+end Leecs

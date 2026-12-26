@@ -75,6 +75,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.42 | Minimax 與 alpha-beta 剪枝：alpha-beta 等於夾在視窗內的 minimax 值 | ✅ |
 | v0.43 | 組合邏輯 SK：Church–Rosser（平行歸約與完全展開）、正規形唯一 | ✅ |
 | v0.44 | 組合完備性：括號抽象 `([x] t) a →* t[a/x]` | ✅ |
+| v0.45 | Horn-SAT 多項式時間：最小模型標記法，健全且完備 | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -505,6 +506,12 @@ DFS、最小生成樹、Dijkstra 留作待做。
 菱形性質、strip 引理，**`church_rosser`**（弱歸約匯合）、**`nf_unique`**（正規形唯一）。測試：最外與最內策略得到相同正規形。
 **`abs_beta`**（v0.44，組合完備性：括號抽象 `([x] t) a →* t[a/x]`，每個 λ 項都有對應的組合子）。
 λ 演算本身的 Church–Rosser（de Bruijn 代換引理）未做。
+
+## Horn-SAT（v0.45 已完成）
+
+`Complexity.HornSAT`：Horn 子句（頭為原子或 ⊥）。標記法求最小模型：`marked_true`（被標記的原子在每個模型中為真）、
+`cnt_lt`／`lfp_closed`（每個子句至多觸發一次，燃料為子句數即達到封閉）、**`horn_sound`**（true 附模型）、**`horn_complete`**（false 即無模型）。
+對照一般 SAT 的 NP 完全，Horn-SAT 在 P。
 
 ## 尚未做的主題（截至 v0.30）
 

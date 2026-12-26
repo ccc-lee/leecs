@@ -1,0 +1,372 @@
+/-! # Horn-SAT in polynomial time
+
+A Horn clause `b₁ ∧ … ∧ bₖ → h` has at most one positive literal: its head is
+an atom `h` or `⊥` (a goal clause). The marking algorithm computes the least
+model: keep adding the head of a clause whose body is already marked.
+- `marked_true`: every marked atom is true in every model;
+- `lfp_closed`: with fuel above the number of clauses whose head is not marked
+  yet, the result is closed (no clause can fire), since each clause fires at
+  most once (`cnt_lt`);
+- **`horn_sound`**: `hornSat = true` gives a model (the marked atoms);
+- **`horn_complete`**: `hornSat = false` means there is no model.
+At most one firing per clause, each a scan of the clauses: polynomial time,
+unlike general SAT (`Complexity.NP`). -/
+import Std.Arith
+import Std.List
+
+namespace Leecs
+namespace HornSAT
+
+structure Horn where
+  body : List Nat
+  head : Option Nat
+
+def memB (x : Nat) : List Nat → Bool
+  | [] => false
+  | y :: l => if x = y then true else memB x l
+
+theorem memB_iff (x : Nat) : (l : List Nat) → (memB x l = true ↔ x ∈ l)
+  | [] => by rw [memB]; exact ⟨fun h => by cases h, fun h => by cases h⟩
+  | y :: l => by
+    rw [memB]
+    by_cases e : x = y
+    · rw [if_pos e, e]; exact ⟨fun _ => List.mem_cons_self y l, fun _ => rfl⟩
+    · rw [if_neg e]
+      refine (memB_iff x l).trans ⟨fun m => List.mem_cons_of_mem y m, fun m => ?_⟩
+      cases List.mem_cons.mp m with
+      | inl k => exact (e k).elim
+      | inr k => exact k
+
+def allIn (T : List Nat) : List Nat → Bool
+  | [] => true
+  | b :: l => if memB b T = true then allIn T l else false
+
+theorem allIn_iff (T : List Nat) : (l : List Nat) → (allIn T l = true ↔ ∀ b, b ∈ l → b ∈ T)
+  | [] => by rw [allIn]; exact ⟨fun _ b m => by cases m, fun _ => rfl⟩
+  | b :: l => by
+    rw [allIn]
+    by_cases e : memB b T = true
+    · rw [if_pos e]
+      refine (allIn_iff T l).trans ⟨fun h x m => ?_, fun h x m => h x (List.mem_cons_of_mem b m)⟩
+      cases List.mem_cons.mp m with
+      | inl k => rw [k]; exact (memB_iff b T).mp e
+      | inr k => exact h x k
+    · rw [if_neg e]
+      exact ⟨fun h => by cases h, fun h => (e ((memB_iff b T).mpr (h b (List.mem_cons_self b l)))).elim⟩
+
+/-- A clause fires under `T`: body marked, head an atom not marked yet. -/
+def firesH (T body : List Nat) : Option Nat → Option Nat
+  | some h => if allIn T body = true ∧ memB h T = false then some h else none
+  | none => none
+
+def fire (T : List Nat) : List Horn → Option Nat
+  | [] => none
+  | c :: cs => orElse (firesH T c.body c.head) (fire T cs)
+where
+  orElse : Option Nat → Option Nat → Option Nat
+    | some h, _ => some h
+    | none, o => o
+
+theorem orElse_some (h : Nat) (o : Option Nat) : fire.orElse (some h) o = some h := by rw [fire.orElse]
+theorem orElse_none (o : Option Nat) : fire.orElse none o = o := by rw [fire.orElse]
+theorem fire_nil (T : List Nat) : fire T [] = none := by rw [fire]
+theorem fire_cons (T : List Nat) (c : Horn) (cs : List Horn) :
+    fire T (c :: cs) = fire.orElse (firesH T c.body c.head) (fire T cs) := by rw [fire]
+
+def lfp (cs : List Horn) : Nat → List Nat → List Nat
+  | 0, T => T
+  | n + 1, T => step (lfp cs n) T (fire T cs)
+where
+  step (k : List Nat → List Nat) (T : List Nat) : Option Nat → List Nat
+    | some h => k (h :: T)
+    | none => T
+
+theorem lfp_zero (cs : List Horn) (T : List Nat) : lfp cs 0 T = T := by rw [lfp]
+theorem lfp_succ (cs : List Horn) (n : Nat) (T : List Nat) : lfp cs (n + 1) T = lfp.step (lfp cs n) T (fire T cs)
+    unfolding lfp := rfl
+theorem step_some (k : List Nat → List Nat) (T : List Nat) (h : Nat) : lfp.step k T (some h) = k (h :: T) := by
+  rw [lfp.step]
+theorem step_none (k : List Nat → List Nat) (T : List Nat) : lfp.step k T none = T := by rw [lfp.step]
+
+/-! ## Firing -/
+
+theorem bool_ff (b : Bool) (h : ¬ b = true) : b = false := by
+  cases b
+  · rfl
+  · exact (h rfl).elim
+
+theorem ff_ne (h : false = true) : False := Bool.false_ne_true h
+
+theorem firesH_some (T body : List Nat) (o : Option Nat) (h : Nat) (e : firesH T body o = some h) :
+    o = some h ∧ (∀ b, b ∈ body → b ∈ T) ∧ h ∉ T := by
+  cases o with
+  | none => rw [firesH] at e; cases e
+  | some x =>
+    rw [firesH] at e
+    by_cases c : allIn T body = true ∧ memB x T = false
+    · rw [if_pos c] at e
+      cases e
+      refine ⟨rfl, (allIn_iff T body).mp c.1, fun m => ?_⟩
+      have k := (memB_iff x T).mpr m
+      rw [c.2] at k
+      exact ff_ne k
+    · rw [if_neg c] at e; cases e
+
+theorem firesH_none (T body : List Nat) (o : Option Nat) (e : firesH T body o = none) :
+    ∀ h, o = some h → (∀ b, b ∈ body → b ∈ T) → h ∈ T := by
+  intro h eo hb
+  rw [eo, firesH] at e
+  by_cases m : memB h T = true
+  · exact (memB_iff h T).mp m
+  · have c : allIn T body = true ∧ memB h T = false :=
+      ⟨(allIn_iff T body).mpr hb, bool_ff _ m⟩
+    rw [if_pos c] at e
+    cases e
+
+theorem fire_some (T : List Nat) : (cs : List Horn) → (h : Nat) → fire T cs = some h →
+    ∃ c, c ∈ cs ∧ c.head = some h ∧ (∀ b, b ∈ c.body → b ∈ T) ∧ h ∉ T
+  | [], h, e => by rw [fire_nil] at e; cases e
+  | c :: cs, h, e => by
+    rw [fire_cons] at e
+    cases ef : firesH T c.body c.head with
+    | some x =>
+      rw [ef, orElse_some] at e
+      cases e
+      obtain ⟨a, b, d⟩ := firesH_some T c.body c.head x ef
+      exact ⟨c, List.mem_cons_self c cs, a, b, d⟩
+    | none =>
+      rw [ef, orElse_none] at e
+      obtain ⟨c', m, a, b, d⟩ := fire_some T cs h e
+      exact ⟨c', List.mem_cons_of_mem c m, a, b, d⟩
+
+abbrev Closed (cs : List Horn) (T : List Nat) : Prop :=
+  ∀ c, c ∈ cs → ∀ h, c.head = some h → (∀ b, b ∈ c.body → b ∈ T) → h ∈ T
+
+theorem fire_none (T : List Nat) : (cs : List Horn) → fire T cs = none → Closed cs T
+  | [], _ => fun c m => by cases m
+  | c :: cs, e => by
+    rw [fire_cons] at e
+    cases ef : firesH T c.body c.head with
+    | some x => rw [ef, orElse_some] at e; cases e
+    | none =>
+      rw [ef, orElse_none] at e
+      intro d m
+      cases List.mem_cons.mp m with
+      | inl k => rw [k]; exact firesH_none T c.body c.head ef
+      | inr k => exact fire_none T cs e d k
+
+/-! ## Models -/
+
+def headOK (σ : Nat → Bool) : Option Nat → Prop
+  | some h => σ h = true
+  | none => False
+
+abbrev Holds (σ : Nat → Bool) (c : Horn) : Prop := (∀ b, b ∈ c.body → σ b = true) → headOK σ c.head
+
+abbrev Model (σ : Nat → Bool) (cs : List Horn) : Prop := ∀ c, c ∈ cs → Holds σ c
+
+theorem headOK_some (σ : Nat → Bool) (h : Nat) : headOK σ (some h) = (σ h = true) := by rw [headOK]
+theorem headOK_none (σ : Nat → Bool) : headOK σ none = False := by rw [headOK]
+
+/-- Marked atoms are true in every model. -/
+theorem marked_true (cs : List Horn) (σ : Nat → Bool) (M : Model σ cs) :
+    (n : Nat) → (T : List Nat) → (∀ x, x ∈ T → σ x = true) → ∀ x, x ∈ lfp cs n T → σ x = true
+  | 0, T, hT => by rw [lfp_zero]; exact hT
+  | n + 1, T, hT => by
+    rw [lfp_succ]
+    cases ef : fire T cs with
+    | none => rw [step_none]; exact hT
+    | some h =>
+      rw [step_some]
+      obtain ⟨c, m, eh, hb, _⟩ := fire_some T cs h ef
+      have hh : σ h = true := by
+        have k := M c m (fun b mb => hT b (hb b mb))
+        rw [eh, headOK_some] at k
+        exact k
+      refine marked_true cs σ M n (h :: T) ?_
+      intro x mx
+      cases List.mem_cons.mp mx with
+      | inl e => rw [e]; exact hh
+      | inr e => exact hT x e
+
+/-! ## Termination: each clause fires once -/
+
+def open1 (T : List Nat) : Option Nat → Nat
+  | some h => if memB h T = true then 0 else 1
+  | none => 0
+
+def cnt (T : List Nat) : List Horn → Nat
+  | [] => 0
+  | c :: cs => open1 T c.head + cnt T cs
+
+theorem open1_le (T : List Nat) (h : Nat) (o : Option Nat) : open1 (h :: T) o ≤ open1 T o := by
+  cases o with
+  | none => rw [open1, open1]; omega
+  | some x =>
+    rw [open1, open1]
+    by_cases a : memB x T = true
+    · have b : memB x (h :: T) = true := (memB_iff x _).mpr (List.mem_cons_of_mem h ((memB_iff x T).mp a))
+      rw [if_pos a, if_pos b]; omega
+    · rw [if_neg a]
+      by_cases b : memB x (h :: T) = true
+      · rw [if_pos b]; omega
+      · rw [if_neg b]; omega
+
+theorem open1_lt (T : List Nat) (h : Nat) (n : h ∉ T) : open1 (h :: T) (some h) < open1 T (some h) := by
+  rw [open1, open1]
+  have b : memB h (h :: T) = true := (memB_iff h _).mpr (List.mem_cons_self h T)
+  have a : ¬ memB h T = true := fun k => n ((memB_iff h T).mp k)
+  rw [if_pos b, if_neg a]
+  omega
+
+theorem cnt_le (T : List Nat) (h : Nat) : (cs : List Horn) → cnt (h :: T) cs ≤ cnt T cs
+  | [] => by rw [cnt, cnt]; omega
+  | c :: cs => by
+    rw [cnt, cnt]
+    have := open1_le T h c.head
+    have := cnt_le T h cs
+    omega
+
+theorem cnt_lt (T : List Nat) (h : Nat) (n : h ∉ T) : (cs : List Horn) → (∃ c, c ∈ cs ∧ c.head = some h) →
+    cnt (h :: T) cs < cnt T cs
+  | [], ⟨c, m, _⟩ => by cases m
+  | c :: cs, ⟨d, m, e⟩ => by
+    rw [cnt, cnt]
+    have l1 := open1_le T h c.head
+    have l2 := cnt_le T h cs
+    cases List.mem_cons.mp m with
+    | inl k =>
+      rw [← k, e]
+      have := open1_lt T h n
+      omega
+    | inr k =>
+      have := cnt_lt T h n cs ⟨d, k, e⟩
+      omega
+
+theorem lfp_closed (cs : List Horn) : (n : Nat) → (T : List Nat) → cnt T cs < n → Closed cs (lfp cs n T)
+  | 0, T, h => by omega
+  | n + 1, T, hc => by
+    rw [lfp_succ]
+    cases ef : fire T cs with
+    | none => rw [step_none]; exact fire_none T cs ef
+    | some h =>
+      rw [step_some]
+      obtain ⟨c, m, eh, _, nh⟩ := fire_some T cs h ef
+      have := cnt_lt T h nh cs ⟨c, m, eh⟩
+      exact lfp_closed cs n (h :: T) (by omega)
+
+theorem cnt_bound (T : List Nat) : (cs : List Horn) → cnt T cs ≤ cs.length
+  | [] => by rw [cnt]; omega
+  | c :: cs => by
+    rw [cnt, List.length_cons]
+    have := cnt_bound T cs
+    have : open1 T c.head ≤ 1 := by
+      cases c.head with
+      | none => rw [open1]; omega
+      | some x =>
+        rw [open1]
+        by_cases a : memB x T = true
+        · rw [if_pos a]; omega
+        · rw [if_neg a]; omega
+    omega
+
+/-! ## The decision procedure -/
+
+def goalH (T body : List Nat) : Option Nat → Bool
+  | some _ => false
+  | none => allIn T body
+
+def goalHit (T : List Nat) (c : Horn) : Bool := goalH T c.body c.head
+
+def anyGoal (T : List Nat) : List Horn → Bool
+  | [] => false
+  | c :: cs => if goalHit T c = true then true else anyGoal T cs
+
+def least (cs : List Horn) : List Nat := lfp cs (cs.length + 1) []
+
+/-- **Horn-SAT**: satisfiable iff no goal clause has its body marked. -/
+def hornSat (cs : List Horn) : Bool := !anyGoal (least cs) cs
+
+theorem goalH_true (T body : List Nat) (o : Option Nat) (h : goalH T body o = true) :
+    o = none ∧ ∀ b, b ∈ body → b ∈ T := by
+  cases o with
+  | some x => rw [goalH] at h; cases h
+  | none => rw [goalH] at h; exact ⟨rfl, (allIn_iff T body).mp h⟩
+
+theorem goalH_false (T body : List Nat) (o : Option Nat) (h : goalH T body o = false) (e : o = none) :
+    ¬ ∀ b, b ∈ body → b ∈ T := by
+  rw [e, goalH] at h
+  intro k
+  have := (allIn_iff T body).mpr k
+  exact ff_ne (h.symm.trans this)
+
+theorem goalHit_true (T : List Nat) (c : Horn) (h : goalHit T c = true) :
+    c.head = none ∧ ∀ b, b ∈ c.body → b ∈ T unfolding goalHit := goalH_true T c.body c.head h
+
+theorem goalHit_false (T : List Nat) (c : Horn) (h : goalHit T c = false) (e : c.head = none) :
+    ¬ ∀ b, b ∈ c.body → b ∈ T unfolding goalHit := goalH_false T c.body c.head h e
+
+theorem anyGoal_true (T : List Nat) : (cs : List Horn) → anyGoal T cs = true →
+    ∃ c, c ∈ cs ∧ c.head = none ∧ ∀ b, b ∈ c.body → b ∈ T
+  | [], h => by rw [anyGoal] at h; cases h
+  | c :: cs, h => by
+    rw [anyGoal] at h
+    by_cases g : goalHit T c = true
+    · obtain ⟨a, b⟩ := goalHit_true T c g
+      exact ⟨c, List.mem_cons_self c cs, a, b⟩
+    · rw [if_neg g] at h
+      obtain ⟨d, m, a, b⟩ := anyGoal_true T cs h
+      exact ⟨d, List.mem_cons_of_mem c m, a, b⟩
+
+theorem anyGoal_false (T : List Nat) : (cs : List Horn) → anyGoal T cs = false →
+    ∀ c, c ∈ cs → c.head = none → ¬ ∀ b, b ∈ c.body → b ∈ T
+  | [], _ => fun c m => by cases m
+  | c :: cs, h => by
+    rw [anyGoal] at h
+    by_cases g : goalHit T c = true
+    · rw [if_pos g] at h; cases h
+    · rw [if_neg g] at h
+      intro d m
+      cases List.mem_cons.mp m with
+      | inl k => rw [k]; exact goalHit_false T c (bool_ff _ g)
+      | inr k => exact anyGoal_false T cs h d k
+
+theorem least_closed (cs : List Horn) : Closed cs (least cs) unfolding least := by
+  have := cnt_bound [] cs
+  exact lfp_closed cs _ [] (by omega)
+
+theorem not_true (b : Bool) (h : (!b) = true) : b = false := by
+  cases b
+  · rfl
+  · cases h
+
+/-- **Soundness**: `true` comes with a model, the marked atoms. -/
+theorem horn_sound (cs : List Horn) (h : hornSat cs = true) : Model (fun x => memB x (least cs)) cs unfolding hornSat := by
+  have ng := anyGoal_false _ cs (not_true _ h)
+  have cl := least_closed cs
+  intro c m hb
+  have hb' : ∀ b, b ∈ c.body → b ∈ least cs := fun b mb => (memB_iff b _).mp (hb b mb)
+  cases e : c.head with
+  | none => exact (ng c m e hb').elim
+  | some x =>
+    rw [headOK_some]
+    exact (memB_iff x _).mpr (cl c m x e hb')
+
+/-- **Completeness**: `false` means no model exists. -/
+theorem horn_complete (cs : List Horn) (h : hornSat cs = false) (σ : Nat → Bool) : ¬ Model σ cs unfolding hornSat least := by
+  intro M
+  have h' : anyGoal (least cs) cs = true := by
+    cases e : anyGoal (least cs) cs with
+    | true => rfl
+    | false =>
+      have h0 : (!anyGoal (least cs) cs) = false := h
+      rw [e] at h0
+      cases h0
+  obtain ⟨c, m, e, hb⟩ := anyGoal_true _ cs h'
+  have tr := marked_true cs σ M (cs.length + 1) [] (fun x mx => by cases mx)
+  have k := M c m (fun b mb => tr b (hb b mb))
+  rw [e, headOK_none] at k
+  exact k
+
+end HornSAT
+end Leecs

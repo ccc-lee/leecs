@@ -1,0 +1,27 @@
+-- Horn-SAT: the marking algorithm (proved sound and complete).
+import Leecs.Complexity.HornSAT
+
+open Leecs Leecs.HornSAT
+
+def r (body : List Nat) (h : Nat) : Horn := ⟨body, some h⟩
+def goal (body : List Nat) : Horn := ⟨body, none⟩
+
+/-- 0 rain, 1 wet, 2 slippery, 3 accident, 4 umbrella. -/
+def kb : List Horn := [r [] 0, r [0] 1, r [1] 2, r [2, 5] 3, r [0] 4]
+
+/-- A chain 0 → 1 → … → 30 with a goal clause at the end. -/
+def chain : List Horn := r [] 0 :: (List.range 30).map (fun i => r [i] (i + 1))
+
+def lines : List String :=
+  [s!"facts: least model {(least kb).reverse}, satisfiable {hornSat kb}",
+   s!"with ¬(slippery ∧ umbrella): {hornSat (goal [2, 4] :: kb)}",
+   s!"with ¬accident: {hornSat (goal [3] :: kb)}",
+   s!"chain of 30 with ¬x30: {hornSat (goal [30] :: chain)}, without x0: {hornSat (goal [30] :: chain.drop 1)}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: facts: least model [0, 1, 2, 4], satisfiable true
+-- expect: with ¬(slippery ∧ umbrella): false
+-- expect: with ¬accident: true
+-- expect: chain of 30 with ¬x30: false, without x0: true

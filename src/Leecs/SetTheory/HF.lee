@@ -1,0 +1,351 @@
+/-! # Set theory: paradoxes and the hereditarily finite sets
+
+General results about any membership relation:
+- `russell`: no set contains exactly the sets that do not contain themselves;
+- `zermelo`: with separation, there is no set of all sets;
+- `cantor`: no map from a type onto its predicates.
+
+A model of ZF without infinity: Ackermann's coding of the hereditarily finite
+sets by numbers, `x ∈ y` ⟺ bit `x` of `y` is 1. Proved in this model:
+**extensionality** (`ext`), the **empty set**, **adjunction** `y ∪ {x}`
+(`mem_adjoin`), hence **pairing**, **union**, **separation** and **power set**
+(`mem_pair`, `mem_union`, `mem_sep`, `mem_power`), **foundation** (`mem_lt`:
+`∈` goes down in `<`, so it is well-founded), and the failure of
+**infinity** (`no_inductive_set`). -/
+import Leecs.Prelude
+import Leecs.Complexity.SAT
+import Std.Arith
+import Std.ListLemmas
+
+namespace Leecs
+namespace SetTheory
+
+/-- **Russell's paradox.** -/
+theorem russell {U : Type} (mem : U → U → Prop) : ¬ ∃ r, ∀ x, mem x r ↔ ¬ mem x x := by
+  intro ⟨r, h⟩
+  have k := h r
+  have n : ¬ mem r r := fun m => k.mp m m
+  exact n (k.mpr n)
+
+/-- **Zermelo**: separation rules out a universal set. -/
+theorem zermelo {U : Type} (mem : U → U → Prop) (sep : ∀ a, ∃ b, ∀ x, mem x b ↔ mem x a ∧ ¬ mem x x) :
+    ¬ ∃ u, ∀ x, mem x u := by
+  intro ⟨u, hu⟩
+  obtain ⟨b, hb⟩ := sep u
+  exact russell mem ⟨b, fun x => ⟨fun m => ((hb x).mp m).2, fun n => (hb x).mpr ⟨hu x, n⟩⟩⟩
+
+/-- **Cantor**: no `f : α → (α → Prop)` is onto. -/
+theorem cantor {α : Type} (f : α → α → Prop) : ∃ S : α → Prop, ∀ a, f a ≠ S := by
+  refine ⟨fun a => ¬ f a a, fun a e => ?_⟩
+  have k : f a a = ¬ f a a := congrFun e a
+  have n : ¬ f a a := fun m => by
+    have m2 := m
+    rw [k] at m2
+    exact m2 m
+  have p : f a a := by
+    rw [k]
+    exact n
+  exact n p
+
+/-! ## Ackermann's model -/
+
+/-- Bit `x` of `y`. -/
+def bitN : Nat → Nat → Bool
+  | y, 0 => decide (y % 2 = 1)
+  | y, x + 1 => bitN (y / 2) x
+
+/-- `x ∈ y`. -/
+abbrev Mem (x y : Nat) : Prop := bitN y x = true
+
+theorem bitN_zero (y : Nat) : bitN y 0 = decide (y % 2 = 1) := by rw [bitN]
+theorem bitN_succ (y x : Nat) : bitN y (x + 1) = bitN (y / 2) x := by rw [bitN]
+
+theorem decide_true {p : Prop} [Decidable p] (h : decide p = true) : p := of_decide_eq_true h
+
+theorem decide_of {p : Prop} [d : Decidable p] (h : p) : decide p = true := by
+  cases d with
+  | isTrue _ => rfl
+  | isFalse n => exact (n h).elim
+
+theorem decide_false {p : Prop} [d : Decidable p] (h : ¬ p) : decide p = false := by
+  cases d with
+  | isTrue y => exact (h y).elim
+  | isFalse _ => rfl
+
+theorem bitN_empty : (x : Nat) → bitN 0 x = false
+  | 0 => by rw [bitN_zero]; exact decide_false (by omega)
+  | x + 1 => by
+    rw [bitN_succ]
+    have e : (0 : Nat) / 2 = 0 := by omega
+    rw [e, bitN_empty x]
+
+/-- **Empty set**: nothing is in `0`. -/
+theorem empty (x : Nat) : ¬ Mem x 0 := by
+  show ¬ bitN 0 x = true
+  rw [bitN_empty]
+  exact Bool.false_ne_true
+
+/-- **Foundation**: members are smaller, so `∈` is well-founded. -/
+theorem mem_lt : (x y : Nat) → Mem x y → x < y
+  | 0, y, h => by
+    have k : bitN y 0 = true := h
+    rw [bitN_zero] at k
+    have := decide_true k
+    omega
+  | x + 1, y, h => by
+    have k : bitN y (x + 1) = true := h
+    rw [bitN_succ] at k
+    have := mem_lt x (y / 2) k
+    omega
+
+theorem bitN_ext : (n a b : Nat) → a + b < n → (∀ x, bitN a x = bitN b x) → a = b
+  | 0, a, b, h, _ => by omega
+  | n + 1, a, b, h, hx => by
+    have h0 := hx 0
+    rw [bitN_zero, bitN_zero] at h0
+    have m : a % 2 = b % 2 := by
+      by_cases ha : a % 2 = 1
+      · have hb : b % 2 = 1 := decide_true (by rw [← h0]; exact decide_of ha)
+        omega
+      · by_cases hb : b % 2 = 1
+        · have := decide_of hb
+          rw [← h0] at this
+          exact (ha (decide_true this)).elim
+        · omega
+    by_cases z : a + b = 0
+    · omega
+    · have d : a / 2 = b / 2 := bitN_ext n (a / 2) (b / 2) (by omega) (fun x => by
+        have := hx (x + 1)
+        rw [bitN_succ, bitN_succ] at this
+        exact this)
+      omega
+
+/-- **Extensionality.** -/
+theorem ext (a b : Nat) (h : ∀ x, Mem x a ↔ Mem x b) : a = b unfolding Mem :=
+  bitN_ext (a + b + 1) a b (Nat.lt_succ_self _) (fun x => by
+    cases ea : bitN a x with
+    | true =>
+      have k : bitN b x = true := (h x).mp ea
+      rw [k]
+    | false =>
+      cases eb : bitN b x with
+      | false => rfl
+      | true =>
+        have k : bitN a x = true := (h x).mpr eb
+        rw [ea] at k
+        exact k)
+
+/-! ## Adjunction and the finite operations -/
+
+/-- `y ∪ {x}`. -/
+def adjoin (x y : Nat) : Nat := if bitN y x = true then y else y + 2 ^ x
+
+theorem adjoin_eq (x y : Nat) : adjoin x y = if bitN y x = true then y else y + 2 ^ x unfolding adjoin := rfl
+
+theorem pow_succ2 (x : Nat) : 2 ^ (x + 1) = 2 * 2 ^ x := by rw [Nat.pow_succ_eq]; omega
+
+theorem bitN_add_pow : (x y z : Nat) → bitN y x = false → bitN (y + 2 ^ x) z = Leecs.SAT.bor (bitN y z) (decide (z = x))
+  | 0, y, z, h => by
+    rw [bitN_zero] at h
+    have ev : y % 2 = 0 := by
+      by_cases k : y % 2 = 1
+      · rw [decide_of k] at h; exact (Bool.false_ne_true h.symm).elim
+      · omega
+    have p0 : (2 : Nat) ^ 0 = 1 := Nat.pow_zero_eq 2
+    rw [p0]
+    cases z with
+    | zero =>
+      rw [bitN_zero, bitN_zero, decide_of (show (y + 1) % 2 = 1 by omega), decide_false (show ¬ y % 2 = 1 by omega),
+        decide_of (show (0 : Nat) = 0 from rfl)]
+      decide
+    | succ z =>
+      rw [bitN_succ, bitN_succ, show (y + 1) / 2 = y / 2 by omega, decide_false (show ¬ z + 1 = 0 by omega)]
+      cases bitN (y / 2) z <;> decide
+  | x + 1, y, z, h => by
+    rw [bitN_succ] at h
+    rw [pow_succ2]
+    cases z with
+    | zero =>
+      rw [bitN_zero, bitN_zero, show (y + 2 * 2 ^ x) % 2 = y % 2 by omega, decide_false (show ¬ 0 = x + 1 by omega)]
+      cases decide (y % 2 = 1) <;> decide
+    | succ z =>
+      rw [bitN_succ, bitN_succ, show (y + 2 * 2 ^ x) / 2 = y / 2 + 2 ^ x by omega, bitN_add_pow x (y / 2) z h]
+      by_cases e : z = x
+      · rw [decide_of e, decide_of (show z + 1 = x + 1 by omega)]
+      · rw [decide_false e, decide_false (show ¬ z + 1 = x + 1 by omega)]
+
+theorem bor_true_iff' (a b : Bool) : Leecs.SAT.bor a b = true ↔ (a = true ∨ b = true) := by
+  cases a with
+  | false => rw [Leecs.SAT.bor_false]; exact ⟨fun h => Or.inr h, fun h => h.elim (fun e => (Bool.false_ne_true e).elim) id⟩
+  | true => rw [Leecs.SAT.bor_true]; exact ⟨fun _ => Or.inl rfl, fun _ => rfl⟩
+
+/-- **Adjunction**: `z ∈ y ∪ {x} ⟺ z ∈ y ∨ z = x`. -/
+theorem mem_adjoin (x y z : Nat) : Mem z (adjoin x y) ↔ Mem z y ∨ z = x := by
+  rw [adjoin_eq]
+  by_cases h : bitN y x = true
+  · rw [if_pos h]
+    show bitN y z = true ↔ bitN y z = true ∨ z = x
+    constructor
+    · exact fun m => Or.inl m
+    · intro k
+      cases k with
+      | inl m => exact m
+      | inr e => rw [e]; exact h
+  · rw [if_neg h]
+    have hf : bitN y x = false := by
+      cases e : bitN y x with
+      | false => rfl
+      | true => exact (h e).elim
+    show bitN (y + 2 ^ x) z = true ↔ bitN y z = true ∨ z = x
+    rw [bitN_add_pow x y z hf]
+    constructor
+    · intro m
+      cases (bor_true_iff' _ _).mp m with
+      | inl a => exact Or.inl a
+      | inr b => exact Or.inr (decide_true b)
+    · intro k
+      apply (bor_true_iff' _ _).mpr
+      cases k with
+      | inl a => exact Or.inl a
+      | inr b => exact Or.inr (decide_of b)
+
+/-- The set with exactly the elements of a list. -/
+def ofList : List Nat → Nat
+  | [] => 0
+  | x :: l => adjoin x (ofList l)
+
+theorem mem_ofList (z : Nat) : (l : List Nat) → (Mem z (ofList l) ↔ z ∈ l)
+  | [] => by
+    rw [ofList]
+    exact ⟨fun m => (empty z m).elim, fun m => False.elim ((List.mem_nil_iff z).mp m)⟩
+  | x :: l => by
+    rw [ofList]
+    constructor
+    · intro m
+      cases (mem_adjoin x _ z).mp m with
+      | inl a => exact List.mem_cons_of_mem _ ((mem_ofList z l).mp a)
+      | inr e => rw [e]; exact List.mem_cons_self _ _
+    · intro m
+      apply (mem_adjoin x _ z).mpr
+      cases List.mem_cons.mp m with
+      | inl e => exact Or.inr e
+      | inr k => exact Or.inl ((mem_ofList z l).mpr k)
+
+/-- The elements of `y`, as a list. -/
+def elems (y : Nat) : List Nat := (List.range y).filter (fun x => bitN y x)
+
+theorem mem_elems (x y : Nat) : x ∈ elems y ↔ Mem x y unfolding elems Mem := by
+  constructor
+  · intro m
+    exact (List.mem_filter.mp m).2
+  · intro h
+    exact List.mem_filter.mpr ⟨List.mem_range.mpr (mem_lt x y h), h⟩
+
+/-- `{a, b}` -/
+def pair (a b : Nat) : Nat := ofList [a, b]
+
+/-- **Pairing.** -/
+theorem mem_pair (a b z : Nat) : Mem z (pair a b) ↔ z = a ∨ z = b unfolding pair := by
+  constructor
+  · intro m
+    have k := (mem_ofList z _).mp m
+    cases List.mem_cons.mp k with
+    | inl e => exact Or.inl e
+    | inr k2 =>
+      cases List.mem_cons.mp k2 with
+      | inl e => exact Or.inr e
+      | inr k3 => exact False.elim ((List.mem_nil_iff z).mp k3)
+  · intro h
+    apply (mem_ofList z _).mpr
+    cases h with
+    | inl e => rw [e]; exact List.mem_cons_self _ _
+    | inr e => rw [e]; exact List.mem_cons_of_mem _ (List.mem_cons_self _ _)
+
+/-- `⋃ y` -/
+def union (y : Nat) : Nat := ofList ((elems y).flatMap elems)
+
+/-- **Union.** -/
+theorem mem_union (y z : Nat) : Mem z (union y) ↔ ∃ w, Mem w y ∧ Mem z w unfolding union := by
+  constructor
+  · intro m
+    obtain ⟨w, hw, hz⟩ := List.mem_flatMap.mp ((mem_ofList z _).mp m)
+    exact ⟨w, (mem_elems w y).mp hw, (mem_elems z w).mp hz⟩
+  · intro ⟨w, hw, hz⟩
+    exact (mem_ofList z _).mpr (List.mem_flatMap.mpr ⟨w, (mem_elems w y).mpr hw, (mem_elems z w).mpr hz⟩)
+
+/-- `{x ∈ y | p x}` -/
+def sep (p : Nat → Bool) (y : Nat) : Nat := ofList ((elems y).filter p)
+
+/-- **Separation.** -/
+theorem mem_sep (p : Nat → Bool) (y z : Nat) : Mem z (sep p y) ↔ Mem z y ∧ p z = true unfolding sep := by
+  constructor
+  · intro m
+    have k := List.mem_filter.mp ((mem_ofList z _).mp m)
+    exact ⟨(mem_elems z y).mp k.1, k.2⟩
+  · intro ⟨h1, h2⟩
+    exact (mem_ofList z _).mpr (List.mem_filter.mpr ⟨(mem_elems z y).mpr h1, h2⟩)
+
+/-- `z ⊆ y` as a test. -/
+def subB (z y : Nat) : Bool := (elems z).all (fun x => bitN y x)
+
+/-- `𝒫 y`: every subset of `y` is below `2 ^ y`. -/
+def power (y : Nat) : Nat := ofList ((List.range (2 ^ y)).filter (fun z => subB z y))
+
+/-- A number whose bits are all below `y` is below `2 ^ y`. -/
+theorem lt_pow_of_bits : (y z : Nat) → (∀ x, bitN z x = true → x < y) → z < 2 ^ y
+  | 0, z, h => by
+    have e : z = 0 := ext z 0 (fun x => ⟨fun m => by have := h x m; omega, fun m => (empty x m).elim⟩)
+    rw [e, Nat.pow_zero_eq]
+    omega
+  | y + 1, z, h => by
+    have k := lt_pow_of_bits y (z / 2) (fun x hx => by
+      have := h (x + 1) (by rw [bitN_succ]; exact hx)
+      omega)
+    rw [pow_succ2]
+    omega
+
+theorem subB_iff (z y : Nat) : subB z y = true ↔ ∀ x, Mem x z → Mem x y unfolding subB := by
+  constructor
+  · intro h x m
+    exact (all_iff _).mp h x ((mem_elems x z).mpr m)
+  · intro h
+    exact (all_iff _).mpr (fun x m => h x ((mem_elems x z).mp m))
+
+/-- **Power set.** -/
+theorem mem_power (y z : Nat) : Mem z (power y) ↔ ∀ x, Mem x z → Mem x y unfolding power := by
+  constructor
+  · intro m
+    exact (subB_iff z y).mp (List.mem_filter.mp ((mem_ofList z _).mp m)).2
+  · intro h
+    have lt := lt_pow_of_bits y z (fun x hx => mem_lt x y (h x hx))
+    exact (mem_ofList z _).mpr (List.mem_filter.mpr ⟨List.mem_range.mpr lt, (subB_iff z y).mpr h⟩)
+
+/-! ## No infinity -/
+
+/-- `x ∪ {x}` -/
+def succ (x : Nat) : Nat := adjoin x x
+
+theorem lt_succ (x : Nat) : x < succ x unfolding succ := by
+  show x < adjoin x x
+  have h : ¬ bitN x x = true := fun m => by have := mem_lt x x m; omega
+  rw [adjoin_eq, if_neg h]
+  have : 0 < 2 ^ x := by
+    have := lt_pow_of_bits x 0 (fun y hy => by rw [bitN_empty] at hy; exact (Bool.false_ne_true hy).elim)
+    exact this
+  omega
+
+/-- **Infinity fails**: no set contains `∅` and is closed under `x ↦ x ∪ {x}`. -/
+theorem no_inductive_set (y : Nat) (h0 : Mem 0 y) (hs : ∀ x, Mem x y → Mem (succ x) y) : False := by
+  have big : ∀ n, ∃ x, Mem x y ∧ n ≤ x := by
+    intro n
+    induction n with
+    | zero => exact ⟨0, h0, Nat.le_refl _⟩
+    | succ n ih =>
+      obtain ⟨x, hx, le⟩ := ih
+      exact ⟨succ x, hs x hx, by have := lt_succ x; omega⟩
+  obtain ⟨x, hx, le⟩ := big y
+  have := mem_lt x y hx
+  omega
+
+end SetTheory
+end Leecs

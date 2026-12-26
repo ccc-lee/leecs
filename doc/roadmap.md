@@ -44,7 +44,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.11 | M4b 自動證明（命題）：NNF/CNF/Tseitin、resolution＋反證法（可靠＋完備）、DPLL、tableau | ✅ |
 | v0.12 | M4c 一階邏輯：項、公式、結構與語意、代換、Hilbert／自然演繹／LK、可靠性；Skolem 化、合一（unification）、一階 resolution、Herbrand | ✅ |
 | v0.13 | M4d 高階邏輯與型別論：簡單型別 λ 演算為基礎的 HOL、Curry–Howard、STLC 型別安全（移植 Ct） | ✅ |
-| v0.14 | M4e 集合論：ZFC 公理（以一階理論表述）、在 Lee 中的模型（遺傳有限集合 HF）、Russell 悖論、Cantor 定理、序數入門 | ⬜ |
+| v0.14 | M4e 集合論：ZFC 公理（以一階理論表述）、在 Lee 中的模型（遺傳有限集合 HF）、Russell 悖論、Cantor 定理、序數入門 | ✅ |
 | v0.15 | M4f 哥德爾：完備定理（命題完整證明、一階以 Henkin／可數模型）、不完備定理（Gödel 編號、對角化引理、第一／第二不完備定理） | ⬜ |
 | v0.16 | M1 後半：堆積、雜湊表、Trie、Union-Find、圖 | ⬜ |
 | v0.17 | M2 排序：插入／合併／快速排序，已排序＋排列定理；二分搜尋 | ⬜ |
@@ -291,7 +291,15 @@ CBV 求值器 `run`。待做：HOL 本身（以 STLC 為項語言的高階邏輯
 - STLC 的 progress、preservation（移植 Ct 的 `Stlc`、`StlcData`、`StlcFix`），System F 的 progress。
 - 說明 Lee 本身就是高階邏輯（依值型別論）的證明器：以 Lee 的命題對照 HOL 的語意。
 
-### M4e 集合論（`Leecs.Logic.ZFC`）
+### M4e 集合論（`Leecs.SetTheory.HF`、`Leecs.SetTheory.ZFC`）
+
+已完成（v0.14）：**`russell`**、**`zermelo`**（有分離公理就沒有全集）、**`cantor`**（沒有 `α → (α → Prop)` 的滿射）；
+Ackermann 編碼的 HF 模型（`x ∈ y` ⟺ `y` 的第 `x` 位元為 1）：**`ext`**（外延）、**`empty`**、**`mem_adjoin`**、
+**`mem_pair`**、**`mem_union`**、**`mem_sep`**、**`mem_power`**、**`mem_lt`**（∈ 良基，即正則公理）、
+**`no_inductive_set`**（無窮公理不成立）；ZFC 公理寫成 `Leecs.FOL` 的一階句子，並證明 HF 作為一階結構滿足
+外延、空集、配對、聯集（`hf_ext`、`hf_empty`、`hf_pair`、`hf_union`）。馮紐曼序數 `vn` 見 tests/sets.lee。
+待做：冪集、分離、正則以句子形式在 HF 中成立；替換公理模式；選擇公理。
+
 - ZFC 公理寫成 M4c 的一階理論（外延、空集、配對、聯集、冪集、分離（公理模式）、替換、無窮、正則、選擇）。
 - 在 Lee 中建構遺傳有限集合 HF（以樹或 `Nat` 的 Ackermann 編碼），證明 HF 滿足除無窮公理外的公理。
 - 定理：Russell 悖論（不存在所有集合的集合）、Cantor 定理（沒有從 X 到冪集的滿射，在 Lee 的型別上證明）、

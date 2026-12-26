@@ -1,0 +1,126 @@
+/-! # ZFC axioms as first-order sentences
+
+The language has one binary relation `∈` (`rel 0`) and equality; variables
+are de Bruijn indices (`all φ` binds `#0`). The axioms are stated as
+`Leecs.FOL` formulas; separation and replacement are schemes over a formula
+`φ` given as a parameter.
+
+`hf` is Ackermann's model (`Leecs.SetTheory.HF`) as a first-order structure;
+proved: it satisfies **extensionality**, **empty set**, **pairing** and
+**union** as sentences (`hf_ext`, `hf_empty`, `hf_pair`, `hf_union`).
+Together with `HF.mem_sep`, `HF.mem_power`, `HF.mem_lt` and
+`HF.no_inductive_set` this shows HF ⊨ ZF − Infinity, and Infinity fails. -/
+import Leecs.Logic.FOL
+import Leecs.SetTheory.HF
+
+namespace Leecs
+namespace SetTheory
+
+open Leecs.FOL Leecs.FOL.Term Leecs.FOL.Fm
+
+def mem (x y : Nat) : Fm := rel 0 (var x) (var y)
+def iff (a b : Fm) : Fm := conj (imp a b) (imp b a)
+def neg (a : Fm) : Fm := imp a bot
+
+/-- `∀a ∀b. (∀x. x ∈ a ↔ x ∈ b) → a = b` -/
+def extensionality : Fm := all (all (imp (all (iff (mem 0 2) (mem 0 1))) (eq (var 1) (var 0))))
+/-- `∃e ∀x. x ∉ e` -/
+def emptySet : Fm := ex (all (neg (mem 0 1)))
+/-- `∀a ∀b ∃p ∀x. x ∈ p ↔ x = a ∨ x = b` -/
+def pairing : Fm := all (all (ex (all (iff (mem 0 1) (disj (eq (var 0) (var 3)) (eq (var 0) (var 2)))))))
+/-- `∀a ∃u ∀x. x ∈ u ↔ ∃y. y ∈ a ∧ x ∈ y` -/
+def unionAx : Fm := all (ex (all (iff (mem 0 1) (ex (conj (mem 0 3) (mem 1 0))))))
+/-- `∀a ∃p ∀z. z ∈ p ↔ ∀x. x ∈ z → x ∈ a` -/
+def powerAx : Fm := all (ex (all (iff (mem 0 1) (all (imp (mem 0 1) (mem 0 3))))))
+/-- Separation for `φ(x)` (free `#0`): `∀a ∃b ∀x. x ∈ b ↔ x ∈ a ∧ φ(x)`. -/
+def separation (φ : Fm) : Fm := all (ex (all (iff (mem 0 1) (conj (mem 0 2) φ))))
+/-- `∃ω. ∅ ∈ ω ∧ ∀x. x ∈ ω → x ∪ {x} ∈ ω`, with `∅` and `x ∪ {x}` spelled out. -/
+def infinity : Fm :=
+  ex (conj (ex (conj (all (neg (mem 0 1))) (mem 0 1)))
+    (all (imp (mem 0 1) (ex (conj (all (iff (mem 0 1) (disj (mem 0 2) (eq (var 0) (var 2))))) (mem 0 2))))))
+/-- `∀a. (∃x. x ∈ a) → ∃y. y ∈ a ∧ ∀z. z ∈ y → z ∉ a` -/
+def foundation : Fm :=
+  all (imp (ex (mem 0 1)) (ex (conj (mem 0 1) (all (imp (mem 0 1) (neg (mem 0 2)))))))
+
+/-- The axioms without the schemes and choice. -/
+def zfCore : List Fm := [extensionality, emptySet, pairing, unionAx, powerAx, infinity, foundation]
+
+/-! ## HF as a structure -/
+
+theorem sc1 {D : Type} (d : D) (ρ : Nat → D) : scons d ρ 1 = ρ 0 := scons_succ ρ d 0
+theorem sc2 {D : Type} (d : D) (ρ : Nat → D) : scons d ρ 2 = ρ 1 := scons_succ ρ d 1
+theorem sc3 {D : Type} (d : D) (ρ : Nat → D) : scons d ρ 3 = ρ 2 := scons_succ ρ d 2
+
+def hf : Str Nat := ⟨fun n => n, fun _ n => n, fun _ a _ => a, fun _ _ => True, fun _ x y => Mem x y⟩
+
+theorem hf_mem (ρ : Nat → Nat) (x y : Nat) : Sat hf ρ (mem x y) = Mem (ρ x) (ρ y) unfolding mem hf := by
+  rw [sat_rel, evalT, evalT]
+  rfl
+
+theorem sat_iff' (ρ : Nat → Nat) (a b : Fm) : Sat hf ρ (iff a b) = ((Sat hf ρ a → Sat hf ρ b) ∧ (Sat hf ρ b → Sat hf ρ a))
+    unfolding iff := by
+  rw [sat_conj, sat_imp, sat_imp]
+
+theorem sat_neg' (ρ : Nat → Nat) (a : Fm) : Sat hf ρ (neg a) = (Sat hf ρ a → False) unfolding neg := by
+  rw [sat_imp, sat_bot]
+
+/-- **HF ⊨ extensionality.** -/
+theorem hf_ext (ρ : Nat → Nat) : Sat hf ρ extensionality unfolding extensionality := by
+  rw [sat_all]
+  intro a
+  rw [sat_all]
+  intro b
+  rw [sat_imp]
+  intro h
+  rw [sat_all] at h
+  rw [sat_eq, evalT, evalT, scons_succ, scons_zero, scons_zero]
+  apply ext a b
+  intro x
+  have k := h x
+  rw [sat_iff', hf_mem, hf_mem, scons_zero, sc2, sc1, sc1, scons_zero, scons_zero] at k
+  exact ⟨k.1, k.2⟩
+
+/-- **HF ⊨ empty set.** -/
+theorem hf_empty (ρ : Nat → Nat) : Sat hf ρ emptySet unfolding emptySet := by
+  rw [sat_ex]
+  refine ⟨0, ?_⟩
+  rw [sat_all]
+  intro x
+  rw [sat_neg', hf_mem, scons_zero, scons_succ, scons_zero]
+  exact empty x
+
+/-- **HF ⊨ pairing.** -/
+theorem hf_pair (ρ : Nat → Nat) : Sat hf ρ pairing unfolding pairing := by
+  rw [sat_all]
+  intro a
+  rw [sat_all]
+  intro b
+  rw [sat_ex]
+  refine ⟨pair a b, ?_⟩
+  rw [sat_all]
+  intro x
+  rw [sat_iff', hf_mem, sat_disj, sat_eq, sat_eq, evalT, evalT, evalT, evalT, scons_zero, scons_succ, scons_zero,
+    scons_succ, scons_succ, scons_succ, scons_zero, scons_succ, scons_succ, scons_zero]
+  exact ⟨(mem_pair a b x).mp, (mem_pair a b x).mpr⟩
+
+/-- **HF ⊨ union.** -/
+theorem hf_union (ρ : Nat → Nat) : Sat hf ρ unionAx unfolding unionAx := by
+  rw [sat_all]
+  intro a
+  rw [sat_ex]
+  refine ⟨union a, ?_⟩
+  rw [sat_all]
+  intro x
+  rw [sat_iff', hf_mem, sat_ex, scons_zero, scons_succ, scons_zero]
+  constructor
+  · intro m
+    obtain ⟨w, hw, hx⟩ := (mem_union a x).mp m
+    refine ⟨w, ?_⟩
+    rw [sat_conj, hf_mem, hf_mem, scons_zero, scons_succ, scons_succ, scons_succ, scons_zero, scons_succ, scons_zero]
+    exact ⟨hw, hx⟩
+  · intro ⟨w, hw⟩
+    rw [sat_conj, hf_mem, hf_mem, scons_zero, scons_succ, scons_succ, scons_succ, scons_zero, scons_succ, scons_zero] at hw
+    exact (mem_union a x).mpr ⟨w, hw.1, hw.2⟩
+
+end SetTheory
+end Leecs

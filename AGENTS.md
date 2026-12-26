@@ -53,3 +53,6 @@ before writing `.lee` files: Lee looks like Lean 4 but is not Lean. Never edit t
 - `ite` as a constructor name clashes with the root `ite`: use `ifte`.
 - Implicit binders in a theorem statement (`∀ {a}, …`) are introduced before `induction`, so the IH is not
   general in them: state `∀ (a : Ty), …` explicitly and wrap it.
+- A structure given by an anonymous constructor (`def hf : Str Nat := ⟨…⟩`) needs `unfolding hf` for its fields to reduce.
+- Numerals are not `n + 1` for `rw`: state `scons d ρ 2 = ρ 1 := scons_succ ρ d 1` and rewrite with that.
+- HF sets: `elems y` scans `List.range y`, so never list the members of a large code (`power (vn 3)` hangs).

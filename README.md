@@ -32,6 +32,8 @@ lee test         # run tests/
 | `Leecs.Logic.FOL` | first-order logic, structures, natural deduction | substitution lemma; first-order ND sound in every structure |
 | `Leecs.Logic.Unify` | Robinson unification | the returned substitution unifies |
 | `Leecs.Logic.STLC` | simply typed λ-calculus | progress, preservation, type safety; Curry–Howard |
+| `Leecs.SetTheory.HF` | Russell, Cantor; hereditarily finite sets by Ackermann coding | extensionality, pairing, union, separation, power set, foundation; no infinity |
+| `Leecs.SetTheory.ZFC` | ZFC axioms as first-order sentences | HF satisfies extensionality, empty set, pairing, union |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

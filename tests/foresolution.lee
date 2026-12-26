@@ -1,0 +1,31 @@
+-- First-order resolution: refutations with unification.
+import Leecs.Logic.FOResolution
+
+open Leecs Leecs.FORes Leecs.FOL
+
+def x : Term := .var 0
+def soc : Term := .const 0
+def a : Term := .const 1
+def f (t : Term) : Term := .app1 0 t
+
+def pos (p : Nat) (t : Term) : Lit := ⟨true, p, t⟩
+def neg (p : Nat) (t : Term) : Lit := ⟨false, p, t⟩
+
+/-- Man(socrates), Man(x) → Mortal(x), ¬Mortal(socrates). -/
+def socrates : List Clause := [[pos 0 soc], [neg 0 x, pos 1 x], [neg 1 soc]]
+/-- P(a), P(x) → P(f(x)), ¬P(f(f(a))). -/
+def chain : List Clause := [[pos 0 a], [neg 0 x, pos 0 (f x)], [neg 0 (f (f a))]]
+/-- P(a), P(x) → Q(x), ¬Q(f(a)): satisfiable. -/
+def sat1 : List Clause := [[pos 0 a], [neg 0 x, pos 1 x], [neg 1 (f a)]]
+
+def lines : List String :=
+  [s!"Socrates is mortal: 1 round {refute socrates 1}, 2 rounds {refute socrates 2}",
+   s!"P(f(f(a))) from P(a), P(x) → P(f(x)) (2 rounds): {refute chain 2}",
+   s!"satisfiable set, 2 rounds: {refute sat1 2}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: Socrates is mortal: 1 round false, 2 rounds true
+-- expect: P(f(f(a))) from P(a), P(x) → P(f(x)) (2 rounds): true
+-- expect: satisfiable set, 2 rounds: false

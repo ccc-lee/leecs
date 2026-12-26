@@ -63,6 +63,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.30 | 型別推論：λ 項的限制式產生＋一階合一，`gen_sound`、`infer_sound` | ✅ |
 | v0.31 | 拓撲排序（Kahn）：輸出無逆向邊、每個頂點恰一次；失敗即有環的證據 | ✅ |
 | v0.32 | Kruskal：選出的邊是輸入邊、成森林、連通每條輸入邊的兩端 | ✅ |
+| v0.33 | 一階 resolution：以 mgu 合併的二元歸結，演算與證明器都健全 | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -430,11 +431,18 @@ DFS、最小生成樹、Dijkstra 留作待做。
 **`kruskal_sub`**、**`kruskal_forest`**（每條邊加入時連接兩個分開的分量）、**`kruskal_span`**（每條輸入邊的兩端由選出的邊連通）。
 總權重最小（交換論證）未證，測試以暴力法對照（CLRS 範例權重 37）。
 
+## 一階 resolution（v0.33 已完成）
+
+`Logic.FOResolution`：一階文字的子句（變數全稱），演算有「代換實例」與「同原子的二元歸結」，**`derives_sound`**（在輸入的每個模型中成立）、
+`no_model`；證明器以 `FOL.unify` 求最一般合一子，第二個子句先換名分開，`sat_derives`（只產生可推導的子句）、
+**`refute_sound`**（得到空子句 ⟹ 任何論域都沒有模型）。完備性（Herbrand 定理與提升引理）未證；測試：蘇格拉底三段論、
+`P(a), P(x)→P(f(x)) ⊢ P(f(f(a)))`。
+
 ## 尚未做的主題（截至 v0.30）
 
 以下主題有價值，但證明量大或已由其他函式庫涵蓋，暫不實作：
 - 演算法：DFS、Dijkstra、Kruskal 的最優性（交換論證）、Prim、KMP 字串比對。
-- 邏輯：一階 resolution、Skolem 化、Herbrand 定理；HOL 本身；STLC／System F 的強正規化與 System F 的保持性。
+- 邏輯：一階 resolution 的完備性（Herbrand 定理、提升引理）、Skolem 化；HOL 本身；STLC／System F 的強正規化與 System F 的保持性。
 - 可計算性：μ-遞迴 ＝ 圖靈機（Ct `MuEqTuring`）；s-m-n 與遞迴定理對圖靈機的構造（v0.21 以公理化系統代替）。
 - 驗證：LTL 與公平性、Büchi 自動機；Hoare 全正確性。
 - 數論與密碼（gcd、模冪、RSA）：Std 的 `Gcd`/`Dvd` 與 leemath 已涵蓋數學部分。

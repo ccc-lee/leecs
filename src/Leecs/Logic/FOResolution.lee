@@ -1,0 +1,308 @@
+/-! # First-order resolution
+
+Clauses of first-order literals `±P(t)` (variables implicitly universal; an
+n-ary atom can be coded with `app2` pairs). The calculus has instantiation
+and binary resolution on identical atoms; the prover combines them through a
+most general unifier (`FOL.unify`), renaming clauses apart.
+- **`derives_sound`**: every derived clause holds in every model of the input;
+- **`refute_sound`**: if saturation reaches the empty clause, the input has no
+  model (in any domain);
+- `sat_derives`: the prover only produces derivable clauses.
+
+Completeness (Herbrand's theorem and the lifting lemma) is not proved; the
+test refutes the Socrates syllogism and a chain `P(a), P(x) → P(f(x)) ⊢ P(f(f(a)))`. -/
+import Leecs.Logic.Unify
+
+namespace Leecs
+namespace FORes
+
+open Leecs.FOL (Term Str evalT substT substT_eval unify unify_sound)
+
+structure Lit where
+  pos : Bool
+  p : Nat
+  t : Term
+deriving DecidableEq
+
+abbrev Clause := List Lit
+
+def holds : Bool → Prop → Prop
+  | true, P => P
+  | false, P => ¬ P
+
+variable {D : Type}
+
+abbrev LitT (M : Str D) (ρ : Nat → D) (l : Lit) : Prop := holds l.pos (M.p l.p (evalT M ρ l.t))
+
+abbrev ClT (M : Str D) (ρ : Nat → D) (C : Clause) : Prop := ∃ l, l ∈ C ∧ LitT M ρ l
+
+abbrev Model (M : Str D) (S : List Clause) : Prop := ∀ C, C ∈ S → ∀ ρ, ClT M ρ C
+
+def substL (σ : Nat → Term) (l : Lit) : Lit := ⟨l.pos, l.p, substT σ l.t⟩
+
+theorem substL_eq (σ : Nat → Term) (l : Lit) : substL σ l = ⟨l.pos, l.p, substT σ l.t⟩ unfolding substL := rfl
+
+def mapC (σ : Nat → Term) : Clause → Clause
+  | [] => []
+  | l :: C => substL σ l :: mapC σ C
+
+def rmL (x : Lit) : Clause → Clause
+  | [] => []
+  | l :: C => if l = x then rmL x C else l :: rmL x C
+
+inductive Derives (S : List Clause) : Clause → Prop where
+  | input {C : Clause} : C ∈ S → Derives S C
+  | inst {C : Clause} (σ : Nat → Term) : Derives S C → Derives S (mapC σ C)
+  | resolve {C1 C2 : Clause} (p : Nat) (t : Term) : Derives S C1 → Derives S C2 →
+      ⟨true, p, t⟩ ∈ C1 → ⟨false, p, t⟩ ∈ C2 → Derives S (rmL ⟨true, p, t⟩ C1 ++ rmL ⟨false, p, t⟩ C2)
+
+/-! ## Soundness -/
+
+theorem mem_mapC (σ : Nat → Term) (x : Lit) : (C : Clause) → (x ∈ mapC σ C ↔ ∃ l, l ∈ C ∧ x = substL σ l)
+  | [] => by rw [mapC]; exact ⟨fun m => by cases m, fun ⟨_, m, _⟩ => by cases m⟩
+  | l :: C => by
+    rw [mapC]
+    have ih := mem_mapC σ x C
+    constructor
+    · intro m
+      cases List.mem_cons.mp m with
+      | inl e => exact ⟨l, List.mem_cons_self l C, e⟩
+      | inr k => obtain ⟨l', m', e⟩ := ih.mp k; exact ⟨l', List.mem_cons_of_mem l m', e⟩
+    · intro ⟨l', m', e⟩
+      cases List.mem_cons.mp m' with
+      | inl k => rw [e, k]; exact List.mem_cons_self _ _
+      | inr k => exact List.mem_cons_of_mem _ (ih.mpr ⟨l', k, e⟩)
+
+theorem mem_rmL (x y : Lit) : (C : Clause) → (y ∈ rmL x C ↔ y ∈ C ∧ y ≠ x)
+  | [] => by rw [rmL]; exact ⟨fun m => by cases m, fun h => by cases h.1⟩
+  | l :: C => by
+    rw [rmL]
+    have ih := mem_rmL x y C
+    by_cases e : l = x
+    · rw [if_pos e]
+      constructor
+      · intro m; exact ⟨List.mem_cons_of_mem l (ih.mp m).1, (ih.mp m).2⟩
+      · intro ⟨m, ne⟩
+        cases List.mem_cons.mp m with
+        | inl k => rw [k, e] at ne; exact (ne rfl).elim
+        | inr k => exact ih.mpr ⟨k, ne⟩
+    · rw [if_neg e]
+      constructor
+      · intro m
+        cases List.mem_cons.mp m with
+        | inl k => rw [k]; exact ⟨List.mem_cons_self l C, e⟩
+        | inr k => exact ⟨List.mem_cons_of_mem l (ih.mp k).1, (ih.mp k).2⟩
+      · intro ⟨m, ne⟩
+        cases List.mem_cons.mp m with
+        | inl k => rw [k]; exact List.mem_cons_self l _
+        | inr k => exact List.mem_cons_of_mem l (ih.mpr ⟨k, ne⟩)
+
+theorem litT_subst (M : Str D) (ρ : Nat → D) (σ : Nat → Term) (l : Lit) :
+    LitT M ρ (substL σ l) ↔ LitT M (fun n => evalT M ρ (σ n)) l unfolding substL := by
+  show holds l.pos (M.p l.p (evalT M ρ (substT σ l.t))) ↔ holds l.pos (M.p l.p (evalT M (fun n => evalT M ρ (σ n)) l.t))
+  rw [substT_eval]
+
+/-- **Soundness of the calculus.** -/
+theorem derives_sound (M : Str D) (S : List Clause) (hM : Model M S) (C : Clause) (d : Derives S C) :
+    ∀ ρ, ClT M ρ C := by
+  induction d with
+  | input m => exact hM _ m
+  | inst σ _ ih =>
+    intro ρ
+    obtain ⟨l, m, hl⟩ := ih (fun n => evalT M ρ (σ n))
+    exact ⟨substL σ l, (mem_mapC σ _ _).mpr ⟨l, m, rfl⟩, (litT_subst M ρ σ l).mpr hl⟩
+  | resolve p t _ _ _ _ ih1 ih2 =>
+    intro ρ
+    obtain ⟨l1, m1, h1⟩ := ih1 ρ
+    by_cases e1 : l1 = ⟨true, p, t⟩
+    · obtain ⟨l2, m2, h2⟩ := ih2 ρ
+      by_cases e2 : l2 = ⟨false, p, t⟩
+      · rw [e1] at h1
+        rw [e2] at h2
+        have a : holds true (M.p p (evalT M ρ t)) := h1
+        have b : holds false (M.p p (evalT M ρ t)) := h2
+        rw [holds] at a
+        rw [holds] at b
+        exact (b a).elim
+      · exact ⟨l2, List.mem_append_right _ ((mem_rmL _ _ _).mpr ⟨m2, e2⟩), h2⟩
+    · exact ⟨l1, List.mem_append_left _ ((mem_rmL _ _ _).mpr ⟨m1, e1⟩), h1⟩
+
+/-- A derivation of the empty clause: no model. -/
+theorem no_model (S : List Clause) (d : Derives S []) (M : Str D) : ¬ Model M S := by
+  intro hM
+  obtain ⟨l, m, _⟩ := derives_sound M S hM [] d (fun _ => M.c 0)
+  cases m
+
+/-! ## The prover -/
+
+def resWith (C1 C2 : Clause) (l1 : Lit) : Option (Nat → Term) → Option Clause
+  | some σ => some (rmL ⟨true, l1.p, substT σ l1.t⟩ (mapC σ C1) ++ rmL ⟨false, l1.p, substT σ l1.t⟩ (mapC σ C2))
+  | none => none
+
+/-- Resolve `l1 ∈ C1` (positive) against `l2 ∈ C2` (negative) through their mgu. -/
+def tryRes (C1 C2 : Clause) (l1 l2 : Lit) : Option Clause :=
+  if l1.pos = true ∧ l2.pos = false ∧ l1.p = l2.p then resWith C1 C2 l1 (unify 60 l1.t l2.t) else none
+
+theorem tryRes_ok (S : List Clause) (C1 C2 : Clause) (l1 l2 : Lit) (m1 : l1 ∈ C1) (m2 : l2 ∈ C2)
+    (d1 : Derives S C1) (d2 : Derives S C2) (R : Clause) (h : tryRes C1 C2 l1 l2 = some R) : Derives S R
+    unfolding tryRes := by
+  have h : (if l1.pos = true ∧ l2.pos = false ∧ l1.p = l2.p then resWith C1 C2 l1 (unify 60 l1.t l2.t) else none) = some R := h
+  by_cases c : l1.pos = true ∧ l2.pos = false ∧ l1.p = l2.p
+  · rw [if_pos c] at h
+    cases e : unify 60 l1.t l2.t with
+    | none => rw [e, resWith] at h; cases h
+    | some σ =>
+      rw [e, resWith] at h
+      cases h
+      have u := unify_sound 60 l1.t l2.t σ e
+      have k1 : (⟨true, l1.p, substT σ l1.t⟩ : Lit) ∈ mapC σ C1 := by
+        refine (mem_mapC σ _ C1).mpr ⟨l1, m1, ?_⟩
+        rw [substL_eq, c.1]
+      have k2 : (⟨false, l1.p, substT σ l1.t⟩ : Lit) ∈ mapC σ C2 := by
+        refine (mem_mapC σ _ C2).mpr ⟨l2, m2, ?_⟩
+        rw [substL_eq, c.2.1, c.2.2, u]
+      exact Derives.resolve _ _ (Derives.inst σ d1) (Derives.inst σ d2) k1 k2
+  · rw [if_neg c] at h; cases h
+
+def optCons : Option Clause → List Clause → List Clause
+  | some C, L => C :: L
+  | none, L => L
+
+theorem mem_optCons (o : Option Clause) (L : List Clause) (C : Clause) (h : C ∈ optCons o L) :
+    o = some C ∨ C ∈ L := by
+  cases o with
+  | none => rw [optCons] at h; exact Or.inr h
+  | some D =>
+    rw [optCons] at h
+    cases List.mem_cons.mp h with
+    | inl e => rw [e]; exact Or.inl rfl
+    | inr k => exact Or.inr k
+
+def resL2 (C1 C2 : Clause) (l1 : Lit) : List Lit → List Clause
+  | [] => []
+  | l2 :: L => optCons (tryRes C1 C2 l1 l2) (resL2 C1 C2 l1 L)
+
+def resL1 (C1 C2 : Clause) : List Lit → List Clause
+  | [] => []
+  | l1 :: L => resL2 C1 C2 l1 C2 ++ resL1 C1 C2 L
+
+abbrev AllD (S : List Clause) (L : List Clause) : Prop := ∀ C, C ∈ L → Derives S C
+
+theorem resL2_ok (S : List Clause) (C1 C2 : Clause) (l1 : Lit) (m1 : l1 ∈ C1) (d1 : Derives S C1)
+    (d2 : Derives S C2) : (L : List Lit) → (∀ l, l ∈ L → l ∈ C2) → AllD S (resL2 C1 C2 l1 L)
+  | [], _ => fun C m => by rw [resL2] at m; cases m
+  | l2 :: L, hL => by
+    intro C m
+    rw [resL2] at m
+    cases mem_optCons _ _ _ m with
+    | inl e => exact tryRes_ok S C1 C2 l1 l2 m1 (hL l2 (List.mem_cons_self l2 L)) d1 d2 C e
+    | inr k => exact resL2_ok S C1 C2 l1 m1 d1 d2 L (fun l ml => hL l (List.mem_cons_of_mem l2 ml)) C k
+
+theorem resL1_ok (S : List Clause) (C1 C2 : Clause) (d1 : Derives S C1) (d2 : Derives S C2) :
+    (L : List Lit) → (∀ l, l ∈ L → l ∈ C1) → AllD S (resL1 C1 C2 L)
+  | [], _ => fun C m => by rw [resL1] at m; cases m
+  | l1 :: L, hL => by
+    intro C m
+    rw [resL1] at m
+    cases List.mem_append.mp m with
+    | inl k => exact resL2_ok S C1 C2 l1 (hL l1 (List.mem_cons_self l1 L)) d1 d2 C2 (fun l ml => ml) C k
+    | inr k => exact resL1_ok S C1 C2 d1 d2 L (fun l ml => hL l (List.mem_cons_of_mem l1 ml)) C k
+
+def maxVT : Term → Nat
+  | .var n => n
+  | .const _ => 0
+  | .app1 _ t => maxVT t
+  | .app2 _ t u => maxVT t + maxVT u
+
+def maxVC : Clause → Nat
+  | [] => 0
+  | l :: C => maxVT l.t + maxVC C
+
+/-- Resolvents of two clauses, the second renamed apart from the first. -/
+def resolvents (C1 C2 : Clause) : List Clause :=
+  let C2' := mapC (fun n => .var (n + maxVC C1 + 1)) C2
+  resL1 C1 C2' C1 ++ resL1 C2' C1 C2'
+
+theorem resolvents_ok (S : List Clause) (C1 C2 : Clause) (d1 : Derives S C1) (d2 : Derives S C2) :
+    AllD S (resolvents C1 C2) unfolding resolvents := by
+  have d2' := Derives.inst (fun n => .var (n + maxVC C1 + 1)) d2
+  intro C m
+  cases List.mem_append.mp m with
+  | inl k => exact resL1_ok S _ _ d1 d2' C1 (fun l ml => ml) C k
+  | inr k => exact resL1_ok S _ _ d2' d1 _ (fun l ml => ml) C k
+
+def pairsB (C1 : Clause) : List Clause → List Clause
+  | [] => []
+  | C2 :: R => resolvents C1 C2 ++ pairsB C1 R
+
+def pairsA (T : List Clause) : List Clause → List Clause
+  | [] => []
+  | C1 :: R => pairsB C1 T ++ pairsA T R
+
+theorem pairsB_ok (S : List Clause) (C1 : Clause) (d1 : Derives S C1) :
+    (R : List Clause) → AllD S R → AllD S (pairsB C1 R)
+  | [], _ => fun C m => by rw [pairsB] at m; cases m
+  | C2 :: R, hR => by
+    intro C m
+    rw [pairsB] at m
+    cases List.mem_append.mp m with
+    | inl k => exact resolvents_ok S C1 C2 d1 (hR C2 (List.mem_cons_self C2 R)) C k
+    | inr k => exact pairsB_ok S C1 d1 R (fun D md => hR D (List.mem_cons_of_mem C2 md)) C k
+
+theorem pairsA_ok (S T : List Clause) (hT : AllD S T) : (R : List Clause) → AllD S R → AllD S (pairsA T R)
+  | [], _ => fun C m => by rw [pairsA] at m; cases m
+  | C1 :: R, hR => by
+    intro C m
+    rw [pairsA] at m
+    cases List.mem_append.mp m with
+    | inl k => exact pairsB_ok S C1 (hR C1 (List.mem_cons_self C1 R)) T hT C k
+    | inr k => exact pairsA_ok S T hT R (fun D md => hR D (List.mem_cons_of_mem C1 md)) C k
+
+def grow (T : List Clause) : List Clause := T ++ pairsA T T
+
+/-- `n` rounds of saturation. -/
+def saturate (S : List Clause) : Nat → List Clause
+  | 0 => S
+  | n + 1 => grow (saturate S n)
+
+theorem saturate_zero (S : List Clause) : saturate S 0 = S unfolding saturate := rfl
+theorem saturate_succ (S : List Clause) (n : Nat) : saturate S (n + 1) = grow (saturate S n) unfolding saturate := rfl
+theorem grow_eq (T : List Clause) : grow T = T ++ pairsA T T unfolding grow := rfl
+
+theorem sat_derives (S : List Clause) : (n : Nat) → AllD S (saturate S n)
+  | 0 => fun C m => by rw [saturate_zero] at m; exact Derives.input m
+  | n + 1 => by
+    intro C m
+    rw [saturate_succ, grow_eq] at m
+    have ih := sat_derives S n
+    cases List.mem_append.mp m with
+    | inl k => exact ih C k
+    | inr k => exact pairsA_ok S _ ih _ ih C k
+
+def isEmpty : Clause → Bool
+  | [] => true
+  | _ :: _ => false
+
+def hasEmpty : List Clause → Bool
+  | [] => false
+  | C :: R => if isEmpty C = true then true else hasEmpty R
+
+theorem hasEmpty_mem : (L : List Clause) → hasEmpty L = true → [] ∈ L
+  | [], h => by rw [hasEmpty] at h; cases h
+  | C :: R, h => by
+    rw [hasEmpty] at h
+    by_cases e : isEmpty C = true
+    · cases C with
+      | nil => exact List.mem_cons_self _ _
+      | cons _ _ => rw [isEmpty] at e; cases e
+    · rw [if_neg e] at h; exact List.mem_cons_of_mem C (hasEmpty_mem R h)
+
+/-- **The prover**: `true` means a refutation was found within `n` rounds. -/
+def refute (S : List Clause) (n : Nat) : Bool := hasEmpty (saturate S n)
+
+/-- **Soundness of the prover.** -/
+theorem refute_sound (S : List Clause) (n : Nat) (h : refute S n = true) (M : Str D) : ¬ Model M S unfolding refute :=
+  no_model S (sat_derives S n [] (hasEmpty_mem _ h)) M
+
+end FORes
+end Leecs

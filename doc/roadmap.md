@@ -58,6 +58,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.25 | 前綴碼與 Huffman 編碼：前綴無歧義、解碼∘編碼＝恆等、Huffman 樹恰含所有符號 | ✅ |
 | v0.26 | 驗證過的編譯器：運算式（含 let）→ 堆疊機，`compile_correct`；常數折疊保持語意 | ✅ |
 | v0.27 | IMP 與 Hoare 邏輯：大步語意、確定性、直譯器健全、Hoare 規則健全、乘法迴圈的推導 | ✅ |
+| v0.28 | Hoare 邏輯的相對完備性：最弱前置條件 `wp` 可推導，`der_iff_valid` | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -349,7 +350,7 @@ Ackermann 編碼的 HF 模型（`x ∈ y` ⟺ `y` 的第 `x` 位元為 1）：**
 `Compiler.Hoare`：IMP（賦值、循序、`if`、`while`），大步語意 `Exec`、**`exec_det`**（確定性）、燃料直譯器
 `run` 與 `run_sound`；Hoare 規則（skip、賦值、循序、條件、帶不變式的 while、推論）推導 `Der`，**`hoare_sound`**
 （可推導的三元組皆有效，部分正確性）；範例 **`mult_correct`**／`mult_valid`（重複加法的乘法迴圈）。
-待做：Hoare 邏輯的相對完備性（最弱前置條件）、全正確性。
+**v0.28**：最弱（寬鬆）前置條件 `wp`，`wp_der`（`wp c Q` 可推導）、**`hoare_complete`**（有效即可推導；斷言為任意狀態述詞，故 `wp` 恆可表達）、`der_iff_valid`。待做：全正確性（以良基測度證終止）。
 
 ## 驗證過的編譯器（v0.26 已完成）
 

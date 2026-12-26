@@ -7,6 +7,8 @@ states `Nat → Nat`, with big-step semantics `Exec c s t`.
 - **`hoare_sound`**: every triple derivable with the Hoare rules (skip,
   assignment, sequence, conditional, while with an invariant, consequence)
   is valid: from a state satisfying `P`, every terminating run ends in `Q`;
+- **`hoare_complete`**: every valid triple is derivable, through the weakest
+  precondition `wp` (relative completeness, `der_iff_valid`);
 - `mult_correct`: a derivation for a multiplication loop. -/
 import Std.Arith
 
@@ -203,6 +205,35 @@ theorem hoare_sound (P : Assn) (c : Com) (Q : Assn) (d : Der P c Q) : Valid P c 
     | ifF hb h1 => exact ih2 _ _ ⟨hp, hb⟩ h1
   | while _ ih => intro s t hp h; exact while_sound _ _ _ ih _ s t h rfl hp
   | conseq hpre _ hpost ih => intro s t hp h; exact hpost t (ih s t (hpre s hp) h)
+
+/-! ## Completeness -/
+
+/-- The weakest (liberal) precondition: every terminating run ends in `Q`. -/
+abbrev wp (c : Com) (Q : Assn) : Assn := fun s => ∀ t, Exec c s t → Q t
+
+/-- The weakest precondition is derivable. -/
+theorem wp_der : (c : Com) → (Q : Assn) → Der (wp c Q) c Q
+  | .skip, Q => Der.conseq (fun s h => h s (Exec.skip s)) (Der.skip Q) (fun _ h => h)
+  | .assign x a, Q => Der.conseq (fun s h => h _ (Exec.assign x a s)) (Der.assign Q x a) (fun _ h => h)
+  | .seq c d, Q =>
+    Der.conseq (fun s h t hc u hd => h u (Exec.seq hc hd)) (Der.seq (wp_der c (wp d Q)) (wp_der d Q)) (fun _ h => h)
+  | .ifte b c d, Q =>
+    Der.ifte (Der.conseq (fun s h t hc => h.1 t (Exec.ifT h.2 hc)) (wp_der c Q) (fun _ h => h))
+      (Der.conseq (fun s h t hd => h.1 t (Exec.ifF h.2 hd)) (wp_der d Q) (fun _ h => h))
+  | .while b c, Q =>
+    Der.conseq (fun _ h => h)
+      (Der.while (Der.conseq (fun s h t hc u hw => h.1 u (Exec.whileT h.2 hc hw)) (wp_der c (wp (.while b c) Q))
+        (fun _ h => h)))
+      (fun s h => h.1 s (Exec.whileF h.2))
+
+/-- **Relative completeness**: every valid triple is derivable (assertions are
+arbitrary predicates on states, so the weakest precondition is always expressible). -/
+theorem hoare_complete (P : Assn) (c : Com) (Q : Assn) (v : Valid P c Q) : Der P c Q :=
+  Der.conseq (fun s hp t h => v s t hp h) (wp_der c Q) (fun _ h => h)
+
+/-- Derivability and validity coincide. -/
+theorem der_iff_valid (P : Assn) (c : Com) (Q : Assn) : Der P c Q ↔ Valid P c Q :=
+  ⟨hoare_sound P c Q, hoare_complete P c Q⟩
 
 /-! ## Example: multiplication by repeated addition
 

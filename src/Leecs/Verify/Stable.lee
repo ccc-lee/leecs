@@ -1,0 +1,132 @@
+/-! # Monotone iterations on a finite set stabilize
+
+`Z 0, Z 1, …` are Boolean predicates on the states `0, …, n-1`, each
+contained in the next. Counting the members shows the chain stops growing
+within `n` steps (`stable_inc`). Used by the CTL model checker for the
+least and greatest fixpoints. -/
+import Std.Arith
+import Std.ListLemmas
+
+namespace Leecs
+namespace Stable
+
+/-- Number of members of `l` where `Z` holds. -/
+def cnt (Z : Nat → Bool) : List Nat → Nat
+  | [] => 0
+  | a :: l => (if Z a = true then 1 else 0) + cnt Z l
+
+theorem cnt_nil (Z : Nat → Bool) : cnt Z [] = 0 := by rw [cnt]
+
+theorem cnt_cons (Z : Nat → Bool) (a : Nat) (l : List Nat) : cnt Z (a :: l) = (if Z a = true then 1 else 0) + cnt Z l := by
+  rw [cnt]
+
+theorem cnt_le_len (Z : Nat → Bool) : (l : List Nat) → cnt Z l ≤ l.length
+  | [] => by rw [cnt_nil]; omega
+  | a :: l => by
+    rw [cnt_cons, List.length_cons]
+    have := cnt_le_len Z l
+    by_cases h : Z a = true
+    · rw [if_pos h]; omega
+    · rw [if_neg h]; omega
+
+theorem cnt_mono (Z Z' : Nat → Bool) : (l : List Nat) → (∀ x, x ∈ l → Z x = true → Z' x = true) →
+    cnt Z l ≤ cnt Z' l
+  | [] => fun _ => by rw [cnt_nil, cnt_nil]; omega
+  | a :: l => fun h => by
+    rw [cnt_cons, cnt_cons]
+    have ih := cnt_mono Z Z' l (fun x m => h x (List.mem_cons_of_mem _ m))
+    by_cases za : Z a = true
+    · rw [if_pos za, if_pos (h a (List.mem_cons_self _ _) za)]; omega
+    · rw [if_neg za]
+      by_cases z'a : Z' a = true
+      · rw [if_pos z'a]; omega
+      · rw [if_neg z'a]; omega
+
+theorem cnt_eq (Z Z' : Nat → Bool) : (l : List Nat) → (∀ x, x ∈ l → Z x = true → Z' x = true) →
+    cnt Z' l = cnt Z l → ∀ x, x ∈ l → Z' x = Z x
+  | [], _, _, x, m => False.elim ((List.mem_nil_iff x).mp m)
+  | a :: l, h, e, x, m => by
+    rw [cnt_cons, cnt_cons] at e
+    have le := cnt_mono Z Z' l (fun x m => h x (List.mem_cons_of_mem _ m))
+    have h' : ∀ x, x ∈ l → Z x = true → Z' x = true := fun x m => h x (List.mem_cons_of_mem _ m)
+    have both : (Z' a = Z a) ∧ cnt Z' l = cnt Z l := by
+      by_cases za : Z a = true
+      · have z'a := h a (List.mem_cons_self _ _) za
+        rw [if_pos za, if_pos z'a] at e
+        exact ⟨by rw [za, z'a], by omega⟩
+      · rw [if_neg za] at e
+        by_cases z'a : Z' a = true
+        · rw [if_pos z'a] at e; omega
+        · rw [if_neg z'a] at e
+          refine ⟨?_, by omega⟩
+          cases e1 : Z a with
+          | true => exact (za e1).elim
+          | false =>
+            cases e2 : Z' a with
+            | true => exact (z'a e2).elim
+            | false => rfl
+    cases List.mem_cons.mp m with
+    | inl ex => rw [ex]; exact both.1
+    | inr k => exact cnt_eq Z Z' l h' both.2 x k
+
+/-- Two predicates agree on `0, …, n-1`. -/
+abbrev EqOn (n : Nat) (Z Z' : Nat → Bool) : Prop := ∀ s, s < n → Z s = Z' s
+
+/-- Either the next step adds nothing on `0, …, n-1`, or the count grows. -/
+theorem grow_or_stop (n : Nat) (Z Z' : Nat → Bool) (h : ∀ s, s < n → Z s = true → Z' s = true) :
+    EqOn n Z' Z ∨ cnt Z (List.range n) + 1 ≤ cnt Z' (List.range n) unfolding EqOn := by
+  have le := cnt_mono Z Z' (List.range n) (fun x m => h x (List.mem_range.mp m))
+  by_cases e : cnt Z' (List.range n) = cnt Z (List.range n)
+  · exact Or.inl (fun s hs => cnt_eq Z Z' (List.range n) (fun x m => h x (List.mem_range.mp m)) e s
+      (List.mem_range.mpr hs))
+  · exact Or.inr (by omega)
+
+theorem cnt_range_le (Z : Nat → Bool) (n : Nat) : cnt Z (List.range n) ≤ n := by
+  have := cnt_le_len Z (List.range n)
+  rw [List.length_range] at this
+  exact this
+
+/-- **Stabilization**: an increasing chain whose next step depends only on
+the current one on `0, …, n-1` is constant from step `n` on. -/
+theorem stable_inc (n : Nat) (Z : Nat → Nat → Bool)
+    (inc : ∀ k s, s < n → Z k s = true → Z (k + 1) s = true)
+    (step : ∀ k j, EqOn n (Z k) (Z j) → EqOn n (Z (k + 1)) (Z (j + 1))) :
+    ∀ j, n ≤ j → EqOn n (Z j) (Z n) unfolding EqOn := by
+  have chain : ∀ m, m ≤ cnt (Z m) (List.range n) ∨ ∃ k, k < m ∧ EqOn n (Z (k + 1)) (Z k) := by
+    intro m
+    induction m with
+    | zero => exact Or.inl (Nat.zero_le _)
+    | succ m ih =>
+      cases ih with
+      | inr k =>
+        obtain ⟨k, hk, e⟩ := k
+        exact Or.inr ⟨k, by omega, e⟩
+      | inl c =>
+        cases grow_or_stop n (Z m) (Z (m + 1)) (inc m) with
+        | inl e => exact Or.inr ⟨m, by omega, e⟩
+        | inr g => exact Or.inl (by omega)
+  have stops : ∃ k, k ≤ n ∧ EqOn n (Z (k + 1)) (Z k) := by
+    cases chain (n + 1) with
+    | inl c => have := cnt_range_le (Z (n + 1)) n; omega
+    | inr k =>
+      obtain ⟨k, hk, e⟩ := k
+      exact ⟨k, by omega, e⟩
+  obtain ⟨k, hk, ek⟩ := stops
+  have after : ∀ i, EqOn n (Z (k + i)) (Z k) := by
+    intro i
+    induction i with
+    | zero => exact fun s _ => rfl
+    | succ i ih =>
+      intro s hs
+      have e1 := step (k + i) k ih s hs
+      rw [e1]
+      exact ek s hs
+  intro j hj s hs
+  have a := after (j - k) s hs
+  have b := after (n - k) s hs
+  rw [show k + (j - k) = j by omega] at a
+  rw [show k + (n - k) = n by omega] at b
+  rw [a, b]
+
+end Stable
+end Leecs

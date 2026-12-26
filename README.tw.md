@@ -43,6 +43,7 @@ lee test         # 執行 tests/
 | `Leecs.Algo.BellmanFord` | 以表格記憶化的 Bellman–Ford | k 輪後：至多 k 條邊的最輕路徑 |
 | `Leecs.Parsing.CYK` | CNF 文法的 CYK 識別器 | 識別器 ⟺ 推導 |
 | `Leecs.Parsing.Expr` | 有優先順序的印出器與遞迴下降剖析器 | parse ∘ print = id |
+| `Leecs.Verify.CTL` | 有限 Kripke 結構上的 CTL 模型檢查 | 檢查器 ⟺ 路徑語意（EU 最小、EG 最大不動點） |
 | `Leecs.Grammar.CFG` | 上下文無關文法、推導樹語意 | `S → aSb \| ε` 恰好產生 aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | 無限制文法、喬姆斯基層級、BFS 產生器 | 算出的改寫都是推導步；產生的字都在語言中 |
 | `Leecs.Grammar.Examples` | aⁿbᵐ、aⁿbⁿ、回文、括號、aⁿbⁿcⁿ、a^(2^k) | 短字上文法 = 辨識器（測試） |

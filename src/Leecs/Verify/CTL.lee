@@ -1,0 +1,490 @@
+/-! # CTL model checking
+
+A finite Kripke structure has states `0, …, n-1`, a total successor relation
+and atomic labels. CTL formulas are built from atoms, `¬`, `∧`, `EX`, `E[a U b]`
+and `EG`; `Holds` is their meaning over infinite paths. The checker `sat`
+computes each subformula as a table over the states; `E[a U b]` is the least
+fixpoint and `EG a` the greatest, both reached within `n` rounds
+(`Leecs.Stable.stable_inc`).
+
+**`sat_iff`**: for every state, `sat K f s = true ↔ Holds K f s`.
+`AX`, `AF`, `AG`, `EF`, `A[a U b]` are the usual abbreviations. -/
+import Std.Arith
+import Std.ListLemmas
+import Leecs.Prelude
+import Leecs.Verify.Stable
+
+namespace Leecs
+namespace CTL
+
+open Leecs.Stable
+
+structure KS where
+  n : Nat
+  succ : Nat → List Nat
+  label : Nat → Nat → Bool
+  closed : ∀ s t, s < n → t ∈ succ s → t < n
+  total : ∀ s, s < n → ∃ t, t ∈ succ s
+
+inductive Fm where
+  | atom (p : Nat)
+  | neg (a : Fm)
+  | conj (a b : Fm)
+  | ex (a : Fm)
+  | eu (a b : Fm)
+  | eg (a : Fm)
+
+open Fm
+
+variable (K : KS)
+
+abbrev Path (π : Nat → Nat) : Prop := ∀ i, π (i + 1) ∈ K.succ (π i)
+
+def Holds : Fm → Nat → Prop
+  | atom p, s => K.label p s = true
+  | neg a, s => ¬ Holds a s
+  | conj a b, s => Holds a s ∧ Holds b s
+  | ex a, s => ∃ t, t ∈ K.succ s ∧ Holds a t
+  | eu a b, s => ∃ π k, Path K π ∧ π 0 = s ∧ Holds b (π k) ∧ ∀ i, i < k → Holds a (π i)
+  | eg a, s => ∃ π, Path K π ∧ π 0 = s ∧ ∀ i, Holds a (π i)
+
+/-! ## Paths -/
+
+def prepend (s : Nat) (π : Nat → Nat) (i : Nat) : Nat :=
+  match i with
+  | 0 => s
+  | i + 1 => π i
+
+theorem prepend_zero (s : Nat) (π : Nat → Nat) : prepend s π 0 = s unfolding prepend := rfl
+theorem prepend_succ (s : Nat) (π : Nat → Nat) (i : Nat) : prepend s π (i + 1) = π i unfolding prepend := rfl
+
+theorem path_prepend {s : Nat} {π : Nat → Nat} (h : Path K π) (e : π 0 ∈ K.succ s) : Path K (prepend s π)
+    unfolding Path := by
+  intro i
+  cases i with
+  | zero => rw [prepend_succ, prepend_zero]; exact e
+  | succ i => rw [prepend_succ, prepend_succ]; exact h i
+
+theorem path_shift {π : Nat → Nat} (h : Path K π) : Path K (fun i => π (i + 1)) unfolding Path := fun i => h (i + 1)
+
+theorem path_in {π : Nat → Nat} (h : Path K π) (h0 : π 0 < K.n) : ∀ i, π i < K.n := by
+  intro i
+  induction i with
+  | zero => exact h0
+  | succ i ih => exact K.closed _ _ ih (h i)
+
+def findB (Z : Nat → Bool) : List Nat → Option Nat
+  | [] => none
+  | x :: l => if Z x = true then some x else findB Z l
+
+theorem findB_some (Z : Nat → Bool) : (l : List Nat) → (∃ u, u ∈ l ∧ Z u = true) →
+    ∃ u, findB Z l = some u ∧ u ∈ l ∧ Z u = true
+  | [], ⟨u, m, _⟩ => False.elim ((List.mem_nil_iff u).mp m)
+  | x :: l, ⟨u, m, hu⟩ => by
+    rw [findB]
+    by_cases hx : Z x = true
+    · rw [if_pos hx]; exact ⟨x, rfl, List.mem_cons_self _ _, hx⟩
+    · rw [if_neg hx]
+      cases List.mem_cons.mp m with
+      | inl e => rw [e] at hu; exact (hx hu).elim
+      | inr k =>
+        obtain ⟨v, h1, h2, h3⟩ := findB_some Z l ⟨u, k, hu⟩
+        exact ⟨v, h1, List.mem_cons_of_mem _ h2, h3⟩
+
+def orSelf : Option Nat → Nat → Nat
+  | some u, _ => u
+  | none, t => t
+
+/-- A successor where `Z` holds, if there is one. -/
+def pick (Z : Nat → Bool) (t : Nat) : Nat := orSelf (findB Z (K.succ t)) t
+
+theorem pick_spec (Z : Nat → Bool) (t : Nat) (h : ∃ u, u ∈ K.succ t ∧ Z u = true) :
+    pick K Z t ∈ K.succ t ∧ Z (pick K Z t) = true := by
+  obtain ⟨u, e, m, hu⟩ := findB_some Z _ h
+  have pe : pick K Z t = orSelf (findB Z (K.succ t)) t := by unfold pick; rfl
+  rw [pe, e, orSelf]
+  exact ⟨m, hu⟩
+
+def itr (f : Nat → Nat) (s : Nat) : Nat → Nat
+  | 0 => s
+  | i + 1 => f (itr f s i)
+
+theorem itr_zero (f : Nat → Nat) (s : Nat) : itr f s 0 = s := by rw [itr]
+theorem itr_succ (f : Nat → Nat) (s i : Nat) : itr f s (i + 1) = f (itr f s i) := by rw [itr]
+
+/-- Follow `pick Z` forever while staying where `Z` holds. -/
+theorem keep (Z : Nat → Bool) (s : Nat) (inv : ∀ t, t < K.n → Z t = true → ∃ u, u ∈ K.succ t ∧ Z u = true)
+    (hs : s < K.n) (zs : Z s = true) :
+    Path K (itr (pick K Z) s) ∧ itr (pick K Z) s 0 = s ∧ ∀ i, itr (pick K Z) s i < K.n ∧ Z (itr (pick K Z) s i) = true := by
+  have all : ∀ i, itr (pick K Z) s i < K.n ∧ Z (itr (pick K Z) s i) = true := by
+    intro i
+    induction i with
+    | zero => rw [itr_zero]; exact ⟨hs, zs⟩
+    | succ i ih =>
+      rw [itr_succ]
+      have p := pick_spec K Z _ (inv _ ih.1 ih.2)
+      exact ⟨K.closed _ _ ih.1 p.1, p.2⟩
+  refine ⟨fun i => ?_, itr_zero _ _, all⟩
+  rw [itr_succ]
+  exact (pick_spec K Z _ (inv _ (all i).1 (all i).2)).1
+
+/-- Every state starts an infinite path. -/
+theorem some_path (s : Nat) (hs : s < K.n) : ∃ π, Path K π ∧ π 0 = s := by
+  have k := keep K (fun _ => true) s (fun t ht _ => by
+    obtain ⟨u, m⟩ := K.total t ht
+    exact ⟨u, m, rfl⟩) hs rfl
+  exact ⟨_, k.1, k.2.1⟩
+
+/-! ## Tables -/
+
+def tab (Z : Nat → Bool) : Nat → Nat → List Bool
+  | _, 0 => []
+  | k, m + 1 => Z k :: tab Z (k + 1) m
+
+def nth : List Bool → Nat → Bool
+  | [], _ => false
+  | x :: _, 0 => x
+  | _ :: l, i + 1 => nth l i
+
+theorem nth_tab (Z : Nat → Bool) : (m k i : Nat) → nth (tab Z k m) i = (if i < m then Z (k + i) else false)
+  | 0, k, i => by rw [tab, nth, if_neg (by omega)]
+  | m + 1, k, 0 => by rw [tab, nth, if_pos (by omega), Nat.add_zero]
+  | m + 1, k, i + 1 => by
+    rw [tab, nth, nth_tab Z m (k + 1) i]
+    by_cases c : i < m
+    · rw [if_pos c, if_pos (by omega), show k + 1 + i = k + (i + 1) by omega]
+    · rw [if_neg c, if_neg (by omega)]
+
+/-- Store a predicate on the states. -/
+def memo (Z : Nat → Bool) : Nat → Bool :=
+  let T := tab Z 0 K.n
+  fun s => nth T s
+
+theorem memo_eq (Z : Nat → Bool) (s : Nat) : memo K Z s = if s < K.n then Z s else false unfolding memo := by
+  show nth (tab Z 0 K.n) s = _
+  rw [nth_tab, Nat.zero_add]
+
+theorem memo_in (Z : Nat → Bool) (s : Nat) (h : s < K.n) : memo K Z s = Z s := by rw [memo_eq, if_pos h]
+theorem memo_out (Z : Nat → Bool) (s : Nat) (h : ¬ s < K.n) : memo K Z s = false := by rw [memo_eq, if_neg h]
+
+/-! ## The checker -/
+
+def exB (Z : Nat → Bool) (s : Nat) : Bool := (K.succ s).any Z
+
+theorem exB_iff (Z : Nat → Bool) (s : Nat) : exB K Z s = true ↔ ∃ t, t ∈ K.succ s ∧ Z t = true unfolding exB :=
+  any_iff _
+
+theorem exB_congr (Z Z' : Nat → Bool) (s : Nat) (hs : s < K.n) (h : EqOn K.n Z Z') : exB K Z s = exB K Z' s
+    unfolding EqOn := by
+  cases e : exB K Z' s with
+  | true =>
+    obtain ⟨t, m, ht⟩ := (exB_iff K Z' s).mp e
+    exact (exB_iff K Z s).mpr ⟨t, m, by rw [h t (K.closed s t hs m)]; exact ht⟩
+  | false =>
+    cases e2 : exB K Z s with
+    | false => rfl
+    | true =>
+      obtain ⟨t, m, ht⟩ := (exB_iff K Z s).mp e2
+      have : exB K Z' s = true := (exB_iff K Z' s).mpr ⟨t, m, by rw [← h t (K.closed s t hs m)]; exact ht⟩
+      rw [e] at this
+      exact this.symm
+
+/-- One round of `E[a U b]`; `Z` is passed in so it is computed once. -/
+def euStep (A B Z : Nat → Bool) : Nat → Bool := memo K (fun s => B s || (A s && exB K Z s))
+
+def egStep (A Z : Nat → Bool) : Nat → Bool := memo K (fun s => A s && exB K Z s)
+
+def euIt (A B : Nat → Bool) : Nat → Nat → Bool
+  | 0 => memo K B
+  | k + 1 => euStep K A B (euIt A B k)
+
+def egIt (A : Nat → Bool) : Nat → Nat → Bool
+  | 0 => memo K A
+  | k + 1 => egStep K A (egIt A k)
+
+theorem euIt_zero (A B : Nat → Bool) : euIt K A B 0 = memo K B := by rw [euIt]
+theorem euIt_succ (A B : Nat → Bool) (k : Nat) :
+    euIt K A B (k + 1) = memo K (fun s => B s || (A s && exB K (euIt K A B k) s)) unfolding euIt euStep := rfl
+theorem egIt_zero (A : Nat → Bool) : egIt K A 0 = memo K A := by rw [egIt]
+theorem egIt_succ (A : Nat → Bool) (k : Nat) :
+    egIt K A (k + 1) = memo K (fun s => A s && exB K (egIt K A k) s) unfolding egIt egStep := rfl
+
+def negS (Z : Nat → Bool) : Nat → Bool := memo K (fun s => !Z s)
+def andS (Z Z' : Nat → Bool) : Nat → Bool := memo K (fun s => Z s && Z' s)
+
+/-- The checker: each subformula becomes a table over the states. -/
+def sat : Fm → Nat → Bool
+  | atom p => memo K (K.label p)
+  | neg a => negS K (sat a)
+  | conj a b => andS K (sat a) (sat b)
+  | ex a => memo K (exB K (sat a))
+  | eu a b => euIt K (sat a) (sat b) K.n
+  | eg a => egIt K (sat a) K.n
+
+theorem sat_atom (p : Nat) : sat K (atom p) = memo K (K.label p) unfolding sat := rfl
+theorem sat_neg (a : Fm) : sat K (neg a) = memo K (fun s => !sat K a s) unfolding sat negS := rfl
+theorem sat_conj (a b : Fm) : sat K (conj a b) = memo K (fun s => sat K a s && sat K b s) unfolding sat andS := rfl
+theorem sat_ex (a : Fm) : sat K (ex a) = memo K (exB K (sat K a)) unfolding sat := rfl
+theorem sat_eu (a b : Fm) : sat K (eu a b) = euIt K (sat K a) (sat K b) K.n unfolding sat := rfl
+theorem sat_eg (a : Fm) : sat K (eg a) = egIt K (sat K a) K.n unfolding sat := rfl
+
+theorem or_t (x y : Bool) : (x || y) = true ↔ (x = true ∨ y = true) := by
+  cases x with
+  | true => exact ⟨fun _ => Or.inl rfl, fun _ => rfl⟩
+  | false =>
+    show y = true ↔ _
+    exact ⟨Or.inr, fun h => h.elim (fun e => (Bool.false_ne_true e).elim) id⟩
+theorem and_t (x y : Bool) : (x && y) = true ↔ (x = true ∧ y = true) := by
+  cases x with
+  | true =>
+    show y = true ↔ _
+    exact ⟨fun h => ⟨rfl, h⟩, fun h => h.2⟩
+  | false =>
+    show false = true ↔ _
+    exact ⟨fun e => (Bool.false_ne_true e).elim, fun h => h.1⟩
+theorem not_t (x : Bool) : (!x) = true ↔ ¬ x = true := by
+  cases x with
+  | true =>
+    show false = true ↔ _
+    exact ⟨fun e => (Bool.false_ne_true e).elim, fun n => (n rfl).elim⟩
+  | false =>
+    show true = true ↔ _
+    exact ⟨fun _ => Bool.false_ne_true, fun _ => rfl⟩
+
+/-! ## Correctness of the fixpoints -/
+
+
+/-- `k` rounds of `E[a U b]`: a `b`-state within `k` steps along `a`-states. -/
+theorem eu_spec (A B : Nat → Bool) (PA PB : Nat → Prop)
+    (hA : ∀ s, s < K.n → (A s = true ↔ PA s)) (hB : ∀ s, s < K.n → (B s = true ↔ PB s)) : ∀ k s, s < K.n → (euIt K A B k s = true ↔
+    ∃ π j, Path K π ∧ π 0 = s ∧ j ≤ k ∧ PB (π j) ∧ ∀ i, i < j → PA (π i)) := by
+  intro k
+  induction k with
+  | zero =>
+    intro s hs
+    rw [euIt_zero, memo_in _ _ s hs]
+    constructor
+    · intro hb
+      obtain ⟨π, p, e⟩ := some_path K s hs
+      exact ⟨π, 0, p, e, Nat.le_refl _, by rw [e]; exact (hB s hs).mp hb, fun i hi => by omega⟩
+    · intro ⟨π, j, _, e, hj, pb, _⟩
+      have j0 : j = 0 := by omega
+      rw [j0, e] at pb
+      exact (hB s hs).mpr pb
+  | succ k ih =>
+    intro s hs
+    rw [euIt_succ, memo_in _ _ s hs]
+    show (B s || (A s && exB K (euIt K A B k) s)) = true ↔ _
+    constructor
+    · intro h0
+      cases (or_t _ _).mp h0 with
+      | inl hb =>
+        obtain ⟨π, p, e⟩ := some_path K s hs
+        exact ⟨π, 0, p, e, Nat.zero_le _, by rw [e]; exact (hB s hs).mp hb, fun i hi => by omega⟩
+      | inr h2 =>
+        obtain ⟨ha, hx⟩ := (and_t _ _).mp h2
+        obtain ⟨t, m, ht⟩ := (exB_iff K _ s).mp hx
+        obtain ⟨π, j, p, e, hj, pb, pa⟩ := (ih t (K.closed s t hs m)).mp ht
+        refine ⟨prepend s π, j + 1, path_prepend K p (by rw [e]; exact m), prepend_zero s π, by omega,
+          by rw [prepend_succ]; exact pb, fun i hi => ?_⟩
+        cases i with
+        | zero => rw [prepend_zero]; exact (hA s hs).mp ha
+        | succ i => rw [prepend_succ]; exact pa i (by omega)
+    · intro ⟨π, j, p, e, hj, pb, pa⟩
+      cases j with
+      | zero =>
+        rw [e] at pb
+        exact (or_t _ _).mpr (Or.inl ((hB s hs).mpr pb))
+      | succ j =>
+        have m : π 1 ∈ K.succ s := by rw [← e]; exact p 0
+        have t_lt := K.closed s _ hs m
+        refine (or_t _ _).mpr (Or.inr ((and_t _ _).mpr ⟨(hA s hs).mpr (by rw [← e]; exact pa 0 (by omega)),
+          (exB_iff K _ s).mpr ⟨π 1, m, ?_⟩⟩))
+        exact (ih (π 1) t_lt).mpr ⟨fun i => π (i + 1), j, path_shift K p, rfl, by omega, pb,
+          fun i hi => pa (i + 1) (by omega)⟩
+
+theorem eu_stable (A B : Nat → Bool) (PA PB : Nat → Prop)
+    (hA : ∀ s, s < K.n → (A s = true ↔ PA s)) (hB : ∀ s, s < K.n → (B s = true ↔ PB s)) : ∀ j, K.n ≤ j → EqOn K.n (euIt K A B j) (euIt K A B K.n) := by
+  apply stable_inc K.n (fun k => euIt K A B k)
+  · intro k s hs h
+    obtain ⟨π, j, p, e, hj, pb, pa⟩ := (eu_spec K A B PA PB hA hB k s hs).mp h
+    exact (eu_spec K A B PA PB hA hB (k + 1) s hs).mpr ⟨π, j, p, e, by omega, pb, pa⟩
+  · intro k j h s hs
+    have e := exB_congr K _ _ s hs h
+    show euIt K A B (k + 1) s = euIt K A B (j + 1) s
+    rw [euIt_succ, euIt_succ, memo_in _ _ s hs, memo_in _ _ s hs]
+    show (B s || (A s && exB K (euIt K A B k) s)) = (B s || (A s && exB K (euIt K A B j) s))
+    rw [e]
+
+/-- **`E[a U b]` is computed exactly.** -/
+theorem eu_correct (A B : Nat → Bool) (PA PB : Nat → Prop)
+    (hA : ∀ s, s < K.n → (A s = true ↔ PA s)) (hB : ∀ s, s < K.n → (B s = true ↔ PB s)) (s : Nat) (hs : s < K.n) : euIt K A B K.n s = true ↔
+    ∃ π k, Path K π ∧ π 0 = s ∧ PB (π k) ∧ ∀ i, i < k → PA (π i) := by
+  constructor
+  · intro h
+    obtain ⟨π, j, p, e, _, pb, pa⟩ := (eu_spec K A B PA PB hA hB K.n s hs).mp h
+    exact ⟨π, j, p, e, pb, pa⟩
+  · intro ⟨π, k, p, e, pb, pa⟩
+    by_cases c : k ≤ K.n
+    · exact (eu_spec K A B PA PB hA hB K.n s hs).mpr ⟨π, k, p, e, c, pb, pa⟩
+    · have hk := (eu_spec K A B PA PB hA hB k s hs).mpr ⟨π, k, p, e, Nat.le_refl _, pb, pa⟩
+      rw [eu_stable K A B PA PB hA hB k (by omega) s hs] at hk
+      exact hk
+
+/-- `k` rounds of `EG a`: a path whose first `k+1` states satisfy `a`. -/
+theorem eg_spec (A : Nat → Bool) (PA : Nat → Prop) (hA : ∀ s, s < K.n → (A s = true ↔ PA s)) : ∀ k s, s < K.n → (egIt K A k s = true ↔ ∃ π, Path K π ∧ π 0 = s ∧ ∀ i, i ≤ k → PA (π i)) := by
+  intro k
+  induction k with
+  | zero =>
+    intro s hs
+    rw [egIt_zero, memo_in _ _ s hs]
+    constructor
+    · intro ha
+      obtain ⟨π, p, e⟩ := some_path K s hs
+      exact ⟨π, p, e, fun i hi => by rw [show i = 0 by omega, e]; exact (hA s hs).mp ha⟩
+    · intro ⟨π, _, e, pa⟩
+      have := pa 0 (Nat.le_refl _)
+      rw [e] at this
+      exact (hA s hs).mpr this
+  | succ k ih =>
+    intro s hs
+    rw [egIt_succ, memo_in _ _ s hs]
+    show (A s && exB K (egIt K A k) s) = true ↔ _
+    constructor
+    · intro h0
+      obtain ⟨ha, hx⟩ := (and_t _ _).mp h0
+      obtain ⟨t, m, ht⟩ := (exB_iff K _ s).mp hx
+      obtain ⟨π, p, e, pa⟩ := (ih t (K.closed s t hs m)).mp ht
+      refine ⟨prepend s π, path_prepend K p (by rw [e]; exact m), prepend_zero s π, fun i hi => ?_⟩
+      cases i with
+      | zero => rw [prepend_zero]; exact (hA s hs).mp ha
+      | succ i => rw [prepend_succ]; exact pa i (by omega)
+    · intro ⟨π, p, e, pa⟩
+      have m : π 1 ∈ K.succ s := by rw [← e]; exact p 0
+      refine (and_t _ _).mpr ⟨(hA s hs).mpr (by rw [← e]; exact pa 0 (Nat.zero_le _)), (exB_iff K _ s).mpr ⟨π 1, m, ?_⟩⟩
+      exact (ih (π 1) (K.closed s _ hs m)).mpr ⟨fun i => π (i + 1), path_shift K p, rfl, fun i hi => pa (i + 1) (by omega)⟩
+
+theorem bnot_inj (x y : Bool) (h : (!x) = (!y)) : x = y := by
+  cases x <;> cases y
+  · rfl
+  · exact h.symm
+  · exact h.symm
+  · rfl
+
+theorem eg_stable (A : Nat → Bool) (PA : Nat → Prop) (hA : ∀ s, s < K.n → (A s = true ↔ PA s)) : ∀ j, K.n ≤ j → EqOn K.n (egIt K A j) (egIt K A K.n) := by
+  have st := stable_inc K.n (fun k s => !egIt K A k s) (fun k s hs h => by
+      apply (not_t _).mpr
+      intro y
+      obtain ⟨π, p, e, pa⟩ := (eg_spec K A PA hA (k + 1) s hs).mp y
+      have : egIt K A k s = true := (eg_spec K A PA hA k s hs).mpr ⟨π, p, e, fun i hi => pa i (by omega)⟩
+      exact (not_t _).mp h this)
+    (fun k j h s hs => by
+      have h' : EqOn K.n (egIt K A k) (egIt K A j) := fun t ht => bnot_inj _ _ (h t ht)
+      have e := exB_congr K _ _ s hs h'
+      show (!egIt K A (k + 1) s) = (!egIt K A (j + 1) s)
+      rw [egIt_succ, egIt_succ, memo_in _ _ s hs, memo_in _ _ s hs]
+      show (!(A s && exB K (egIt K A k) s)) = (!(A s && exB K (egIt K A j) s))
+      rw [e])
+  intro j hj s hs
+  exact bnot_inj _ _ (st j hj s hs)
+
+/-- **`EG a` is computed exactly.** -/
+theorem eg_correct (A : Nat → Bool) (PA : Nat → Prop) (hA : ∀ s, s < K.n → (A s = true ↔ PA s)) (s : Nat) (hs : s < K.n) : egIt K A K.n s = true ↔ ∃ π, Path K π ∧ π 0 = s ∧ ∀ i, PA (π i) := by
+  constructor
+  · intro h
+    have inv : ∀ t, t < K.n → egIt K A K.n t = true → ∃ u, u ∈ K.succ t ∧ egIt K A K.n u = true := by
+      intro t ht yt
+      have y1 : egIt K A (K.n + 1) t = true := by
+        rw [eg_stable K A PA hA (K.n + 1) (by omega) t ht]; exact yt
+      rw [egIt_succ, memo_in _ _ t ht] at y1
+      have y2 : (A t && exB K (egIt K A K.n) t) = true := y1
+      exact (exB_iff K _ t).mp ((and_t _ _).mp y2).2
+    obtain ⟨p, e, all⟩ := keep K (egIt K A K.n) s inv hs h
+    refine ⟨_, p, e, fun i => ?_⟩
+    obtain ⟨π', _, e', pa⟩ := (eg_spec K A PA hA K.n _ (all i).1).mp (all i).2
+    have := pa 0 (Nat.zero_le _)
+    rw [e'] at this
+    exact this
+  · intro ⟨π, p, e, pa⟩
+    exact (eg_spec K A PA hA K.n s hs).mpr ⟨π, p, e, fun i _ => pa i⟩
+
+/-! ## The checker is correct -/
+
+theorem holds_atom (p s : Nat) : Holds K (atom p) s = (K.label p s = true) := by rw [Holds]
+theorem holds_neg (a : Fm) (s : Nat) : Holds K (neg a) s = ¬ Holds K a s := by rw [Holds]
+theorem holds_conj (a b : Fm) (s : Nat) : Holds K (conj a b) s = (Holds K a s ∧ Holds K b s) := by rw [Holds]
+theorem holds_ex (a : Fm) (s : Nat) : Holds K (ex a) s = ∃ t, t ∈ K.succ s ∧ Holds K a t := by rw [Holds]
+theorem holds_eu (a b : Fm) (s : Nat) : Holds K (eu a b) s =
+    ∃ π k, Path K π ∧ π 0 = s ∧ Holds K b (π k) ∧ ∀ i, i < k → Holds K a (π i) := by rw [Holds]
+theorem holds_eg (a : Fm) (s : Nat) : Holds K (eg a) s = ∃ π, Path K π ∧ π 0 = s ∧ ∀ i, Holds K a (π i) := by
+  rw [Holds]
+
+/-- **The model checker decides CTL.** -/
+theorem sat_iff : (f : Fm) → ∀ s, s < K.n → (sat K f s = true ↔ Holds K f s)
+  | atom p, s, hs => by rw [sat_atom, memo_in _ _ s hs, holds_atom]
+  | neg a, s, hs => by
+    rw [sat_neg, memo_in _ _ s hs, holds_neg]
+    show (!sat K a s) = true ↔ _
+    exact (not_t _).trans ⟨fun n h => n ((sat_iff a s hs).mpr h), fun n h => n ((sat_iff a s hs).mp h)⟩
+  | conj a b, s, hs => by
+    rw [sat_conj, memo_in _ _ s hs, holds_conj]
+    show (sat K a s && sat K b s) = true ↔ _
+    refine (and_t _ _).trans ⟨fun ⟨x, y⟩ => ⟨(sat_iff a s hs).mp x, (sat_iff b s hs).mp y⟩,
+      fun ⟨x, y⟩ => ⟨(sat_iff a s hs).mpr x, (sat_iff b s hs).mpr y⟩⟩
+  | ex a, s, hs => by
+    rw [sat_ex, memo_in _ _ s hs, holds_ex]
+    exact (exB_iff K _ s).trans ⟨fun ⟨t, m, h⟩ => ⟨t, m, (sat_iff a t (K.closed s t hs m)).mp h⟩,
+      fun ⟨t, m, h⟩ => ⟨t, m, (sat_iff a t (K.closed s t hs m)).mpr h⟩⟩
+  | eu a b, s, hs => by
+    rw [sat_eu, holds_eu]
+    exact eu_correct K (sat K a) (sat K b) (Holds K a) (Holds K b) (sat_iff a) (sat_iff b) s hs
+  | eg a, s, hs => by
+    rw [sat_eg, holds_eg]
+    exact eg_correct K (sat K a) (Holds K a) (sat_iff a) s hs
+
+/-! ## Abbreviations -/
+
+def tt : Fm := neg (conj (atom 0) (neg (atom 0)))
+def ef (a : Fm) : Fm := eu tt a
+def ag (a : Fm) : Fm := neg (ef (neg a))
+def af (a : Fm) : Fm := neg (eg (neg a))
+def ax (a : Fm) : Fm := neg (ex (neg a))
+def disj (a b : Fm) : Fm := neg (conj (neg a) (neg b))
+def imp (a b : Fm) : Fm := disj (neg a) b
+
+/-! ## Building a structure from a table -/
+
+def orLoop (s : Nat) : List Nat → List Nat
+  | [] => [s]
+  | x :: r => x :: r
+
+def fixSucc (n : Nat) (succ : Nat → List Nat) (s : Nat) : List Nat :=
+  orLoop s ((succ s).filter (fun t => decide (t < n)))
+
+theorem mem_orLoop (s t : Nat) : (l : List Nat) → t ∈ orLoop s l → t = s ∨ t ∈ l
+  | [], m => by
+    rw [orLoop] at m
+    cases List.mem_cons.mp m with
+    | inl e => exact Or.inl e
+    | inr k => exact Or.inr k
+  | x :: r, m => by rw [orLoop] at m; exact Or.inr m
+
+theorem orLoop_ne (s : Nat) : (l : List Nat) → ∃ t, t ∈ orLoop s l
+  | [] => ⟨s, by rw [orLoop]; exact List.mem_cons_self _ _⟩
+  | x :: r => ⟨x, by rw [orLoop]; exact List.mem_cons_self _ _⟩
+
+/-- A Kripke structure from any successor table: edges leaving `0, …, n-1`
+are dropped and a state without successors gets a self-loop. -/
+def mk (n : Nat) (succ : Nat → List Nat) (label : Nat → Nat → Bool) : KS where
+  n := n
+  succ := fixSucc n succ
+  label := label
+  closed := fun s t hs m => by
+    unfold fixSucc at m
+    cases mem_orLoop s t _ m with
+    | inl e => rw [e]; exact hs
+    | inr k => exact of_decide_eq_true (List.mem_filter.mp k).2
+  total := fun s _ => by unfold fixSucc; exact orLoop_ne s _
+
+end CTL
+end Leecs

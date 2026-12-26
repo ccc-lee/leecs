@@ -43,6 +43,7 @@ lee test         # run tests/
 | `Leecs.Algo.BellmanFord` | Bellman–Ford with tabled rounds | after k rounds: lightest walk with at most k edges |
 | `Leecs.Parsing.CYK` | CYK recognizer for CNF grammars | recognizer ⟺ derivation |
 | `Leecs.Parsing.Expr` | precedence printer and recursive-descent parser | parse ∘ print = id |
+| `Leecs.Verify.CTL` | CTL model checker on finite Kripke structures | checker ⟺ path semantics (EU least, EG greatest fixpoint) |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

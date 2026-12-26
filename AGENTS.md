@@ -62,3 +62,4 @@ before writing `.lee` files: Lee looks like Lean 4 but is not Lean. Never edit t
 - `open Leecs.Sorting` brings `merge_perm` etc. into scope and shadows same-named lemmas of the current file: pick distinct names (`meld`).
 - `omega` does not see through an `abbrev` Prop (`Same u x y`): `show` the unfolded statement first.
 - A proof by recursion on a tree that needs the same tree at another level (the parenthesized case) must prove that level inside the arm as a `have` from the IHs of the children, not by recursion.
+- A closure `fun s => … g x s …` re-evaluates `g x` on every call: pass the computed table as an argument of a helper (`negS K (sat K a)`) so the VM evaluates it once; state the unfolded equation as a lemma with `unfolding … := rfl`.

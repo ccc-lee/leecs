@@ -39,6 +39,8 @@ lee test         # run tests/
 | `Leecs.Algo.Heap` | skew heap, heapsort | meld keeps elements and heap order; root is the minimum; heapsort is correct |
 | `Leecs.Algo.UnionFind` | quick-find union–find | exact specification of union |
 | `Leecs.Algo.Trie` | binary tries | map laws for insert and erase |
+| `Leecs.Algo.GraphSearch` | BFS layers, shortest distance, reachability | layers exact; dist is the shortest walk; explore finds exactly the reachable set |
+| `Leecs.Algo.BellmanFord` | Bellman–Ford with tabled rounds | after k rounds: lightest walk with at most k edges |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

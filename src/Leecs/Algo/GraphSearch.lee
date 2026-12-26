@@ -1,0 +1,186 @@
+/-! # Graph search: breadth-first layers, shortest paths, reachability
+
+A directed graph is an adjacency function `adj : Nat → List Nat`.
+`Walk adj s t k`: there is a walk with exactly `k` edges from `s` to `t`.
+- `layer_spec`: the `k`-th BFS layer holds exactly the vertices reachable in
+  at most `k` edges;
+- `dist_spec`: `dist` returns the length of a shortest walk;
+- `explore_spec`: when `explore` stops, its set is exactly the reachable set
+  (`closed_complete`: a closed set containing `s` holds everything reachable). -/
+import Std.Arith
+import Std.ListLemmas
+import Leecs.Prelude
+import Leecs.Logic.LK
+
+namespace Leecs
+namespace GraphSearch
+
+open Leecs.Logic (memN memN_iff)
+
+inductive Walk (adj : Nat → List Nat) (s : Nat) : Nat → Nat → Prop where
+  | nil : Walk adj s s 0
+  | step {u v k : Nat} : Walk adj s u k → v ∈ adj u → Walk adj s v (k + 1)
+
+def Reach (adj : Nat → List Nat) (s t : Nat) : Prop := ∃ k, Walk adj s t k
+
+variable (adj : Nat → List Nat)
+
+/-- One BFS round: add all neighbours. -/
+def grow (S : List Nat) : List Nat := dedup (S ++ S.flatMap adj)
+
+/-- The `k`-th layer: vertices within `k` edges of `s`. -/
+def layer (s : Nat) : Nat → List Nat
+  | 0 => [s]
+  | k + 1 => grow adj (layer s k)
+
+theorem layer_zero (s : Nat) : layer adj s 0 = [s] := by rw [layer]
+theorem layer_succ (s k : Nat) : layer adj s (k + 1) = grow adj (layer adj s k) := by rw [layer]
+
+theorem mem_grow (S : List Nat) (v : Nat) : v ∈ grow adj S ↔ v ∈ S ∨ ∃ u, u ∈ S ∧ v ∈ adj u unfolding grow := by
+  constructor
+  · intro m
+    cases List.mem_append.mp ((mem_dedup _).mp m) with
+    | inl k => exact Or.inl k
+    | inr k =>
+      obtain ⟨u, hu, hv⟩ := List.mem_flatMap.mp k
+      exact Or.inr ⟨u, hu, hv⟩
+  · intro h
+    apply (mem_dedup _).mpr
+    cases h with
+    | inl k => exact List.mem_append.mpr (Or.inl k)
+    | inr k =>
+      obtain ⟨u, hu, hv⟩ := k
+      exact List.mem_append.mpr (Or.inr (List.mem_flatMap.mpr ⟨u, hu, hv⟩))
+
+theorem walk_last {s t j : Nat} (w : Walk adj s t j) : ∀ k, j = k + 1 → ∃ u, Walk adj s u k ∧ t ∈ adj u := by
+  cases w with
+  | nil => intro k e; omega
+  | step w' e => intro k h; have : _ = k := Nat.succ.inj h; rw [← this]; exact ⟨_, w', e⟩
+
+theorem walk_zero {s t : Nat} (w : Walk adj s t 0) : t = s := by
+  cases w with
+  | nil => rfl
+
+/-- **BFS layers are exact.** -/
+theorem layer_spec (s : Nat) : (k t : Nat) → (t ∈ layer adj s k ↔ ∃ j, j ≤ k ∧ Walk adj s t j)
+  | 0, t => by
+    rw [layer_zero]
+    constructor
+    · intro m
+      cases List.mem_cons.mp m with
+      | inl e => rw [e]; exact ⟨0, Nat.le_refl _, Walk.nil⟩
+      | inr k => exact False.elim ((List.mem_nil_iff t).mp k)
+    · intro ⟨j, hj, w⟩
+      have e : j = 0 := by omega
+      rw [e] at w
+      rw [walk_zero adj w]
+      exact List.mem_cons_self _ _
+  | k + 1, t => by
+    rw [layer_succ]
+    constructor
+    · intro h
+      cases (mem_grow adj _ t).mp h with
+      | inl m =>
+        obtain ⟨j, hj, w⟩ := (layer_spec s k t).mp m
+        exact ⟨j, by omega, w⟩
+      | inr h2 =>
+        obtain ⟨u, hu, hv⟩ := h2
+        obtain ⟨j, hj, w⟩ := (layer_spec s k u).mp hu
+        exact ⟨j + 1, by omega, Walk.step w hv⟩
+    · intro ⟨j, hj, w⟩
+      by_cases c : j ≤ k
+      · exact (mem_grow adj _ t).mpr (Or.inl ((layer_spec s k t).mpr ⟨j, c, w⟩))
+      · obtain ⟨u, wu, hv⟩ := walk_last adj w k (by omega)
+        exact (mem_grow adj _ t).mpr (Or.inr ⟨u, (layer_spec s k u).mpr ⟨k, Nat.le_refl _, wu⟩, hv⟩)
+
+/-! ## Shortest distance -/
+
+/-- First `d ≥ k` (within fuel) whose layer contains `t`. -/
+def search (s t : Nat) : Nat → Nat → Option Nat
+  | 0, _ => none
+  | f + 1, k => if memN t (layer adj s k) = true then some k else search s t f (k + 1)
+
+theorem search_succ (s t f k : Nat) : search adj s t (f + 1) k =
+    if memN t (layer adj s k) = true then some k else search adj s t f (k + 1) := by rw [search]
+
+theorem search_spec (s t : Nat) : (f k d : Nat) → (∀ j, j < k → t ∉ layer adj s j) → search adj s t f k = some d →
+    t ∈ layer adj s d ∧ ∀ j, j < d → t ∉ layer adj s j
+  | 0, k, d, _, h => by rw [search] at h; cases h
+  | f + 1, k, d, inv, h => by
+    rw [search_succ] at h
+    by_cases c : memN t (layer adj s k) = true
+    · rw [if_pos c] at h
+      cases h
+      exact ⟨(memN_iff t _).mp c, inv⟩
+    · rw [if_neg c] at h
+      refine search_spec s t f (k + 1) d (fun j hj m => ?_) h
+      by_cases q : j < k
+      · exact inv j q m
+      · have e : j = k := by omega
+        rw [e] at m
+        exact c ((memN_iff t _).mpr m)
+
+/-- Length of a shortest walk from `s` to `t`, looking up to `f` edges. -/
+def dist (s t f : Nat) : Option Nat := search adj s t (f + 1) 0
+
+/-- **`dist` is the shortest distance.** -/
+theorem dist_spec (s t f d : Nat) (h : dist adj s t f = some d) :
+    Walk adj s t d ∧ ∀ j, j < d → ¬ Walk adj s t j unfolding dist := by
+  obtain ⟨m, low⟩ := search_spec adj s t (f + 1) 0 d (fun j hj => by omega) h
+  obtain ⟨j, hj, w⟩ := (layer_spec adj s d t).mp m
+  have shorter : ∀ i, i < d → ¬ Walk adj s t i := fun i hi wi =>
+    low i hi ((layer_spec adj s i t).mpr ⟨i, Nat.le_refl _, wi⟩)
+  by_cases e : j = d
+  · rw [← e]; exact ⟨w, by rw [e]; exact shorter⟩
+  · exact (shorter j (by omega) w).elim
+
+/-! ## Reachability -/
+
+/-- Every neighbour of a member is a member. -/
+def closed (S : List Nat) : Bool := S.all (fun u => (adj u).all (fun v => memN v S))
+
+theorem closed_mem {S : List Nat} (h : closed adj S = true) {u v : Nat} (hu : u ∈ S) (hv : v ∈ adj u) : v ∈ S
+    unfolding closed := (memN_iff v S).mp ((all_iff _).mp ((all_iff _).mp h u hu) v hv)
+
+/-- **A closed set containing `s` holds every vertex reachable from `s`.** -/
+theorem closed_complete {S : List Nat} {s : Nat} (hc : closed adj S = true) (hs : s ∈ S) {t k : Nat}
+    (w : Walk adj s t k) : t ∈ S := by
+  induction w with
+  | nil => exact hs
+  | step _ e ih => exact closed_mem adj hc ih e
+
+/-- Grow layers until they close up. -/
+def explore (s : Nat) : Nat → Nat → Option (List Nat)
+  | 0, _ => none
+  | f + 1, k => if closed adj (layer adj s k) = true then some (layer adj s k) else explore s f (k + 1)
+
+theorem explore_succ (s f k : Nat) : explore adj s (f + 1) k =
+    if closed adj (layer adj s k) = true then some (layer adj s k) else explore adj s f (k + 1) := by rw [explore]
+
+theorem explore_layer (s : Nat) : (f k : Nat) → (S : List Nat) → explore adj s f k = some S →
+    ∃ j, S = layer adj s j ∧ closed adj S = true
+  | 0, k, S, h => by rw [explore] at h; cases h
+  | f + 1, k, S, h => by
+    rw [explore_succ] at h
+    by_cases c : closed adj (layer adj s k) = true
+    · rw [if_pos c] at h
+      cases h
+      exact ⟨k, rfl, c⟩
+    · rw [if_neg c] at h
+      exact explore_layer s f (k + 1) S h
+
+/-- **When `explore` stops, it has found exactly the reachable vertices.** -/
+theorem explore_spec (s f : Nat) (S : List Nat) (h : explore adj s f 0 = some S) (t : Nat) :
+    t ∈ S ↔ Reach adj s t unfolding Reach := by
+  obtain ⟨j, e, c⟩ := explore_layer adj s f 0 S h
+  constructor
+  · intro m
+    rw [e] at m
+    obtain ⟨i, _, w⟩ := (layer_spec adj s j t).mp m
+    exact ⟨i, w⟩
+  · intro ⟨k, w⟩
+    have hs : s ∈ S := by rw [e]; exact (layer_spec adj s j s).mpr ⟨0, Nat.zero_le _, Walk.nil⟩
+    exact closed_complete adj c hs w
+
+end GraphSearch
+end Leecs

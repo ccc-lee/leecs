@@ -36,3 +36,5 @@ import Leecs.Algo.Sorting
 import Leecs.Algo.Heap
 import Leecs.Algo.UnionFind
 import Leecs.Algo.Trie
+import Leecs.Algo.GraphSearch
+import Leecs.Algo.BellmanFord

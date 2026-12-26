@@ -1,0 +1,227 @@
+/-! # Bellman–Ford shortest paths
+
+Edges `(u, v, c)` with weights `c : Nat`, vertices `0, …, n-1`.
+`WWalk es s v j w`: a walk from `s` to `v` with `j` edges and total weight `w`.
+After `k` rounds of relaxation (`bf`), for every vertex `v`:
+- `bf_sound`: a value `d` is the weight of a walk with at most `k` edges;
+- `bf_complete`: every walk with at most `k` edges weighs at least that value
+  (and if such a walk exists, there is a value).
+So `bf (n-1)` gives shortest-path weights (shortest walks need at most `n-1`
+edges, since weights are non-negative). Each round is stored in a table, so a
+round costs `n · |es|`. -/
+import Std.Arith
+import Std.ListLemmas
+
+namespace Leecs
+namespace BellmanFord
+
+abbrev Edge := Nat × Nat × Nat
+
+inductive WWalk (es : List Edge) (s : Nat) : Nat → Nat → Nat → Prop where
+  | nil : WWalk es s s 0 0
+  | step {u v j w c : Nat} : WWalk es s u j w → (u, v, c) ∈ es → WWalk es s v (j + 1) (w + c)
+
+def minO : Option Nat → Option Nat → Option Nat
+  | none, b => b
+  | some a, none => some a
+  | some a, some b => if a ≤ b then some a else some b
+
+def addO : Option Nat → Nat → Option Nat
+  | none, _ => none
+  | some a, c => some (a + c)
+
+theorem minO_n (b : Option Nat) : minO none b = b unfolding minO := rfl
+theorem minO_sn (a : Nat) : minO (some a) none = some a unfolding minO := rfl
+theorem minO_ss (a b : Nat) : minO (some a) (some b) = if a ≤ b then some a else some b unfolding minO := rfl
+theorem addO_n (c : Nat) : addO none c = none unfolding addO := rfl
+theorem addO_s (a c : Nat) : addO (some a) c = some (a + c) unfolding addO := rfl
+
+theorem minO_some {x y : Option Nat} {d : Nat} (h : minO x y = some d) : x = some d ∨ y = some d := by
+  cases x with
+  | none => rw [minO_n] at h; exact Or.inr h
+  | some a =>
+    cases y with
+    | none => rw [minO_sn] at h; exact Or.inl h
+    | some b =>
+      rw [minO_ss] at h
+      by_cases c : a ≤ b
+      · rw [if_pos c] at h; exact Or.inl h
+      · rw [if_neg c] at h; exact Or.inr h
+
+theorem minO_left (x y : Option Nat) (a : Nat) (h : x = some a) : ∃ d, minO x y = some d ∧ d ≤ a := by
+  rw [h]
+  cases y with
+  | none => rw [minO_sn]; exact ⟨a, rfl, Nat.le_refl _⟩
+  | some b =>
+    rw [minO_ss]
+    by_cases c : a ≤ b
+    · rw [if_pos c]; exact ⟨a, rfl, Nat.le_refl _⟩
+    · rw [if_neg c]; exact ⟨b, rfl, by omega⟩
+
+theorem minO_right (x y : Option Nat) (b : Nat) (h : y = some b) : ∃ d, minO x y = some d ∧ d ≤ b := by
+  rw [h]
+  cases x with
+  | none => rw [minO_n]; exact ⟨b, rfl, Nat.le_refl _⟩
+  | some a =>
+    rw [minO_ss]
+    by_cases c : a ≤ b
+    · rw [if_pos c]; exact ⟨a, rfl, c⟩
+    · rw [if_neg c]; exact ⟨b, rfl, Nat.le_refl _⟩
+
+/-- Best way into `v` through one more edge. -/
+def best (D : Nat → Option Nat) (v : Nat) : List Edge → Option Nat
+  | [] => none
+  | (a, b, c) :: es => minO (if b = v then addO (D a) c else none) (best D v es)
+
+theorem best_nil (D : Nat → Option Nat) (v : Nat) : best D v [] = none := by rw [best]
+theorem best_cons (D : Nat → Option Nat) (v a b c : Nat) (es : List Edge) :
+    best D v ((a, b, c) :: es) = minO (if b = v then addO (D a) c else none) (best D v es) := by rw [best]
+
+theorem best_sound (D : Nat → Option Nat) (v : Nat) : (es : List Edge) → (d : Nat) → best D v es = some d →
+    ∃ a c da, (a, v, c) ∈ es ∧ D a = some da ∧ d = da + c
+  | [], d, h => by rw [best_nil] at h; cases h
+  | (a, b, c) :: es, d, h => by
+    rw [best_cons] at h
+    cases minO_some h with
+    | inr k =>
+      obtain ⟨a', c', da, m, e1, e2⟩ := best_sound D v es d k
+      exact ⟨a', c', da, List.mem_cons_of_mem _ m, e1, e2⟩
+    | inl k =>
+      by_cases e : b = v
+      · rw [if_pos e] at k
+        cases hd : D a with
+        | none => rw [hd, addO_n] at k; cases k
+        | some da =>
+          rw [hd, addO_s] at k
+          cases k
+          rw [← e]
+          exact ⟨a, c, da, List.mem_cons_self _ _, hd, rfl⟩
+      · rw [if_neg e] at k; cases k
+
+theorem best_complete (D : Nat → Option Nat) (v : Nat) : (es : List Edge) → (a c da : Nat) → (a, v, c) ∈ es →
+    D a = some da → ∃ d, best D v es = some d ∧ d ≤ da + c
+  | [], a, c, da, m, _ => False.elim ((List.mem_nil_iff _).mp m)
+  | (a', b, c') :: es, a, c, da, m, hd => by
+    rw [best_cons]
+    cases List.mem_cons.mp m with
+    | inl e =>
+      cases e
+      rw [if_pos rfl, hd, addO_s]
+      exact minO_left _ _ _ rfl
+    | inr k =>
+      obtain ⟨d, h1, h2⟩ := best_complete D v es a c da k hd
+      obtain ⟨d', h3, h4⟩ := minO_right (if b = v then addO (D a') c' else none) _ d h1
+      exact ⟨d', h3, by omega⟩
+
+/-- One round of relaxation. -/
+def relax (es : List Edge) (D : Nat → Option Nat) (v : Nat) : Option Nat := minO (D v) (best D v es)
+
+/-! ## Tables -/
+
+def tab (f : Nat → Option Nat) : Nat → Nat → List (Option Nat)
+  | _, 0 => []
+  | k, m + 1 => f k :: tab f (k + 1) m
+
+def nth : List (Option Nat) → Nat → Option Nat
+  | [], _ => none
+  | x :: _, 0 => x
+  | _ :: l, i + 1 => nth l i
+
+theorem nth_tab (f : Nat → Option Nat) : (m k i : Nat) → nth (tab f k m) i = if i < m then f (k + i) else none
+  | 0, k, i => by rw [tab, nth, if_neg (by omega)]
+  | m + 1, k, 0 => by rw [tab, nth, if_pos (by omega), Nat.add_zero]
+  | m + 1, k, i + 1 => by
+    rw [tab, nth, nth_tab f m (k + 1) i]
+    by_cases c : i < m
+    · rw [if_pos c, if_pos (by omega), show k + 1 + i = k + (i + 1) by omega]
+    · rw [if_neg c, if_neg (by omega)]
+
+/-- Store `f` on `0, …, n-1`. -/
+def memo (n : Nat) (f : Nat → Option Nat) : Nat → Option Nat :=
+  let T := tab f 0 n
+  fun v => nth T v
+
+theorem memo_eq (n : Nat) (f : Nat → Option Nat) (v : Nat) : memo n f v = if v < n then f v else none unfolding memo := by
+  show nth (tab f 0 n) v = _
+  rw [nth_tab, Nat.zero_add]
+
+/-- Distances after `k` rounds from `s`. -/
+def bf (n : Nat) (es : List Edge) (s : Nat) : Nat → Nat → Option Nat
+  | 0 => fun v => if v = s then some 0 else none
+  | k + 1 => memo n (relax es (bf n es s k))
+
+theorem bf_zero (n : Nat) (es : List Edge) (s v : Nat) : bf n es s 0 v = if v = s then some 0 else none := by rw [bf]
+theorem bf_succ (n : Nat) (es : List Edge) (s k v : Nat) :
+    bf n es s (k + 1) v = memo n (relax es (bf n es s k)) v := by rw [bf]
+
+theorem wwalk_last {es : List Edge} {s v j w : Nat} (h : WWalk es s v j w) :
+    j = 0 ∧ v = s ∧ w = 0 ∨ ∃ u j' w' c, j = j' + 1 ∧ w = w' + c ∧ WWalk es s u j' w' ∧ (u, v, c) ∈ es := by
+  cases h with
+  | nil => exact Or.inl ⟨rfl, rfl, rfl⟩
+  | step h' m => exact Or.inr ⟨_, _, _, _, rfl, rfl, h', m⟩
+
+/-- **Soundness**: every value is the weight of a walk with at most `k` edges. -/
+theorem bf_sound (n : Nat) (es : List Edge) (s : Nat) : (k v d : Nat) → bf n es s k v = some d →
+    ∃ j, j ≤ k ∧ WWalk es s v j d
+  | 0, v, d, h => by
+    rw [bf_zero] at h
+    by_cases e : v = s
+    · rw [if_pos e] at h
+      cases h
+      rw [e]
+      exact ⟨0, Nat.le_refl _, WWalk.nil⟩
+    · rw [if_neg e] at h; cases h
+  | k + 1, v, d, h => by
+    rw [bf_succ, memo_eq] at h
+    by_cases lt : v < n
+    · rw [if_pos lt, relax] at h
+      cases minO_some h with
+      | inl k1 =>
+        obtain ⟨j, hj, w⟩ := bf_sound n es s k v d k1
+        exact ⟨j, by omega, w⟩
+      | inr k2 =>
+        obtain ⟨a, c, da, m, e1, e2⟩ := best_sound _ v es d k2
+        obtain ⟨j, hj, w⟩ := bf_sound n es s k a da e1
+        rw [e2]
+        exact ⟨j + 1, by omega, WWalk.step w m⟩
+    · rw [if_neg lt] at h; cases h
+
+/-- All edges stay inside `0, …, n-1`. -/
+abbrev Inside (n : Nat) (es : List Edge) (s : Nat) : Prop := s < n ∧ ∀ e, e ∈ es → e.2.1 < n
+
+/-- **Completeness**: every walk with at most `k` edges is matched or beaten. -/
+theorem bf_complete (n : Nat) (es : List Edge) (s : Nat) (ins : Inside n es s) : (k v j w : Nat) → j ≤ k →
+    WWalk es s v j w → ∃ d, bf n es s k v = some d ∧ d ≤ w
+  | 0, v, j, w, hj, h => by
+    cases wwalk_last h with
+    | inl z =>
+      obtain ⟨_, e, ew⟩ := z
+      rw [bf_zero, if_pos e, ew]
+      exact ⟨0, rfl, Nat.le_refl _⟩
+    | inr z =>
+      obtain ⟨_, j', _, _, ej, _⟩ := z
+      omega
+  | k + 1, v, j, w, hj, h => by
+    have vlt : v < n := by
+      cases wwalk_last h with
+      | inl z => obtain ⟨_, e, _⟩ := z; rw [e]; exact ins.1
+      | inr z =>
+        obtain ⟨u, _, _, c, _, _, _, m⟩ := z
+        exact ins.2 _ m
+    rw [bf_succ, memo_eq, if_pos vlt, relax]
+    cases wwalk_last h with
+    | inl z =>
+      obtain ⟨ej, e, ew⟩ := z
+      rw [ej] at h
+      obtain ⟨d, h1, h2⟩ := bf_complete n es s ins k v 0 w (Nat.zero_le _) h
+      obtain ⟨d', h3, h4⟩ := minO_left _ (best (bf n es s k) v es) d h1
+      exact ⟨d', h3, by omega⟩
+    | inr z =>
+      obtain ⟨u, j', w', c, ej, ew, h', m⟩ := z
+      obtain ⟨du, h1, h2⟩ := bf_complete n es s ins k u j' w' (by omega) h'
+      obtain ⟨d, h3, h4⟩ := best_complete _ v es u c du m h1
+      obtain ⟨d', h5, h6⟩ := minO_right (bf n es s k v) _ d h3
+      exact ⟨d', h5, by omega⟩
+
+end BellmanFord
+end Leecs

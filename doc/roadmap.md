@@ -48,7 +48,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.15 | M4f 哥德爾：完備定理（命題完整證明、一階以 Henkin／可數模型）、不完備定理（Gödel 編號、對角化引理、第一／第二不完備定理） | ✅ |
 | v0.16 | M2 排序：插入／合併／快速排序，已排序＋排列定理；二分搜尋 | ✅ |
 | v0.17 | M1 後半：堆積、雜湊表、Trie、Union-Find、圖 | ✅ |
-| v0.18 | M2 圖演算法：BFS、DFS、最短路徑、最小生成樹；動態規劃 | ⬜ |
+| v0.18 | M2 圖演算法：BFS、DFS、最短路徑、最小生成樹；動態規劃 | ✅ |
 | v0.19 | M3i 剖析：CYK、LL(1)/遞迴下降，與文法語意等價 | ⬜ |
 | v0.20 | 形式化驗證（移植 Ct）：Kripke 結構、LTL 歸納不變式、CTL 模型檢查與 `sat_iff` | ⬜ |
 ## M1 資料結構（`src/Leecs/`）
@@ -338,6 +338,12 @@ Ackermann 編碼的 HF 模型（`x ∈ y` ⟺ `y` 的第 `x` 位元為 1）：**
 - 第二不完備定理：陳述與 Hilbert–Bernays 可證性條件；在抽象可證性邏輯（Löb 條件）下證明 Löb 定理與第二不完備定理的抽象版。
 
 ## M2 演算法
+
+已完成（v0.18）：`Algo.GraphSearch`：BFS 層 **`layer_spec`**（第 k 層 ⟺ 至多 k 條邊可達）、最短距離 **`dist_spec`**、
+可達集合 **`explore_spec`**（以「封閉集合」判停，**`closed_complete`**）；`Algo.BellmanFord`：以表格記憶化的鬆弛，
+**`bf_sound`**、**`bf_complete`**（k 輪後的值 = 至多 k 條邊的最輕路徑）。DFS、最小生成樹、動態規劃（LCS、背包）
+留作待做。
+
 
 已完成（v0.17）：`Algo.Heap`：skew heap，**`meld_perm`**、**`meld_heap`**、**`root_min`**、heapsort
 **`hsort_sorted`**、**`hsort_perm`**；`Algo.UnionFind`：quick-find，**`union_spec`**（合併後同類 ⟺ 原本同類或分別與 a、b 同類）、

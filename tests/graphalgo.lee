@@ -1,0 +1,34 @@
+-- BFS layers, shortest distances, reachability, Bellman–Ford.
+import Leecs.Algo.GraphSearch
+import Leecs.Algo.BellmanFord
+
+open Leecs
+
+/-- 0→1→2→3, 0→4→3, 5→0 (5 is not reachable from 0). -/
+def adj : Nat → List Nat
+  | 0 => [1, 4]
+  | 1 => [2]
+  | 2 => [3]
+  | 4 => [3]
+  | 5 => [0]
+  | _ => []
+
+def showO : Option Nat → String
+  | none => "∞"
+  | some d => s!"{d}"
+
+def es : List BellmanFord.Edge := [(0, 1, 4), (0, 2, 1), (2, 1, 2), (1, 3, 1), (2, 3, 5), (3, 4, 3)]
+
+def lines : List String :=
+  [s!"{(List.range 4).map (fun k => (GraphSearch.layer adj 0 k).length)}",
+   String.intercalate " " ((List.range 6).map (fun t => showO (GraphSearch.dist adj 0 t 6))),
+   s!"{(GraphSearch.explore adj 0 7 0).map (fun S => S.length)}",
+   String.intercalate " " ((List.range 6).map (fun v => showO (BellmanFord.bf 6 es 0 5 v)))]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: [1, 3, 5, 5]
+-- expect: 0 1 2 2 1 ∞
+-- expect: (some 5)
+-- expect: 0 3 1 4 7 ∞

@@ -1,0 +1,125 @@
+/-! # Total correctness
+
+`[P] c [Q]`: from every state satisfying `P`, `c` terminates in a state
+satisfying `Q`. The while rule needs a variant `V : St → Nat` that the body
+strictly decreases.
+- **`total_sound`**: every derivable total triple is valid;
+- `total_partial`: total correctness implies partial correctness;
+- **`mult_terminates`**: the multiplication loop of `Compiler.Hoare` always
+  terminates with `x = n · k` (variant `n - i`). -/
+import Std.Arith
+import Leecs.Compiler.Hoare
+
+namespace Leecs
+namespace HoareTotal
+
+open Leecs.Hoare
+
+abbrev TValid (P : Assn) (c : Com) (Q : Assn) : Prop := ∀ s, P s → ∃ t, Exec c s t ∧ Q t
+
+inductive TDer : Assn → Com → Assn → Prop where
+  | skip (P : Assn) : TDer P .skip P
+  | assign (Q : Assn) (x : Nat) (a : AE) : TDer (fun s => Q (upd s x (aval s a))) (.assign x a) Q
+  | seq {P Q R : Assn} {c d : Com} : TDer P c Q → TDer Q d R → TDer P (.seq c d) R
+  | ifte {P Q : Assn} {b : BE} {c d : Com} :
+      TDer (fun s => P s ∧ bval s b = true) c Q → TDer (fun s => P s ∧ bval s b = false) d Q → TDer P (.ifte b c d) Q
+  | while {I : Assn} {b : BE} {c : Com} (V : St → Nat) :
+      (∀ n, TDer (fun s => I s ∧ bval s b = true ∧ V s = n) c (fun s => I s ∧ V s < n)) →
+      TDer I (.while b c) (fun s => I s ∧ bval s b = false)
+  | conseq {P P' Q Q' : Assn} {c : Com} : (∀ s, P s → P' s) → TDer P' c Q' → (∀ s, Q' s → Q s) → TDer P c Q
+
+/-- The while loop terminates, by induction on a bound of the variant. -/
+theorem while_total (I : Assn) (b : BE) (c : Com) (V : St → Nat)
+    (body : ∀ n s, I s ∧ bval s b = true ∧ V s = n → ∃ t, Exec c s t ∧ I t ∧ V t < n) :
+    (k : Nat) → ∀ s, V s < k → I s → ∃ t, Exec (.while b c) s t ∧ I t ∧ bval t b = false
+  | 0, s, h, _ => by omega
+  | k + 1, s, h, hI => by
+    cases e : bval s b with
+    | false => exact ⟨s, Exec.whileF e, hI, e⟩
+    | true =>
+      obtain ⟨t, ht, hIt, hV⟩ := body (V s) s ⟨hI, e, rfl⟩
+      obtain ⟨u, hu, hIu, hbu⟩ := while_total I b c V body k t (by omega) hIt
+      exact ⟨u, Exec.whileT e ht hu, hIu, hbu⟩
+
+/-- **Soundness of the total-correctness rules.** -/
+theorem total_sound (P : Assn) (c : Com) (Q : Assn) (d : TDer P c Q) : TValid P c Q := by
+  induction d with
+  | skip P => exact fun s h => ⟨s, Exec.skip s, h⟩
+  | assign Q x a => exact fun s h => ⟨_, Exec.assign x a s, h⟩
+  | seq _ _ ih1 ih2 =>
+    intro s h
+    obtain ⟨t, ht, hq⟩ := ih1 s h
+    obtain ⟨u, hu, hr⟩ := ih2 t hq
+    exact ⟨u, Exec.seq ht hu, hr⟩
+  | @ifte P Q b c d _ _ ih1 ih2 =>
+    intro s h
+    cases e : bval s b with
+    | true =>
+      obtain ⟨t, ht, hq⟩ := ih1 s ⟨h, e⟩
+      exact ⟨t, Exec.ifT e ht, hq⟩
+    | false =>
+      obtain ⟨t, ht, hq⟩ := ih2 s ⟨h, e⟩
+      exact ⟨t, Exec.ifF e ht, hq⟩
+  | «while» V _ ih =>
+    intro s h
+    obtain ⟨t, ht, hI, hb⟩ := while_total _ _ _ V (fun n s k => ih n s k) (V s + 1) s (by omega) h
+    exact ⟨t, ht, hI, hb⟩
+  | conseq hp _ hq ih =>
+    intro s h
+    obtain ⟨t, ht, q⟩ := ih s (hp s h)
+    exact ⟨t, ht, hq t q⟩
+
+/-- Total correctness implies partial correctness (runs are deterministic). -/
+theorem total_partial (P : Assn) (c : Com) (Q : Assn) (v : TValid P c Q) : Valid P c Q := by
+  intro s u hP hu
+  obtain ⟨t, ht, hq⟩ := v s hP
+  rw [← exec_det c s t ht u hu]
+  exact hq
+
+/-! ## Example: `mult` terminates -/
+
+theorem body_total (N K n : Nat) :
+    TDer (fun s => Hoare.Inv N K s ∧ bval s (.lt (.var 1) (.var 2)) = true ∧ s 2 - s 1 = n)
+      (.seq (.assign 0 (.add (.var 0) (.var 3))) (.assign 1 (.add (.var 1) (.num 1))))
+      (fun s => Hoare.Inv N K s ∧ s 2 - s 1 < n) := by
+  refine TDer.conseq ?_ (TDer.seq (TDer.assign _ 0 (.add (.var 0) (.var 3)))
+    (TDer.assign (fun s => Hoare.Inv N K s ∧ s 2 - s 1 < n) 1 (.add (.var 1) (.num 1)))) (fun _ h => h)
+  intro s ⟨⟨h0, h1, h2, h3⟩, hb, hn⟩
+  have hlt := lt_true s hb
+  show Hoare.Inv N K (upd (upd s 0 (aval s (.add (.var 0) (.var 3)))) 1
+    (aval (upd s 0 (aval s (.add (.var 0) (.var 3)))) (.add (.var 1) (.num 1)))) ∧
+    upd (upd s 0 (aval s (.add (.var 0) (.var 3)))) 1
+      (aval (upd s 0 (aval s (.add (.var 0) (.var 3)))) (.add (.var 1) (.num 1))) 2 -
+    upd (upd s 0 (aval s (.add (.var 0) (.var 3)))) 1
+      (aval (upd s 0 (aval s (.add (.var 0) (.var 3)))) (.add (.var 1) (.num 1))) 1 < n
+  rw [av_add, av_add, av_var, av_var, av_var, av_num, upd_other s 0 _ 1 ne10]
+  show (_ = _ ∧ _ ∧ _ ∧ _) ∧ _
+  rw [upd_other _ 1 _ 0 ne01, upd_same, upd_same, upd_other _ 1 _ 2 ne21, upd_other s 0 _ 2 ne20,
+    upd_other _ 1 _ 3 ne31, upd_other s 0 _ 3 ne30]
+  refine ⟨⟨?_, by omega, h2, h3⟩, by omega⟩
+  rw [h0, h3, Nat.succ_mul]
+
+theorem mult_total (N K : Nat) : TDer (fun s => s 2 = N ∧ s 3 = K) mult (fun s => s 0 = N * K) unfolding mult := by
+  have loop : TDer (Hoare.Inv N K) (.while (.lt (.var 1) (.var 2))
+      (.seq (.assign 0 (.add (.var 0) (.var 3))) (.assign 1 (.add (.var 1) (.num 1))))) (fun s => s 0 = N * K) := by
+    refine TDer.conseq (fun _ h => h) (TDer.while (fun s => s 2 - s 1) (body_total N K)) ?_
+    intro s ⟨⟨h0, h1, h2, h3⟩, hb⟩
+    have hn := lt_false s hb
+    have e : s 1 = N := by omega
+    rw [h0, e]
+  refine TDer.conseq ?_ (TDer.seq (TDer.assign _ 0 (.num 0)) (TDer.seq (TDer.assign (Hoare.Inv N K) 1 (.num 0)) loop))
+    (fun _ h => h)
+  intro s ⟨h2, h3⟩
+  show Hoare.Inv N K (upd (upd s 0 (aval s (.num 0))) 1 (aval (upd s 0 (aval s (.num 0))) (.num 0)))
+  rw [av_num, av_num]
+  show _ = _ ∧ _ ∧ _ ∧ _
+  rw [upd_other _ 1 _ 0 ne01, upd_same, upd_same, upd_other _ 1 _ 2 ne21, upd_other s 0 _ 2 ne20,
+    upd_other _ 1 _ 3 ne31, upd_other s 0 _ 3 ne30, Nat.zero_mul]
+  exact ⟨rfl, Nat.zero_le N, h2, h3⟩
+
+/-- **`mult` always terminates, with the product in `x`.** -/
+theorem mult_terminates (s : St) : ∃ t, Exec mult s t ∧ t 0 = s 2 * s 3 :=
+  total_sound _ _ _ (mult_total (s 2) (s 3)) s ⟨rfl, rfl⟩
+
+end HoareTotal
+end Leecs

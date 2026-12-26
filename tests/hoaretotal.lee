@@ -1,0 +1,25 @@
+-- Total correctness: mult terminates for every input (proved); a loop without a variant does not.
+import Leecs.Compiler.HoareTotal
+
+open Leecs Leecs.Hoare Leecs.HoareTotal
+
+def init (l : List Nat) : St := fun x => l.getD x 0
+
+def out (o : Option St) (x : Nat) : String :=
+  match o with
+  | some s => s!"{s x}"
+  | none => "out of fuel"
+
+def forever : Com := .while .tt .skip
+
+def lines : List String :=
+  [s!"mult 12 5 = {out (run 100 mult (init [0, 0, 12, 5])) 0}",
+   s!"mult 30 3 = {out (run 100 mult (init [0, 0, 30, 3])) 0}",
+   s!"while true do skip: {out (run 100 forever (init [])) 0}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: mult 12 5 = 60
+-- expect: mult 30 3 = 90
+-- expect: while true do skip: out of fuel

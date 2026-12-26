@@ -54,3 +54,4 @@ import Leecs.Logic.TypeInfer
 import Leecs.Algo.Topo
 import Leecs.Algo.Kruskal
 import Leecs.Logic.FOResolution
+import Leecs.Compiler.HoareTotal

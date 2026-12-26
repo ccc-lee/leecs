@@ -64,6 +64,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.31 | 拓撲排序（Kahn）：輸出無逆向邊、每個頂點恰一次；失敗即有環的證據 | ✅ |
 | v0.32 | Kruskal：選出的邊是輸入邊、成森林、連通每條輸入邊的兩端 | ✅ |
 | v0.33 | 一階 resolution：以 mgu 合併的二元歸結，演算與證明器都健全 | ✅ |
+| v0.34 | Hoare 全正確性：以變量（variant）的 while 規則，健全；mult 必定終止 | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -438,13 +439,19 @@ DFS、最小生成樹、Dijkstra 留作待做。
 **`refute_sound`**（得到空子句 ⟹ 任何論域都沒有模型）。完備性（Herbrand 定理與提升引理）未證；測試：蘇格拉底三段論、
 `P(a), P(x)→P(f(x)) ⊢ P(f(f(a)))`。
 
+## Hoare 全正確性（v0.34 已完成）
+
+`Compiler.HoareTotal`：`[P] c [Q]`（從滿足 P 的狀態必定終止且結束於 Q）。while 規則要求本體嚴格減少一個變量 `V : St → Nat`；
+**`total_sound`**（對變量上界歸納）、`total_partial`（全正確 ⟹ 部分正確，用執行的確定性）、
+**`mult_terminates`**（乘法迴圈對任何輸入都終止且算出 n·k，變量 `n - i`）。
+
 ## 尚未做的主題（截至 v0.30）
 
 以下主題有價值，但證明量大或已由其他函式庫涵蓋，暫不實作：
 - 演算法：DFS、Dijkstra、Kruskal 的最優性（交換論證）、Prim、KMP 字串比對。
 - 邏輯：一階 resolution 的完備性（Herbrand 定理、提升引理）、Skolem 化；HOL 本身；STLC／System F 的強正規化與 System F 的保持性。
 - 可計算性：μ-遞迴 ＝ 圖靈機（Ct `MuEqTuring`）；s-m-n 與遞迴定理對圖靈機的構造（v0.21 以公理化系統代替）。
-- 驗證：LTL 與公平性、Büchi 自動機；Hoare 全正確性。
+- 驗證：LTL 與公平性、Büchi 自動機；Hoare 全正確性的完備性。
 - 數論與密碼（gcd、模冪、RSA）：Std 的 `Gcd`/`Dvd` 與 leemath 已涵蓋數學部分。
 - ZFC：冪集、分離、正則、替換、選擇在 HF 中以句子形式成立。
 

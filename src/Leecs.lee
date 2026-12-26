@@ -15,3 +15,5 @@ import Leecs.Grammar.Chomsky
 import Leecs.Grammar.Examples
 import Leecs.Automata.PDA
 import Leecs.Automata.Pumping
+import Leecs.Turing.Machine
+import Leecs.Turing.Universal

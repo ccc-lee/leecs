@@ -1,0 +1,377 @@
+/-! # A universal Turing machine (as a program)
+
+A machine with states `0 … nQ-1` and symbols `0 … nΓ-1` is *described* by a
+finite table of 5-tuples `(q, s, q', s', d)`. The description is encoded as a
+list of numbers (Gödel numbering) and then as a bit string (each number in
+unary, `1ⁿ0`). The universal program `U` decodes a description and runs it.
+
+Proved:
+- `decode_encode`, `ofBits_toBits`: both encodings can be decoded back;
+- `toTM_ofTM`: the machine rebuilt from its table is the original machine, for
+  any machine that only acts inside its bounds;
+- `universal_correct`: `U ⟨M⟩ w` gives the same answer as running `M` on `w`,
+  step for step (same fuel), so one fixed program simulates every machine. -/
+import Leecs.Turing.Machine
+import Leecs.Prelude
+import Std.ListLemmas
+
+namespace Leecs
+namespace Turing
+
+/-- One row of a transition table. -/
+structure Entry where
+  q : Nat
+  s : Nat
+  q' : Nat
+  s' : Nat
+  d : Dir
+
+/-- A machine description. -/
+structure Desc where
+  start : Nat
+  blank : Nat
+  accept : List Bool
+  table : List Entry
+
+def lookup : List Entry → Nat → Nat → Option (Nat × Nat × Dir)
+  | [], _, _ => none
+  | e :: t, a, b => if e.q = a ∧ e.s = b then some (e.q', e.s', e.d) else lookup t a b
+
+/-- The `i`-th entry, `false` past the end. -/
+def nthB : List Bool → Nat → Bool
+  | [], _ => false
+  | b :: _, 0 => b
+  | _ :: l, i + 1 => nthB l i
+
+/-- `[f k, f (k+1), …, f (k+n-1)]`. -/
+def tab (f : Nat → Bool) : Nat → Nat → List Bool
+  | _, 0 => []
+  | k, n + 1 => f k :: tab f (k + 1) n
+
+theorem nthB_nil (i : Nat) : nthB [] i = false unfolding nthB := rfl
+theorem nthB_zero (b : Bool) (l : List Bool) : nthB (b :: l) 0 = b unfolding nthB := rfl
+theorem nthB_succ (b : Bool) (l : List Bool) (i : Nat) : nthB (b :: l) (i + 1) = nthB l i unfolding nthB := rfl
+theorem tab_zero (f : Nat → Bool) (k : Nat) : tab f k 0 = [] unfolding tab := rfl
+theorem tab_succ (f : Nat → Bool) (k n : Nat) : tab f k (n + 1) = f k :: tab f (k + 1) n unfolding tab := rfl
+
+theorem nthB_tab (f : Nat → Bool) : (n k i : Nat) → nthB (tab f k n) i = if i < n then f (k + i) else false
+  | 0, k, i => by rw [tab_zero, nthB_nil, if_neg (by omega)]
+  | n + 1, k, 0 => by rw [tab_succ, nthB_zero, if_pos (by omega), Nat.add_zero]
+  | n + 1, k, i + 1 => by
+    rw [tab_succ, nthB_succ, nthB_tab f n (k + 1) i]
+    by_cases h : i < n
+    · rw [if_pos h, if_pos (by omega)]
+      have e : k + 1 + i = k + (i + 1) := by omega
+      rw [e]
+    · rw [if_neg h, if_neg (by omega)]
+
+def Desc.toTM (D : Desc) : TM Nat Nat :=
+  ⟨D.start, D.blank, fun q s => lookup D.table q s, fun q => nthB D.accept q⟩
+
+/-! ## From a machine to its table -/
+
+def rowsOf (q s : Nat) : Option (Nat × Nat × Dir) → List Entry
+  | none => []
+  | some (q', s', d) => [⟨q, s, q', s', d⟩]
+
+/-- The table of `M` for states below `nQ` and symbols below `nΓ`. -/
+def table (M : TM Nat Nat) (nQ nΓ : Nat) : List Entry :=
+  (List.range nQ).flatMap (fun q => (List.range nΓ).flatMap (fun s => rowsOf q s (M.delta q s)))
+
+def ofTM (M : TM Nat Nat) (nQ nΓ : Nat) : Desc :=
+  ⟨M.start, M.blank, tab M.accept 0 nQ, table M nQ nΓ⟩
+
+/-- `M` acts only on states below `nQ` and symbols below `nΓ`. -/
+structure Bounded (M : TM Nat Nat) (nQ nΓ : Nat) : Prop where
+  delta_out : ∀ q s, (q ≥ nQ ∨ s ≥ nΓ) → M.delta q s = none
+  accept_out : ∀ q, q ≥ nQ → M.accept q = false
+
+theorem lookup_some : (t : List Entry) → (a b : Nat) → (r : Nat × Nat × Dir) → lookup t a b = some r →
+    ∃ e, e ∈ t ∧ e.q = a ∧ e.s = b ∧ r = (e.q', e.s', e.d)
+  | [], a, b, r, h => by
+    rw [lookup] at h
+    cases h
+  | e :: t, a, b, r, h => by
+    rw [lookup] at h
+    by_cases k : e.q = a ∧ e.s = b
+    · rw [if_pos k] at h
+      cases h
+      exact ⟨e, List.mem_cons_self e t, k.1, k.2, rfl⟩
+    · rw [if_neg k] at h
+      obtain ⟨e', m, h1, h2, h3⟩ := lookup_some t a b r h
+      exact ⟨e', List.mem_cons_of_mem e m, h1, h2, h3⟩
+
+theorem lookup_none : (t : List Entry) → (a b : Nat) → lookup t a b = none →
+    ∀ e, e ∈ t → ¬(e.q = a ∧ e.s = b)
+  | [], a, b, _, e, m => False.elim ((List.mem_nil_iff e).mp m)
+  | e :: t, a, b, h, e', m => by
+    rw [lookup] at h
+    by_cases k : e.q = a ∧ e.s = b
+    · rw [if_pos k] at h
+      cases h
+    · rw [if_neg k] at h
+      cases List.mem_cons.mp m with
+      | inl x => rw [x]; exact k
+      | inr m2 => exact lookup_none t a b h e' m2
+
+theorem mem_rowsOf {q s : Nat} {e : Entry} : (o : Option (Nat × Nat × Dir)) → e ∈ rowsOf q s o →
+    e.q = q ∧ e.s = s ∧ o = some (e.q', e.s', e.d)
+  | none, h => by
+    rw [rowsOf] at h
+    exact False.elim ((List.mem_nil_iff e).mp h)
+  | some (q', s', d), h => by
+    rw [rowsOf] at h
+    cases List.mem_cons.mp h with
+    | inl x => rw [x]; exact ⟨rfl, rfl, rfl⟩
+    | inr m => exact False.elim ((List.mem_nil_iff e).mp m)
+
+/-- Every row of the table is a transition of `M`. -/
+theorem mem_table {M : TM Nat Nat} {nQ nΓ : Nat} {e : Entry} (h : e ∈ table M nQ nΓ) :
+    M.delta e.q e.s = some (e.q', e.s', e.d) unfolding table := by
+  obtain ⟨q, _, h1⟩ := List.mem_flatMap.mp h
+  obtain ⟨s, _, h2⟩ := List.mem_flatMap.mp h1
+  obtain ⟨e1, e2, e3⟩ := mem_rowsOf _ h2
+  rw [e1, e2]
+  exact e3
+
+/-- Every transition of `M` within the bounds is a row of the table. -/
+theorem table_mem {M : TM Nat Nat} {nQ nΓ q s q' s' : Nat} {d : Dir} (hq : q < nQ) (hs : s < nΓ)
+    (h : M.delta q s = some (q', s', d)) : (⟨q, s, q', s', d⟩ : Entry) ∈ table M nQ nΓ unfolding table := by
+  refine List.mem_flatMap.mpr ⟨q, List.mem_range.mpr hq, List.mem_flatMap.mpr ⟨s, List.mem_range.mpr hs, ?_⟩⟩
+  rw [h, rowsOf]
+  exact List.mem_cons_self _ _
+
+theorem lookup_table (M : TM Nat Nat) (nQ nΓ : Nat) (hb : Bounded M nQ nΓ) (a b : Nat) :
+    lookup (table M nQ nΓ) a b = M.delta a b := by
+  cases hl : lookup (table M nQ nΓ) a b with
+  | some r =>
+    obtain ⟨e, m, h1, h2, h3⟩ := lookup_some _ a b r hl
+    rw [← h1, ← h2, mem_table m, h3]
+  | none =>
+    cases hd : M.delta a b with
+    | none => rfl
+    | some r =>
+      obtain ⟨q', s', d⟩ := r
+      by_cases hq : a < nQ
+      · by_cases hs : b < nΓ
+        · have m := table_mem hq hs hd
+          exact False.elim (lookup_none _ a b hl _ m ⟨rfl, rfl⟩)
+        · rw [hb.delta_out a b (Or.inr (by omega))] at hd
+          cases hd
+      · rw [hb.delta_out a b (Or.inl (by omega))] at hd
+        cases hd
+
+theorem accept_tab (M : TM Nat Nat) (nQ : Nat) (hb : ∀ q, q ≥ nQ → M.accept q = false) (q : Nat) :
+    nthB (tab M.accept 0 nQ) q = M.accept q := by
+  rw [nthB_tab, Nat.zero_add]
+  by_cases h : q < nQ
+  · rw [if_pos h]
+  · rw [if_neg h, hb q (by omega)]
+
+/-! ## Running the rebuilt machine -/
+
+theorem decide_eq (M : TM Nat Nat) (n : Nat) (w : List Nat) : M.decide? n w =
+    (match M.run n (M.start, Tape.ofList M.blank w) with
+    | none => none
+    | some c => some (M.accept c.1)) unfolding TM.decide? TM.init := rfl
+
+/-- Two machines with the same blank and the same transitions run alike. -/
+theorem step_congr {M N : TM Nat Nat} (hb : M.blank = N.blank) (hd : ∀ q s, M.delta q s = N.delta q s)
+    (c : TM.Config Nat Nat) : M.step c = N.step c unfolding TM.step := by
+  show (match M.delta c.1 c.2.head with
+    | none => none
+    | some (q', s, d) => some (q', (c.2.write s).move M.blank d)) =
+    (match N.delta c.1 c.2.head with
+    | none => none
+    | some (q', s, d) => some (q', (c.2.write s).move N.blank d))
+  rw [hd, hb]
+
+theorem run_congr {M N : TM Nat Nat} (hb : M.blank = N.blank) (hd : ∀ q s, M.delta q s = N.delta q s) :
+    (n : Nat) → (c : TM.Config Nat Nat) → M.run n c = N.run n c
+  | 0, c => by rw [TM.run, TM.run]
+  | n + 1, c => by
+    rw [TM.run_succ, TM.run_succ, step_congr hb hd c]
+    cases N.step c with
+    | none => rfl
+    | some c' =>
+      show M.run n c' = N.run n c'
+      exact run_congr hb hd n c'
+
+/-- The machine rebuilt from the table of a bounded `M` runs exactly like `M`. -/
+theorem toTM_ofTM_run (M : TM Nat Nat) (nQ nΓ : Nat) (hb : Bounded M nQ nΓ) (n : Nat) (c : TM.Config Nat Nat) :
+    (ofTM M nQ nΓ).toTM.run n c = M.run n c unfolding Desc.toTM ofTM :=
+  run_congr (M := (ofTM M nQ nΓ).toTM) (N := M) rfl (fun q s => lookup_table M nQ nΓ hb q s) n c
+
+theorem toTM_ofTM_decide (M : TM Nat Nat) (nQ nΓ : Nat) (hb : Bounded M nQ nΓ) (n : Nat) (w : List Nat) :
+    (ofTM M nQ nΓ).toTM.decide? n w = M.decide? n w unfolding TM.decide? TM.init Desc.toTM ofTM := by
+  have e1 : (ofTM M nQ nΓ).toTM.start = M.start := rfl
+  have e2 : (ofTM M nQ nΓ).toTM.blank = M.blank := rfl
+  rw [decide_eq, decide_eq, e1, e2, toTM_ofTM_run M nQ nΓ hb]
+  cases M.run n (M.start, Tape.ofList M.blank w) with
+  | none => rfl
+  | some c =>
+    show some ((ofTM M nQ nΓ).toTM.accept c.1) = some (M.accept c.1)
+    have e3 : (ofTM M nQ nΓ).toTM.accept c.1 = nthB (tab M.accept 0 nQ) c.1 := rfl
+    rw [e3, accept_tab M nQ hb.accept_out]
+
+/-! ## Gödel numbering: descriptions as numbers, numbers as bits -/
+
+def dirN : Dir → Nat
+  | Dir.L => 0
+  | Dir.R => 1
+  | Dir.S => 2
+
+def dirOf : Nat → Dir
+  | 0 => Dir.L
+  | 1 => Dir.R
+  | _ => Dir.S
+
+theorem dirOf_dirN (d : Dir) : dirOf (dirN d) = d := by
+  cases d with
+  | L => rw [dirN, dirOf]
+  | R => rw [dirN, dirOf]
+  | S => rw [dirN, dirOf]
+
+def bN : Bool → Nat
+  | false => 0
+  | true => 1
+
+def nB : Nat → Bool
+  | 0 => false
+  | _ => true
+
+theorem nB_bN (b : Bool) : nB (bN b) = b := by
+  cases b with
+  | false => rw [bN, nB]
+  | true => rw [bN, nB]
+
+def encEntries : List Entry → List Nat
+  | [] => []
+  | e :: t => e.q :: e.s :: e.q' :: e.s' :: dirN e.d :: encEntries t
+
+def decEntries : List Nat → Option (List Entry)
+  | [] => some []
+  | q :: s :: q' :: s' :: d :: r =>
+    match decEntries r with
+    | none => none
+    | some t => some (⟨q, s, q', s', dirOf d⟩ :: t)
+  | _ => none
+
+theorem decEntries_nil : decEntries [] = some [] unfolding decEntries := rfl
+theorem decEntries_cons (q s q' s' d : Nat) (r : List Nat) :
+    decEntries (q :: s :: q' :: s' :: d :: r) = (match decEntries r with
+      | none => none
+      | some t => some (⟨q, s, q', s', dirOf d⟩ :: t)) unfolding decEntries := rfl
+
+theorem decEntries_enc : (t : List Entry) → decEntries (encEntries t) = some t
+  | [] => by rw [encEntries, decEntries_nil]
+  | e :: t => by
+    rw [encEntries, decEntries_cons, decEntries_enc t, dirOf_dirN]
+
+/-- Split off the first `n` elements. -/
+def splitAt : Nat → List Nat → Option (List Nat × List Nat)
+  | 0, l => some ([], l)
+  | _ + 1, [] => none
+  | n + 1, x :: l =>
+    match splitAt n l with
+    | none => none
+    | some (a, b) => some (x :: a, b)
+
+theorem splitAt_zero (l : List Nat) : splitAt 0 l = some ([], l) unfolding splitAt := rfl
+theorem splitAt_succ (n x : Nat) (l : List Nat) : splitAt (n + 1) (x :: l) = (match splitAt n l with
+    | none => none
+    | some (a, b) => some (x :: a, b)) unfolding splitAt := rfl
+
+theorem splitAt_append : (a b : List Nat) → splitAt a.length (a ++ b) = some (a, b)
+  | [], b => by rw [List.length_nil, List.nil_append, splitAt_zero]
+  | x :: a, b => by
+    rw [List.length_cons, List.cons_append, splitAt_succ, splitAt_append a b]
+
+/-- `⌜D⌝ = [start, blank, #accept] ++ accept ++ table`. -/
+def encode (D : Desc) : List Nat :=
+  D.start :: D.blank :: D.accept.length :: (D.accept.map bN ++ encEntries D.table)
+
+def decodeT (st bl : Nat) (acc : List Nat) : Option (List Entry) → Option Desc
+  | none => none
+  | some t => some ⟨st, bl, acc.map nB, t⟩
+
+def decodeR (st bl : Nat) : Option (List Nat × List Nat) → Option Desc
+  | none => none
+  | some (acc, rest) => decodeT st bl acc (decEntries rest)
+
+def decode : List Nat → Option Desc
+  | st :: bl :: n :: r => decodeR st bl (splitAt n r)
+  | _ => none
+
+theorem decode_cons (st bl n : Nat) (r : List Nat) : decode (st :: bl :: n :: r) = decodeR st bl (splitAt n r)
+    unfolding decode := rfl
+theorem decodeR_some (st bl : Nat) (acc rest : List Nat) :
+    decodeR st bl (some (acc, rest)) = decodeT st bl acc (decEntries rest) unfolding decodeR := rfl
+theorem decodeT_some (st bl : Nat) (acc : List Nat) (t : List Entry) :
+    decodeT st bl acc (some t) = some ⟨st, bl, acc.map nB, t⟩ unfolding decodeT := rfl
+
+theorem map_nB_bN : (l : List Bool) → (l.map bN).map nB = l
+  | [] => by rw [List.map_nil, List.map_nil]
+  | b :: l => by rw [List.map_cons, List.map_cons, nB_bN, map_nB_bN l]
+
+theorem decode_encode (D : Desc) : decode (encode D) = some D unfolding encode := by
+  rw [decode_cons]
+  have e : D.accept.length = (D.accept.map bN).length := (List.length_map _ _).symm
+  rw [e, splitAt_append, decodeR_some, decEntries_enc, decodeT_some, map_nB_bN]
+
+/-- Each number in unary, `1ⁿ0`. -/
+def toBits : List Nat → List Bool
+  | [] => []
+  | n :: l => List.replicate n true ++ false :: toBits l
+
+def ofBitsAux : Nat → List Bool → List Nat
+  | _, [] => []
+  | k, true :: r => ofBitsAux (k + 1) r
+  | k, false :: r => k :: ofBitsAux 0 r
+
+def ofBits (b : List Bool) : List Nat := ofBitsAux 0 b
+
+theorem ofBitsAux_nil (k : Nat) : ofBitsAux k [] = [] unfolding ofBitsAux := rfl
+theorem ofBitsAux_true (k : Nat) (r : List Bool) : ofBitsAux k (true :: r) = ofBitsAux (k + 1) r unfolding ofBitsAux := rfl
+theorem ofBitsAux_false (k : Nat) (r : List Bool) : ofBitsAux k (false :: r) = k :: ofBitsAux 0 r unfolding ofBitsAux := rfl
+
+theorem ofBitsAux_rep (r : List Bool) : (n k : Nat) →
+    ofBitsAux k (List.replicate n true ++ false :: r) = (k + n) :: ofBitsAux 0 r
+  | 0, k => by rw [List.replicate, List.nil_append, ofBitsAux_false, Nat.add_zero]
+  | n + 1, k => by
+    rw [List.replicate, List.cons_append, ofBitsAux_true, ofBitsAux_rep r n (k + 1)]
+    have e : k + 1 + n = k + (n + 1) := by omega
+    rw [e]
+
+theorem ofBitsAux_toBits : (l : List Nat) → ofBitsAux 0 (toBits l) = l
+  | [] => by rw [toBits, ofBitsAux_nil]
+  | n :: l => by
+    rw [toBits, ofBitsAux_rep, Nat.zero_add, ofBitsAux_toBits l]
+
+theorem ofBits_toBits (l : List Nat) : ofBits (toBits l) = l unfolding ofBits := ofBitsAux_toBits l
+
+/-! ## The universal program -/
+
+/-- `U code fuel w`: decode the bit string `code` as a machine and run it on `w`. -/
+def runDesc (fuel : Nat) (w : List Nat) : Option Desc → Option Bool
+  | none => none
+  | some D => D.toTM.decide? fuel w
+
+def U (code : List Bool) (fuel : Nat) (w : List Nat) : Option Bool := runDesc fuel w (decode (ofBits code))
+
+theorem runDesc_some (fuel : Nat) (w : List Nat) (D : Desc) : runDesc fuel w (some D) = D.toTM.decide? fuel w
+  unfolding runDesc := rfl
+
+/-- The code of a machine. -/
+def code (M : TM Nat Nat) (nQ nΓ : Nat) : List Bool := toBits (encode (ofTM M nQ nΓ))
+
+/-- **Universality**: one fixed program `U`, given the code of any bounded
+machine `M`, answers exactly as `M` does, with the same fuel. -/
+theorem universal_correct (M : TM Nat Nat) (nQ nΓ : Nat) (hb : Bounded M nQ nΓ) (n : Nat) (w : List Nat) :
+    U (code M nQ nΓ) n w = M.decide? n w unfolding U code := by
+  show runDesc n w (decode (ofBits (toBits (encode (ofTM M nQ nΓ))))) = M.decide? n w
+  rw [ofBits_toBits, decode_encode, runDesc_some]
+  exact toTM_ofTM_decide M nQ nΓ hb n w
+
+end Turing
+end Leecs

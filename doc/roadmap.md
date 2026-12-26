@@ -37,7 +37,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.4 | M3c 文法與喬姆斯基階層：Type 0–3 文法、推導、範例語言 | ✅ |
 | v0.5 | M3d 堆疊自動機（PDA）：aⁿbⁿ、回文、括號；CFG → PDA | ✅ |
 | v0.6 | M3e 抽取引理：aⁿbⁿ 非正規（pumping lemma 證明） | ✅ |
-| v0.7 | M3f 圖靈機與 LBA：單帶 TM 模擬器、aⁿbⁿcⁿ／ww 判定器、二進位加一、忙碌海狸；**通用圖靈機（UTM）** | ⬜ |
+| v0.7 | M3f 圖靈機與 LBA：單帶 TM 模擬器、aⁿbⁿcⁿ／ww 判定器、二進位加一、忙碌海狸；**通用圖靈機（UTM）** | ✅ |
 | v0.8 | M3g 可計算性：停機問題不可判定（對角化證明）、λ 演算、Church 1936（λ-可定義、正規形問題不可判定、Church 論題）、μ-遞迴 | ⬜ |
 | v0.9 | M3h 複雜度類別 P、NP、coNP、P vs NP；SAT 與 NP-complete：CNF、DPLL（可靠＋完備）、證書驗證器、歸約 3-SAT／團／獨立集／頂點覆蓋／子集和、Cook–Levin 陳述 | ⬜ |
 | v0.10 | M4a 命題（布林）邏輯：語法、真值表語意、Hilbert 系統、自然演繹、Gentzen 相繼式（LK），可靠性與完備性 | ⬜ |
@@ -142,6 +142,15 @@ Mealy／Moore 機與以 `aⁿbᵐ` 為例的 DFA 留到 v0.4 與文法一起做�
 - **定理**：沒有 DFA 接受 `aⁿbⁿ`；同樣手法用於 `aⁿbⁿcⁿ` 不是 CFL 留待（CFL 抽取引理較重）。
 
 ### M3f 圖靈機（`Leecs.Turing`）
+
+已完成（v0.7）：`Leecs.Turing.Machine`：拉鍊式紙帶、以燃料執行的 `run`（`run_mono`：燃料多不改結果）、
+**`incr_correct`**（二進位加一機對任何位元輸入都停在接受態且值加一）。`Leecs.Turing.Universal`：機器描述（5 元組表）、
+Gödel 編號 `encode`／`decode`（**`decode_encode`**）、一元位元編碼（**`ofBits_toBits`**）、由機器建表再重建
+（`lookup_table`、`toTM_ofTM_decide`），以及 **`universal_correct`**：固定的通用程式 `U` 拿到任何有界機器的編碼，
+答案與該機器（同燃料）完全相同。測試：aⁿbⁿcⁿ 標記機與辨識器在所有長度 ≤ 6 的字上一致、2 狀態忙碌海狸（6 步、4 個 1）、
+`U` 執行 aⁿbⁿcⁿ 機與忙碌海狸的編碼。
+說明：`U` 是 Lee 程式（以 Lee 函式為「計算模型」的通用直譯器），不是以 TM 狀態表寫成的 UTM；後者以表格展示即可，
+不另證明。LBA、ww 判定器留作範例待做。
 - 單帶 TM：帶子為 `(左 list, 目前符號, 右 list)` 的 zipper；`step`、`run fuel`。
 - 範例機器：二進位加一、`aⁿbⁿcⁿ` 判定器、複製字串、忙碌海狸（2、3 狀態）。
 - **定理**：加一機對所有輸入正確（`toNat` 規格）；`aⁿbⁿcⁿ` 機在接受的輸入上正確（以 fuel 界）。

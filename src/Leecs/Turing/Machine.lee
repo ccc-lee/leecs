@@ -1,0 +1,239 @@
+/-! # Turing machines
+
+A single-tape machine: the tape is a zipper (cells to the left, reversed; the
+cell under the head; cells to the right), blank beyond. `delta q s` gives the
+next state, the symbol to write and the move, or `none` to halt. `run` takes
+fuel and returns the halted configuration, or `none` when the fuel runs out
+("not decided yet", not "rejected").
+
+Proved: the binary increment machine (least significant bit first) adds one
+to every input (`incr_correct`). -/
+import Std.Arith
+import Std.List
+
+namespace Leecs
+namespace Turing
+
+inductive Dir where
+  | L
+  | R
+  | S
+deriving DecidableEq
+
+structure Tape (Γ : Type) where
+  left : List Γ
+  head : Γ
+  right : List Γ
+
+namespace Tape
+
+variable {Γ : Type}
+
+def ofList (b : Γ) : List Γ → Tape Γ
+  | [] => ⟨[], b, []⟩
+  | x :: xs => ⟨[], x, xs⟩
+
+def write (t : Tape Γ) (s : Γ) : Tape Γ := ⟨t.left, s, t.right⟩
+
+def moveL (b : Γ) (t : Tape Γ) : Tape Γ :=
+  match t.left with
+  | [] => ⟨[], b, t.head :: t.right⟩
+  | x :: l => ⟨l, x, t.head :: t.right⟩
+
+def moveR (b : Γ) (t : Tape Γ) : Tape Γ :=
+  match t.right with
+  | [] => ⟨t.head :: t.left, b, []⟩
+  | x :: r => ⟨t.head :: t.left, x, r⟩
+
+def move (b : Γ) (t : Tape Γ) : Dir → Tape Γ
+  | Dir.L => moveL b t
+  | Dir.R => moveR b t
+  | Dir.S => t
+
+/-- All cells from the leftmost stored one. -/
+def toList (t : Tape Γ) : List Γ := t.left.reverse ++ t.head :: t.right
+
+end Tape
+
+structure TM (Q Γ : Type) where
+  start : Q
+  blank : Γ
+  delta : Q → Γ → Option (Q × Γ × Dir)
+  accept : Q → Bool
+
+namespace TM
+
+variable {Q Γ : Type}
+
+abbrev Config (Q Γ : Type) := Q × Tape Γ
+
+/-- One step, or `none` if the machine halts here. -/
+def step (M : TM Q Γ) (c : Config Q Γ) : Option (Config Q Γ) :=
+  match M.delta c.1 c.2.head with
+  | none => none
+  | some (q', s, d) => some (q', (c.2.write s).move M.blank d)
+
+/-- Run with fuel: `some c` is the halted configuration. -/
+def run (M : TM Q Γ) : Nat → Config Q Γ → Option (Config Q Γ)
+  | 0, _ => none
+  | n + 1, c =>
+    match M.step c with
+    | none => some c
+    | some c' => run M n c'
+
+def init (M : TM Q Γ) (w : List Γ) : Config Q Γ := (M.start, Tape.ofList M.blank w)
+
+/-- Accept / reject after at most `n` steps (`none`: still running). -/
+def decide? (M : TM Q Γ) (n : Nat) (w : List Γ) : Option Bool :=
+  match M.run n (M.init w) with
+  | none => none
+  | some c => some (M.accept c.1)
+
+/-- Number of steps until halting, if within the fuel. -/
+def steps (M : TM Q Γ) : Nat → Config Q Γ → Option Nat
+  | 0, _ => none
+  | n + 1, c =>
+    match M.step c with
+    | none => some 0
+    | some c' => (steps M n c').map (· + 1)
+
+theorem run_succ (M : TM Q Γ) (n : Nat) (c : Config Q Γ) :
+    M.run (n + 1) c = (match M.step c with
+      | none => some c
+      | some c' => M.run n c') unfolding run := rfl
+
+theorem run_halt (M : TM Q Γ) (n : Nat) (c : Config Q Γ) (h : M.step c = none) : M.run (n + 1) c = some c := by
+  rw [run_succ, h]
+
+theorem run_step (M : TM Q Γ) (n : Nat) (c c' : Config Q Γ) (h : M.step c = some c') :
+    M.run (n + 1) c = M.run n c' := by
+  rw [run_succ, h]
+
+/-- More fuel never changes a halted result. -/
+theorem run_mono (M : TM Q Γ) : (n : Nat) → (c d : Config Q Γ) → M.run n c = some d → M.run (n + 1) c = some d
+  | 0, c, d, h => by
+    rw [run] at h
+    cases h
+  | n + 1, c, d, h => by
+    rw [run_succ] at h
+    rw [run_succ]
+    cases hs : M.step c with
+    | none =>
+      rw [hs] at h
+      show some c = some d
+      exact h
+    | some c' =>
+      rw [hs] at h
+      show M.run (n + 1) c' = some d
+      exact run_mono M n c' d h
+
+end TM
+
+/-! ## Binary increment
+
+Bits least significant first on the tape, head on the first bit. State 0
+carries: a `1` becomes `0` and the head moves right; a `0` or blank becomes
+`1` and the machine halts in state 1. Symbols: 0, 1, 2 = blank. -/
+
+def incr : TM Nat Nat :=
+  ⟨0, 2, fun q s => match q, s with
+    | 0, 1 => some (0, 0, Dir.R)
+    | 0, _ => some (1, 1, Dir.S)
+    | _, _ => none, fun q => q == 1⟩
+
+/-- The value of bits, least significant first. -/
+def bitsVal : List Nat → Nat
+  | [] => 0
+  | b :: bs => b + 2 * bitsVal bs
+
+/-- A list of bits (each 0 or 1). -/
+def Bits : List Nat → Prop
+  | [] => True
+  | b :: bs => (b = 0 ∨ b = 1) ∧ Bits bs
+
+/-- Increment as a list function. -/
+def inc : List Nat → List Nat
+  | [] => [1]
+  | b :: bs => if b = 1 then 0 :: inc bs else 1 :: bs
+
+theorem bitsVal_inc : (bs : List Nat) → Bits bs → bitsVal (inc bs) = bitsVal bs + 1
+  | [], _ => by rw [inc, bitsVal, bitsVal, bitsVal]; omega
+  | b :: bs, hb => by
+    rw [Bits] at hb
+    rw [inc]
+    by_cases e : b = 1
+    · rw [if_pos e, bitsVal, bitsVal, bitsVal_inc bs hb.2, e]
+      omega
+    · rw [if_neg e, bitsVal, bitsVal]
+      have : b = 0 := by
+        cases hb.1 with
+        | inl h => exact h
+        | inr h => exact (e h).elim
+      rw [this]
+      omega
+
+/-- The head on the first of `bs`, with `l` to the left. -/
+def tapeAt (l : List Nat) : List Nat → Tape Nat
+  | [] => ⟨l, 2, []⟩
+  | b :: bs => ⟨l, b, bs⟩
+
+theorem moveR_eq (l : List Nat) (h : Nat) (r : List Nat) :
+    Tape.moveR 2 ⟨l, h, r⟩ = tapeAt (h :: l) r unfolding Tape.moveR tapeAt := by
+  cases r <;> rfl
+
+theorem incr_run : (bs : List Nat) → Bits bs → (l : List Nat) →
+    ∃ n t, incr.run n (0, tapeAt l bs) = some (1, t) ∧ t.toList = l.reverse ++ inc bs
+    unfolding Tape.toList
+  | [], _, l => by
+    have s1 : incr.step (0, tapeAt l []) = some (1, ⟨l, 1, []⟩) := by
+      unfold TM.step incr tapeAt Tape.write Tape.move; rfl
+    have s2 : incr.step (1, ⟨l, 1, []⟩) = none := by
+      unfold TM.step incr; rfl
+    refine ⟨2, ⟨l, 1, []⟩, ?_, ?_⟩
+    · rw [TM.run_step incr 1 _ _ s1]
+      exact TM.run_halt incr 0 _ s2
+    · show l.reverse ++ [1] = l.reverse ++ inc []
+      rw [inc]
+  | b :: bs, hb, l => by
+    rw [Bits] at hb
+    by_cases e : b = 1
+    · subst e
+      obtain ⟨n, t, hr, ht⟩ := incr_run bs hb.2 (0 :: l)
+      have s1 : incr.step (0, tapeAt l (1 :: bs)) = some (0, tapeAt (0 :: l) bs) := by
+        rw [← moveR_eq]
+        unfold TM.step incr tapeAt Tape.write Tape.move; rfl
+      refine ⟨n + 1, t, ?_, ?_⟩
+      · rw [TM.run_step incr n _ _ s1]
+        exact hr
+      · rw [ht, inc, if_pos rfl, List.reverse_cons, List.append_assoc, List.cons_append, List.nil_append]
+    · have b0 : b = 0 := by
+        cases hb.1 with
+        | inl h => exact h
+        | inr h => exact (e h).elim
+      subst b0
+      have s1 : incr.step (0, tapeAt l (0 :: bs)) = some (1, ⟨l, 1, bs⟩) := by
+        unfold TM.step incr tapeAt Tape.write Tape.move; rfl
+      have s2 : incr.step (1, ⟨l, 1, bs⟩) = none := by
+        unfold TM.step incr; rfl
+      refine ⟨2, ⟨l, 1, bs⟩, ?_, ?_⟩
+      · rw [TM.run_step incr 1 _ _ s1]
+        exact TM.run_halt incr 0 _ s2
+      · show l.reverse ++ 1 :: bs = l.reverse ++ inc (0 :: bs)
+        rw [inc, if_neg e]
+
+/-- **The increment machine is correct**: on any binary input it halts in the
+accepting state with the input plus one on the tape. -/
+theorem incr_correct (bs : List Nat) (hb : Bits bs) :
+    ∃ n t, incr.run n (incr.init bs) = some (1, t) ∧ bitsVal t.toList = bitsVal bs + 1 := by
+  have e : incr.init bs = (0, tapeAt [] bs) := by
+    unfold TM.init incr
+    cases bs with
+    | nil => unfold Tape.ofList tapeAt; rfl
+    | cons b r => unfold Tape.ofList tapeAt; rfl
+  obtain ⟨n, t, hr, ht⟩ := incr_run bs hb []
+  refine ⟨n, t, by rw [e]; exact hr, ?_⟩
+  rw [ht, List.reverse_nil, List.nil_append]
+  exact bitsVal_inc bs hb
+
+end Turing
+end Leecs

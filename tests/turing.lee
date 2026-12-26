@@ -1,0 +1,64 @@
+-- Turing machines: binary increment, aⁿbⁿcⁿ, a busy beaver, and the universal program.
+import Leecs.Turing.Universal
+import Leecs.Grammar.Examples
+
+open Leecs Leecs.Turing
+
+/-- aⁿbⁿcⁿ by marking: a ↦ X, b ↦ Y, c ↦ Z. Symbols a=0 b=1 c=2 blank=3 X=4 Y=5 Z=6. -/
+def abc : TM Nat Nat :=
+  ⟨0, 3, fun q s => match q, s with
+    | 0, 0 => some (1, 4, Dir.R)
+    | 0, 5 => some (4, 5, Dir.R)
+    | 1, 0 => some (1, 0, Dir.R)
+    | 1, 5 => some (1, 5, Dir.R)
+    | 1, 1 => some (2, 5, Dir.R)
+    | 2, 1 => some (2, 1, Dir.R)
+    | 2, 6 => some (2, 6, Dir.R)
+    | 2, 2 => some (3, 6, Dir.L)
+    | 3, 4 => some (0, 4, Dir.R)
+    | 3, s => if s = 3 then none else some (3, s, Dir.L)
+    | 4, 5 => some (4, 5, Dir.R)
+    | 4, 6 => some (4, 6, Dir.R)
+    | 4, 3 => some (6, 3, Dir.S)
+    | _, _ => none, fun q => q == 6⟩
+
+/-- The 2-state busy beaver: 6 steps, four 1s. -/
+def bb2 : TM Nat Nat :=
+  ⟨0, 0, fun q s => match q, s with
+    | 0, 0 => some (1, 1, Dir.R)
+    | 0, 1 => some (1, 1, Dir.L)
+    | 1, 0 => some (0, 1, Dir.L)
+    | 1, 1 => some (2, 1, Dir.R)
+    | _, _ => none, fun q => q == 2⟩
+
+def toSym : Char → Nat
+  | 'a' => 0
+  | 'b' => 1
+  | _ => 2
+
+def abcAgree (L : Nat) : Bool :=
+  (Grammar.words ['a', 'b', 'c'] L).all (fun w => abc.decide? 200 (w.map toSym) == some (Grammar.isAnbncn w))
+
+def ones (c : Option (TM.Config Nat Nat)) : Nat :=
+  match c with
+  | none => 0
+  | some (_, t) => (t.toList.filter (· == 1)).length
+
+example (bs : List Nat) (hb : Bits bs) :
+    ∃ n t, incr.run n (incr.init bs) = some (1, t) ∧ bitsVal t.toList = bitsVal bs + 1 := incr_correct bs hb
+
+def lines : List String :=
+  [s!"incr {(incr.run 20 (incr.init [1, 1, 0, 1])).map (fun c => c.2.toList)}",
+   s!"abc {abc.decide? 200 [0, 0, 1, 1, 2, 2]} {abc.decide? 200 [0, 1, 1, 2]} agree={abcAgree 6}",
+   s!"bb2 steps={bb2.steps 20 (bb2.init [])} ones={ones (bb2.run 20 (bb2.init []))}",
+   s!"code length={(code abc 7 7).length}",
+   s!"U {U (code abc 7 7) 200 [0, 1, 2]} {U (code abc 7 7) 200 [0, 1, 2, 2]} {U (code bb2 3 2) 20 []}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: incr (some [0, 0, 1, 1])
+-- expect: abc (some true) (some false) agree=true
+-- expect: bb2 steps=(some 6) ones=4
+-- expect: code length=318
+-- expect: U (some true) (some false) (some true)

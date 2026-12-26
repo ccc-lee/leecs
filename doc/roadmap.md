@@ -78,6 +78,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.45 | Horn-SAT 多項式時間：最小模型標記法，健全且完備 | ✅ |
 | v0.46 | 錯誤更正碼：Hamming 距離是度量、最小距離 2t+1 可唯一解碼、Hamming(7,4) 更正任一位元錯誤 | ✅ |
 | v0.47 | SAT ≤ 3-SAT：以新變數切分子句，可滿足性等價 | ✅ |
+| v0.48 | 分散式系統：Lamport 邏輯時鐘的時鐘條件 | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -525,6 +526,11 @@ Hamming(7,4)：**`hamming_corrects`**（任一單一位元翻轉或無錯，症�
 `Complexity.ThreeSAT`：長子句以新變數 y 切成 `(l₁ ∨ l₂ ∨ y) ∧ (¬y ∨ l₃ ∨ …)`，各子句使用不同區段的新變數。
 `to3_small`（每個子句至多 3 個文字）、`to3_back`、`to3_forth`（模型可延伸），**`three_sat_equisat`**（`φ` 可滿足 ⟺ `reduce φ` 可滿足）；
 輸出大小為多項式，故 3-SAT 與 SAT 同為 NP 完全。
+
+## Lamport 邏輯時鐘（v0.48 已完成）
+
+`Distributed.Lamport`：事件序列（本地、送出、接收），每個行程的計數器；接收時先跳過訊息所帶的時間戳。happens-before `HB`（同行程次序、送出先於接收、遞移）。
+**`clock_condition`**（`a` happens-before `b` ⟹ `ts a < ts b`，訊息編號只送一次），輔助：`st_mono`、`apply_inc`、`M_stays`。測試展示逆命題不成立。
 
 ## 尚未做的主題（截至 v0.30）
 

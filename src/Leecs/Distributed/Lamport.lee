@@ -1,0 +1,185 @@
+/-! # Lamport's logical clocks
+
+A run is a sequence of events `ev 0, ev 1, …`: a local step, a send of
+message `m`, or the receipt of `m`, each at a process. Every process keeps a
+counter: it adds one at each of its events, and a receipt first jumps past the
+timestamp carried by the message. `ts ev k` is the timestamp of event `k`.
+
+Happens-before `HB` (Lamport 1978) is the least transitive relation
+containing the order of events at one process and each send before its
+receipt.
+- **`clock_condition`**: if `a` happens before `b` then `ts a < ts b`
+  (message identifiers are sent once: `OneSend`). -/
+import Std.Arith
+
+namespace Leecs
+namespace Lamport
+
+inductive Ev where
+  | loc (p : Nat)
+  | send (p m : Nat)
+  | recv (p m : Nat)
+
+def proc : Ev → Nat
+  | .loc p => p
+  | .send p _ => p
+  | .recv p _ => p
+
+structure St where
+  C : Nat → Nat
+  M : Nat → Nat
+
+def upd (f : Nat → Nat) (x v : Nat) : Nat → Nat := fun y => if y = x then v else f y
+
+theorem upd_same (f : Nat → Nat) (x v : Nat) : upd f x v x = v unfolding upd := by
+  show (if x = x then v else f x) = v
+  rw [if_pos rfl]
+
+theorem upd_other (f : Nat → Nat) (x v y : Nat) (h : ¬ y = x) : upd f x v y = f y unfolding upd := by
+  show (if y = x then v else f y) = f y
+  rw [if_neg h]
+
+def mx (a b : Nat) : Nat := if a ≤ b then b else a
+theorem le_mx_l (a b : Nat) : a ≤ mx a b := by
+  rw [mx]; by_cases h : a ≤ b
+  · rw [if_pos h]; exact h
+  · rw [if_neg h]; omega
+theorem le_mx_r (a b : Nat) : b ≤ mx a b := by
+  rw [mx]; by_cases h : a ≤ b
+  · rw [if_pos h]; omega
+  · rw [if_neg h]; omega
+
+def apply (s : St) : Ev → St
+  | .loc p => ⟨upd s.C p (s.C p + 1), s.M⟩
+  | .send p m => ⟨upd s.C p (s.C p + 1), upd s.M m (s.C p + 1)⟩
+  | .recv p m => ⟨upd s.C p (mx (s.C p) (s.M m) + 1), s.M⟩
+
+/-- The state before event `k`. -/
+def st (ev : Nat → Ev) : Nat → St
+  | 0 => ⟨fun _ => 0, fun _ => 0⟩
+  | k + 1 => apply (st ev k) (ev k)
+
+/-- The timestamp of event `k`: its process's clock right after it. -/
+def ts (ev : Nat → Ev) (k : Nat) : Nat := (st ev (k + 1)).C (proc (ev k))
+
+theorem st_succ (ev : Nat → Ev) (k : Nat) : st ev (k + 1) = apply (st ev k) (ev k) := by rw [st]
+
+theorem apply_loc (s : St) (p : Nat) : apply s (.loc p) = ⟨upd s.C p (s.C p + 1), s.M⟩ := by rw [apply]
+theorem apply_send (s : St) (p m : Nat) : apply s (.send p m) = ⟨upd s.C p (s.C p + 1), upd s.M m (s.C p + 1)⟩ := by
+  rw [apply]
+theorem apply_recv (s : St) (p m : Nat) : apply s (.recv p m) = ⟨upd s.C p (mx (s.C p) (s.M m) + 1), s.M⟩ := by
+  rw [apply]
+theorem proc_loc (p : Nat) : proc (.loc p) = p := by rw [proc]
+theorem proc_send (p m : Nat) : proc (.send p m) = p := by rw [proc]
+theorem proc_recv (p m : Nat) : proc (.recv p m) = p := by rw [proc]
+
+/-! ## Clocks only grow, and each event increments its own -/
+
+theorem apply_mono (s : St) (e : Ev) (q : Nat) : s.C q ≤ (apply s e).C q := by
+  cases e with
+  | loc p =>
+    rw [apply_loc]; show s.C q ≤ upd s.C p (s.C p + 1) q
+    by_cases h : q = p
+    · rw [h, upd_same]; omega
+    · rw [upd_other _ _ _ _ h]; omega
+  | send p m =>
+    rw [apply_send]; show s.C q ≤ upd s.C p (s.C p + 1) q
+    by_cases h : q = p
+    · rw [h, upd_same]; omega
+    · rw [upd_other _ _ _ _ h]; omega
+  | recv p m =>
+    rw [apply_recv]; show s.C q ≤ upd s.C p (mx (s.C p) (s.M m) + 1) q
+    by_cases h : q = p
+    · rw [h, upd_same]; have := le_mx_l (s.C p) (s.M m); omega
+    · rw [upd_other _ _ _ _ h]; omega
+
+theorem apply_inc (s : St) (e : Ev) : s.C (proc e) < (apply s e).C (proc e) := by
+  cases e with
+  | loc p => rw [apply_loc, proc_loc]; show s.C p < upd s.C p (s.C p + 1) p; rw [upd_same]; omega
+  | send p m => rw [apply_send, proc_send]; show s.C p < upd s.C p (s.C p + 1) p; rw [upd_same]; omega
+  | recv p m =>
+    rw [apply_recv, proc_recv]
+    show s.C p < upd s.C p (mx (s.C p) (s.M m) + 1) p
+    rw [upd_same]; have := le_mx_l (s.C p) (s.M m); omega
+
+theorem st_mono (ev : Nat → Ev) (q i : Nat) : (d : Nat) → (st ev i).C q ≤ (st ev (i + d)).C q
+  | 0 => Nat.le_refl _
+  | d + 1 => by
+    have ih := st_mono ev q i d
+    have e : i + (d + 1) = (i + d) + 1 := by omega
+    rw [e, st_succ]
+    have := apply_mono (st ev (i + d)) (ev (i + d)) q
+    omega
+
+theorem ts_lt_later (ev : Nat → Ev) (i j : Nat) (h : i < j) (hp : proc (ev i) = proc (ev j)) : ts ev i < ts ev j
+    unfolding ts := by
+  show (st ev (i + 1)).C (proc (ev i)) < (st ev (j + 1)).C (proc (ev j))
+  have m := st_mono ev (proc (ev j)) (i + 1) (j - (i + 1))
+  have e : i + 1 + (j - (i + 1)) = j := by omega
+  rw [e] at m
+  rw [st_succ ev j]
+  have inc := apply_inc (st ev j) (ev j)
+  rw [hp]
+  omega
+
+/-! ## Messages keep their timestamp -/
+
+abbrev OneSend (ev : Nat → Ev) : Prop := ∀ i k p q m, ev i = .send p m → ev k = .send q m → i = k
+
+theorem M_send (ev : Nat → Ev) (i p m : Nat) (h : ev i = .send p m) : (st ev (i + 1)).M m = ts ev i unfolding ts := by
+  show (st ev (i + 1)).M m = (st ev (i + 1)).C (proc (ev i))
+  rw [st_succ, h, apply_send, proc_send]
+  show upd (st ev i).M m ((st ev i).C p + 1) m = upd (st ev i).C p ((st ev i).C p + 1) p
+  rw [upd_same, upd_same]
+
+theorem M_keep (s : St) (e : Ev) (m : Nat) (h : ∀ p, e ≠ .send p m) : (apply s e).M m = s.M m := by
+  cases e with
+  | loc p => rw [apply_loc]
+  | recv p m' => rw [apply_recv]
+  | send p m' =>
+    rw [apply_send]
+    show upd s.M m' (s.C p + 1) m = s.M m
+    by_cases e : m = m'
+    · rw [e] at h; exact (h p rfl).elim
+    · rw [upd_other _ _ _ _ e]
+
+theorem M_stays (ev : Nat → Ev) (one : OneSend ev) (i p m : Nat) (h : ev i = .send p m) :
+    (d : Nat) → (st ev (i + 1 + d)).M m = ts ev i
+  | 0 => M_send ev i p m h
+  | d + 1 => by
+    have e : i + 1 + (d + 1) = (i + 1 + d) + 1 := by omega
+    rw [e, st_succ, M_keep]
+    · exact M_stays ev one i p m h d
+    · intro q hq
+      have := one i (i + 1 + d) p q m h hq
+      omega
+
+/-! ## Happens-before and the clock condition -/
+
+inductive HB (ev : Nat → Ev) : Nat → Nat → Prop where
+  | local {i j : Nat} : i < j → proc (ev i) = proc (ev j) → HB ev i j
+  | msg {i j p q m : Nat} : ev i = .send p m → ev j = .recv q m → i < j → HB ev i j
+  | trans {i j k : Nat} : HB ev i j → HB ev j k → HB ev i k
+
+theorem recv_after (ev : Nat → Ev) (one : OneSend ev) (i j p q m : Nat) (hs : ev i = .send p m) (hr : ev j = .recv q m)
+    (h : i < j) : ts ev i < ts ev j unfolding ts := by
+  have keep := M_stays ev one i p m hs (j - (i + 1))
+  have e : i + 1 + (j - (i + 1)) = j := by omega
+  rw [e] at keep
+  show (st ev (i + 1)).C (proc (ev i)) < (st ev (j + 1)).C (proc (ev j))
+  have ti : (st ev (i + 1)).C (proc (ev i)) = ts ev i := rfl
+  rw [ti, ← keep, st_succ ev j, hr, apply_recv, proc_recv]
+  show (st ev j).M m < upd (st ev j).C q (mx ((st ev j).C q) ((st ev j).M m) + 1) q
+  rw [upd_same]
+  have := le_mx_r ((st ev j).C q) ((st ev j).M m)
+  omega
+
+/-- **The clock condition.** -/
+theorem clock_condition (ev : Nat → Ev) (one : OneSend ev) {i j : Nat} (h : HB ev i j) : ts ev i < ts ev j := by
+  induction h with
+  | «local» hij hp => exact ts_lt_later ev _ _ hij hp
+  | msg hs hr hij => exact recv_after ev one _ _ _ _ _ hs hr hij
+  | trans _ _ ih1 ih2 => omega
+
+end Lamport
+end Leecs

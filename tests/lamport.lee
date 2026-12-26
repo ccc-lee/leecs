@@ -1,0 +1,37 @@
+-- Lamport clocks on a three-process run.
+import Leecs.Distributed.Lamport
+
+open Leecs Leecs.Lamport
+
+def showE : Ev → String
+  | .loc p => s!"P{p} local"
+  | .send p m => s!"P{p} send m{m}"
+  | .recv p m => s!"P{p} recv m{m}"
+
+def run : List Ev :=
+  [.loc 0, .send 0 1, .loc 1, .loc 1, .loc 1, .recv 1 1, .send 1 2, .loc 2, .recv 2 2, .loc 0]
+
+def ev (k : Nat) : Ev := run.getD k (.loc 0)
+
+def lines : List String :=
+  (List.range run.length).map (fun k => s!"{k}: {showE (ev k)} @ {ts ev k}") ++
+  [s!"event 1 → event 5 (message m1): {ts ev 1} < {ts ev 5}",
+   s!"event 1 → event 8 (via m1, P1, m2): {ts ev 1} < {ts ev 8}",
+   s!"events 3 and 9 are concurrent, yet {ts ev 3} < {ts ev 9}: the converse fails"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: 0: P0 local @ 1
+-- expect: 1: P0 send m1 @ 2
+-- expect: 2: P1 local @ 1
+-- expect: 3: P1 local @ 2
+-- expect: 4: P1 local @ 3
+-- expect: 5: P1 recv m1 @ 4
+-- expect: 6: P1 send m2 @ 5
+-- expect: 7: P2 local @ 1
+-- expect: 8: P2 recv m2 @ 6
+-- expect: 9: P0 local @ 3
+-- expect: event 1 → event 5 (message m1): 2 < 4
+-- expect: event 1 → event 8 (via m1, P1, m2): 2 < 6
+-- expect: events 3 and 9 are concurrent, yet 2 < 3: the converse fails

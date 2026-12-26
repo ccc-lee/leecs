@@ -67,3 +67,4 @@ import Leecs.Computability.CL
 import Leecs.Complexity.HornSAT
 import Leecs.Coding.Hamming
 import Leecs.Complexity.ThreeSAT
+import Leecs.Distributed.Lamport

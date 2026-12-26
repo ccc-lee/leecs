@@ -1,0 +1,261 @@
+/-! # A verified compiler: expressions to a stack machine
+
+Arithmetic expressions with variables and `let`, an evaluator (the
+semantics), a stack machine, and a compiler.
+- **`compile_correct`**: running the compiled code pushes the expression's value;
+- **`fold_correct`**: constant folding (with `0 + e`, `e * 1`, … laws) keeps the value;
+- `run_compile`: the whole pipeline on an empty stack.
+
+`let x = a in b` binds variable `x` while `b` runs; the machine keeps a
+variable store as an association list and `bind`/`unbind` instructions. -/
+import Std.Arith
+import Std.List
+
+namespace Leecs
+namespace Stack
+
+inductive Ex where
+  | num (n : Nat)
+  | var (x : Nat)
+  | add (a b : Ex)
+  | sub (a b : Ex)
+  | mul (a b : Ex)
+  | letE (x : Nat) (a b : Ex)
+
+open Ex
+
+abbrev Env := List (Nat × Nat)
+
+def look : Env → Nat → Nat
+  | [], _ => 0
+  | p :: ρ, x => if p.1 = x then p.2 else look ρ x
+
+/-- The meaning of an expression (natural-number subtraction truncates at 0). -/
+def eval (ρ : Env) : Ex → Nat
+  | num n => n
+  | var x => look ρ x
+  | add a b => eval ρ a + eval ρ b
+  | sub a b => eval ρ a - eval ρ b
+  | mul a b => eval ρ a * eval ρ b
+  | letE x a b => eval ((x, eval ρ a) :: ρ) b
+
+inductive Ins where
+  | push (n : Nat)
+  | load (x : Nat)
+  | iadd
+  | isub
+  | imul
+  | bind (x : Nat)
+  | unbind
+
+open Ins
+
+/-- One instruction on (store, stack); `none` when the stack is too short. -/
+def step (ρ : Env) (st : List Nat) : Ins → Option (Env × List Nat)
+  | push n => some (ρ, n :: st)
+  | load x => some (ρ, look ρ x :: st)
+  | iadd => bin (· + ·) ρ st
+  | isub => bin (· - ·) ρ st
+  | imul => bin (· * ·) ρ st
+  | bind x => match st with
+    | v :: st' => some ((x, v) :: ρ, st')
+    | [] => none
+  | unbind => match ρ with
+    | _ :: ρ' => some (ρ', st)
+    | [] => none
+where
+  bin (f : Nat → Nat → Nat) (ρ : Env) : List Nat → Option (Env × List Nat)
+    | b :: a :: st => some (ρ, f a b :: st)
+    | _ => none
+
+def exec : List Ins → Env → List Nat → Option (Env × List Nat)
+  | [], ρ, st => some (ρ, st)
+  | i :: c, ρ, st => match step ρ st i with
+    | some (ρ', st') => exec c ρ' st'
+    | none => none
+
+def compile : Ex → List Ins
+  | num n => [push n]
+  | var x => [load x]
+  | add a b => compile a ++ compile b ++ [iadd]
+  | sub a b => compile a ++ compile b ++ [isub]
+  | mul a b => compile a ++ compile b ++ [imul]
+  | letE x a b => compile a ++ [bind x] ++ compile b ++ [unbind]
+
+/-! ## Correctness -/
+
+theorem exec_nil (ρ : Env) (st : List Nat) : exec [] ρ st = some (ρ, st) := by rw [exec]
+
+theorem exec_push (n : Nat) (c : List Ins) (ρ : Env) (st : List Nat) : exec (push n :: c) ρ st = exec c ρ (n :: st)
+    unfolding exec step := rfl
+theorem exec_load (x : Nat) (c : List Ins) (ρ : Env) (st : List Nat) :
+    exec (load x :: c) ρ st = exec c ρ (look ρ x :: st) unfolding exec step := rfl
+theorem exec_iadd (c : List Ins) (ρ : Env) (a b : Nat) (st : List Nat) :
+    exec (iadd :: c) ρ (b :: a :: st) = exec c ρ ((a + b) :: st) unfolding exec step step.bin := rfl
+theorem exec_isub (c : List Ins) (ρ : Env) (a b : Nat) (st : List Nat) :
+    exec (isub :: c) ρ (b :: a :: st) = exec c ρ ((a - b) :: st) unfolding exec step step.bin := rfl
+theorem exec_imul (c : List Ins) (ρ : Env) (a b : Nat) (st : List Nat) :
+    exec (imul :: c) ρ (b :: a :: st) = exec c ρ ((a * b) :: st) unfolding exec step step.bin := rfl
+theorem exec_bind (x : Nat) (c : List Ins) (ρ : Env) (v : Nat) (st : List Nat) :
+    exec (bind x :: c) ρ (v :: st) = exec c ((x, v) :: ρ) st unfolding exec step := rfl
+theorem exec_unbind (c : List Ins) (p : Nat × Nat) (ρ : Env) (st : List Nat) :
+    exec (unbind :: c) (p :: ρ) st = exec c ρ st unfolding exec step := rfl
+
+theorem eval_num (ρ : Env) (n : Nat) : eval ρ (num n) = n := by rw [eval]
+theorem eval_var (ρ : Env) (x : Nat) : eval ρ (var x) = look ρ x := by rw [eval]
+theorem eval_add (ρ : Env) (a b : Ex) : eval ρ (add a b) = eval ρ a + eval ρ b := by rw [eval]
+theorem eval_sub (ρ : Env) (a b : Ex) : eval ρ (sub a b) = eval ρ a - eval ρ b := by rw [eval]
+theorem eval_mul (ρ : Env) (a b : Ex) : eval ρ (mul a b) = eval ρ a * eval ρ b := by rw [eval]
+theorem eval_let (ρ : Env) (x : Nat) (a b : Ex) : eval ρ (letE x a b) = eval ((x, eval ρ a) :: ρ) b := by rw [eval]
+
+/-- **Compiler correctness**: the code of `e`, followed by any `rest`, behaves
+like pushing `e`'s value and running `rest`; the store comes back unchanged. -/
+theorem compile_correct : (e : Ex) → (rest : List Ins) → (ρ : Env) → (st : List Nat) →
+    exec (compile e ++ rest) ρ st = exec rest ρ (eval ρ e :: st)
+  | num n, rest, ρ, st => by rw [compile, List.cons_append, List.nil_append, exec_push, eval_num]
+  | var x, rest, ρ, st => by rw [compile, List.cons_append, List.nil_append, exec_load, eval_var]
+  | add a b, rest, ρ, st => by
+    rw [compile, List.append_assoc, List.append_assoc, compile_correct a, compile_correct b, List.cons_append,
+      List.nil_append, exec_iadd, eval_add]
+  | sub a b, rest, ρ, st => by
+    rw [compile, List.append_assoc, List.append_assoc, compile_correct a, compile_correct b, List.cons_append,
+      List.nil_append, exec_isub, eval_sub]
+  | mul a b, rest, ρ, st => by
+    rw [compile, List.append_assoc, List.append_assoc, compile_correct a, compile_correct b, List.cons_append,
+      List.nil_append, exec_imul, eval_mul]
+  | letE x a b, rest, ρ, st => by
+    rw [compile, List.append_assoc, List.append_assoc, List.append_assoc, compile_correct a, List.cons_append,
+      List.nil_append, exec_bind, compile_correct b, List.cons_append, List.nil_append, exec_unbind, eval_let]
+
+/-- **The whole pipeline.** -/
+theorem run_compile (e : Ex) (ρ : Env) : exec (compile e) ρ [] = some (ρ, [eval ρ e]) := by
+  have h := compile_correct e [] ρ []
+  rw [List.append_nil, exec_nil] at h
+  exact h
+
+/-! ## Constant folding -/
+
+def isNum : Ex → Option Nat
+  | num n => some n
+  | var _ => none
+  | add _ _ => none
+  | sub _ _ => none
+  | mul _ _ => none
+  | letE _ _ _ => none
+
+/-- Smart constructors that fold constants and drop neutral elements. -/
+def addO : Option Nat → Option Nat → Ex → Ex → Ex
+  | some m, some n, _, _ => num (m + n)
+  | some 0, none, _, b => b
+  | some (_ + 1), none, a, b => add a b
+  | none, some 0, a, _ => a
+  | none, some (_ + 1), a, b => add a b
+  | none, none, a, b => add a b
+
+def mulO : Option Nat → Option Nat → Ex → Ex → Ex
+  | some m, some n, _, _ => num (m * n)
+  | some 1, none, _, b => b
+  | some 0, none, a, b => mul a b
+  | some (_ + 2), none, a, b => mul a b
+  | none, some 1, a, _ => a
+  | none, some 0, a, b => mul a b
+  | none, some (_ + 2), a, b => mul a b
+  | none, none, a, b => mul a b
+
+def subO : Option Nat → Option Nat → Ex → Ex → Ex
+  | some m, some n, _, _ => num (m - n)
+  | some _, none, a, b => sub a b
+  | none, some 0, a, _ => a
+  | none, some (_ + 1), a, b => sub a b
+  | none, none, a, b => sub a b
+
+def mkAdd (a b : Ex) : Ex := addO (isNum a) (isNum b) a b
+def mkMul (a b : Ex) : Ex := mulO (isNum a) (isNum b) a b
+def mkSub (a b : Ex) : Ex := subO (isNum a) (isNum b) a b
+
+def fold : Ex → Ex
+  | num n => num n
+  | var x => var x
+  | add a b => mkAdd (fold a) (fold b)
+  | sub a b => mkSub (fold a) (fold b)
+  | mul a b => mkMul (fold a) (fold b)
+  | letE x a b => letE x (fold a) (fold b)
+
+theorem isNum_some (e : Ex) (n : Nat) (h : isNum e = some n) : e = num n := by
+  cases e with
+  | num m => rw [isNum] at h; cases h; rfl
+  | var _ => rw [isNum] at h; cases h
+  | add _ _ => rw [isNum] at h; cases h
+  | sub _ _ => rw [isNum] at h; cases h
+  | mul _ _ => rw [isNum] at h; cases h
+  | letE _ _ _ => rw [isNum] at h; cases h
+
+theorem eval_of_num (ρ : Env) (e : Ex) (n : Nat) (h : isNum e = some n) : eval ρ e = n := by
+  rw [isNum_some e n h, eval_num]
+
+abbrev Spec (ρ : Env) (e : Ex) (o : Option Nat) : Prop := ∀ m, o = some m → eval ρ e = m
+
+theorem spec_isNum (ρ : Env) (e : Ex) : Spec ρ e (isNum e) := fun m h => eval_of_num ρ e m h
+
+theorem addO_nn (a b : Ex) : addO none none a b = add a b unfolding addO := rfl
+
+theorem addO_eval (ρ : Env) (a b : Ex) : (oa ob : Option Nat) → Spec ρ a oa → Spec ρ b ob →
+    eval ρ (addO oa ob a b) = eval ρ a + eval ρ b unfolding addO
+  | some m, some n, ha, hb => by
+    show eval ρ (num (m + n)) = _
+    rw [eval_num, ha m rfl, hb n rfl]
+  | some 0, none, ha, _ => by show eval ρ b = _; rw [ha 0 rfl]; omega
+  | some (_ + 1), none, _, _ => by show eval ρ (add a b) = _; rw [eval_add]
+  | none, some 0, _, hb => by show eval ρ a = _; rw [hb 0 rfl]; omega
+  | none, some (_ + 1), _, _ => by show eval ρ (add a b) = _; rw [eval_add]
+  | none, none, _, _ => by rw [addO_nn, eval_add]
+
+theorem mulO_nn (a b : Ex) : mulO none none a b = mul a b unfolding mulO := rfl
+
+theorem mulO_eval (ρ : Env) (a b : Ex) : (oa ob : Option Nat) → Spec ρ a oa → Spec ρ b ob →
+    eval ρ (mulO oa ob a b) = eval ρ a * eval ρ b unfolding mulO
+  | some m, some n, ha, hb => by
+    show eval ρ (num (m * n)) = _
+    rw [eval_num, ha m rfl, hb n rfl]
+  | some 1, none, ha, _ => by show eval ρ b = _; rw [ha 1 rfl, Nat.one_mul]
+  | some 0, none, _, _ => by show eval ρ (mul a b) = _; rw [eval_mul]
+  | some (_ + 2), none, _, _ => by show eval ρ (mul a b) = _; rw [eval_mul]
+  | none, some 1, _, hb => by show eval ρ a = _; rw [hb 1 rfl, Nat.mul_one]
+  | none, some 0, _, _ => by show eval ρ (mul a b) = _; rw [eval_mul]
+  | none, some (_ + 2), _, _ => by show eval ρ (mul a b) = _; rw [eval_mul]
+  | none, none, _, _ => by rw [mulO_nn, eval_mul]
+
+theorem subO_nn (a b : Ex) : subO none none a b = sub a b unfolding subO := rfl
+
+theorem subO_eval (ρ : Env) (a b : Ex) : (oa ob : Option Nat) → Spec ρ a oa → Spec ρ b ob →
+    eval ρ (subO oa ob a b) = eval ρ a - eval ρ b unfolding subO
+  | some m, some n, ha, hb => by
+    show eval ρ (num (m - n)) = _
+    rw [eval_num, ha m rfl, hb n rfl]
+  | some _, none, _, _ => by show eval ρ (sub a b) = _; rw [eval_sub]
+  | none, some 0, _, hb => by show eval ρ a = _; rw [hb 0 rfl]; omega
+  | none, some (_ + 1), _, _ => by show eval ρ (sub a b) = _; rw [eval_sub]
+  | none, none, _, _ => by rw [subO_nn, eval_sub]
+
+theorem mkAdd_eval (ρ : Env) (a b : Ex) : eval ρ (mkAdd a b) = eval ρ a + eval ρ b unfolding mkAdd :=
+  addO_eval ρ a b _ _ (spec_isNum ρ a) (spec_isNum ρ b)
+theorem mkMul_eval (ρ : Env) (a b : Ex) : eval ρ (mkMul a b) = eval ρ a * eval ρ b unfolding mkMul :=
+  mulO_eval ρ a b _ _ (spec_isNum ρ a) (spec_isNum ρ b)
+theorem mkSub_eval (ρ : Env) (a b : Ex) : eval ρ (mkSub a b) = eval ρ a - eval ρ b unfolding mkSub :=
+  subO_eval ρ a b _ _ (spec_isNum ρ a) (spec_isNum ρ b)
+
+/-- **Constant folding keeps the meaning.** -/
+theorem fold_correct : (e : Ex) → (ρ : Env) → eval ρ (fold e) = eval ρ e
+  | num n, ρ => by rw [fold]
+  | var x, ρ => by rw [fold]
+  | add a b, ρ => by rw [fold, mkAdd_eval, fold_correct a, fold_correct b, eval_add]
+  | sub a b, ρ => by rw [fold, mkSub_eval, fold_correct a, fold_correct b, eval_sub]
+  | mul a b, ρ => by rw [fold, mkMul_eval, fold_correct a, fold_correct b, eval_mul]
+  | letE x a b, ρ => by rw [fold, eval_let, eval_let, fold_correct a, fold_correct b]
+
+/-- **Optimizing compiler**: fold, then compile. -/
+theorem run_compile_fold (e : Ex) (ρ : Env) : exec (compile (fold e)) ρ [] = some (ρ, [eval ρ e]) := by
+  rw [run_compile, fold_correct]
+
+end Stack
+end Leecs

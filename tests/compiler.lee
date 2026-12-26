@@ -1,0 +1,38 @@
+-- Verified compiler: expressions to a stack machine, with constant folding.
+import Leecs.Compiler.Stack
+
+open Leecs Leecs.Stack Leecs.Stack.Ex
+
+def showIns : Ins → String
+  | .push n => s!"push {n}"
+  | .load x => s!"load x{x}"
+  | .iadd => "add"
+  | .isub => "sub"
+  | .imul => "mul"
+  | .bind x => s!"bind x{x}"
+  | .unbind => "unbind"
+
+def showRes : Option (Env × List Nat) → String
+  | some (_, st) => s!"{st}"
+  | none => "stuck"
+
+/-- `let x0 = 2 * 3 in (x0 + x1) * (1 * (x0 - 0)) + 0` -/
+def e : Ex := add (letE 0 (mul (num 2) (num 3))
+  (mul (add (var 0) (var 1)) (mul (num 1) (sub (var 0) (num 0))))) (num 0)
+def ρ : Env := [(1, 4)]
+
+def lines : List String :=
+  [s!"eval: {eval ρ e}",
+   s!"code: {(compile e).map showIns}",
+   s!"run: {showRes (exec (compile e) ρ [])}",
+   s!"folded code: {(compile (fold e)).map showIns}",
+   s!"run folded: {showRes (exec (compile (fold e)) ρ [])}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: eval: 60
+-- expect: code: [push 2, push 3, mul, bind x0, load x0, load x1, add, push 1, load x0, push 0, sub, mul, mul, unbind, push 0, add]
+-- expect: run: [60]
+-- expect: folded code: [push 6, bind x0, load x0, load x1, add, load x0, mul, unbind]
+-- expect: run folded: [60]

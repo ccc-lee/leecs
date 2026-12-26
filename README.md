@@ -49,6 +49,7 @@ lee test         # run tests/
 | `Leecs.Algo.DP` | dynamic programming | 0/1 knapsack and LCS: optimal and achieved; tables equal the recursive specs |
 | `Leecs.Logic.SystemF` | System F | progress; type checker sound and complete (typing decidable, types unique); stepper sound |
 | `Leecs.Algo.Huffman` | prefix codes, Huffman | prefix-free; decode ∘ encode = id; Huffman tree holds exactly the symbols |
+| `Leecs.Compiler.Stack` | verified compiler | expressions with `let` to a stack machine, `compile_correct`; constant folding keeps meaning |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

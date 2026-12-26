@@ -59,6 +59,7 @@ lee test         # run tests/
 | `Leecs.Compiler.HoareTotal` | Hoare total correctness | while rule with a variant, sound; mult always terminates |
 | `Leecs.Algo.NumTheory` | number theory | fast modular power, extended Euclid with Bézout, modular inverse; RSA example |
 | `Leecs.Algo.StringMatch` | string matching | naive matcher proved; KMP checked against it exhaustively |
+| `Leecs.Algo.Dijkstra` | Dijkstra | every reported distance is a walk weight; checked against Bellman–Ford |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

@@ -67,6 +67,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.34 | Hoare 全正確性：以變量（variant）的 while 規則，健全；mult 必定終止 | ✅ |
 | v0.35 | 數論：快速模冪、擴展歐幾里得（Bézout）、模反元素；RSA 範例 | ✅ |
 | v0.36 | 字串比對：樸素法證明正確；KMP 與之窮舉對照 | ✅ |
+| v0.37 | Dijkstra：回報的距離皆由某條路徑達成；與 Bellman–Ford 對照 | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -458,10 +459,15 @@ DFS、最小生成樹、Dijkstra 留作待做。
 `Algo.StringMatch`：`isPre_iff`、**`naive_spec`**（樸素比對器列出的位置恰為 `t.drop i = p ++ u` 的 i）；KMP（失敗函數、比對自動機），
 測試以窮舉對照（{0,1} 上長度 ≤ 9 的文字、長度 1..4 的樣式）；KMP 本身的證明未做。
 
+## Dijkstra（v0.37 已完成）
+
+`Algo.Dijkstra`：表格存距離，每輪取未訪問中距離最小的頂點並鬆弛其出邊。**`dijkstra_sound`**（回報的每個距離都是某條從源點出發的路徑權重）；
+最優性（已定案頂點不再改變）未證，測試與已證最優的 Bellman–Ford 對照（CLRS 圖 24.6 與 40 個產生的圖）。
+
 ## 尚未做的主題（截至 v0.30）
 
 以下主題有價值，但證明量大或已由其他函式庫涵蓋，暫不實作：
-- 演算法：KMP 的正確性證明、DFS、Dijkstra、Kruskal 的最優性（交換論證）、Prim。
+- 演算法：KMP 與 Dijkstra 的最優性證明、DFS、Kruskal 的最優性（交換論證）、Prim。
 - 邏輯：一階 resolution 的完備性（Herbrand 定理、提升引理）、Skolem 化；HOL 本身；STLC／System F 的強正規化與 System F 的保持性。
 - 可計算性：μ-遞迴 ＝ 圖靈機（Ct `MuEqTuring`）；s-m-n 與遞迴定理對圖靈機的構造（v0.21 以公理化系統代替）。
 - 驗證：LTL 與公平性、Büchi 自動機；Hoare 全正確性的完備性。

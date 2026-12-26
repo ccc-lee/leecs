@@ -1,0 +1,177 @@
+/-! # Dijkstra's algorithm
+
+Same graphs as `Algo.BellmanFord`: edges `(u, v, c)` with `c : Nat`, vertices
+`0, …, n-1`. Distances live in a table; each round settles the unvisited vertex
+with the least tentative distance and relaxes its out-edges.
+- **`dijkstra_sound`**: every reported distance is the weight of a walk from
+  the source (`BellmanFord.WWalk`);
+- the test compares with Bellman–Ford (which is proved optimal) on a CLRS
+  example and on a family of generated graphs. The optimality proof (settled
+  vertices are final) is not done here. -/
+import Std.Arith
+import Leecs.Algo.BellmanFord
+
+namespace Leecs
+namespace Dijkstra
+
+open Leecs.BellmanFord (Edge WWalk minO minO_some)
+
+abbrev Tab := List (Option Nat)
+
+def get : Tab → Nat → Option Nat
+  | [], _ => none
+  | x :: _, 0 => x
+  | _ :: D, i + 1 => get D i
+
+def setAt : Tab → Nat → Option Nat → Tab
+  | [], _, _ => []
+  | _ :: D, 0, y => y :: D
+  | x :: D, i + 1, y => x :: setAt D i y
+
+theorem get_setAt_ne : (D : Tab) → (w v : Nat) → (y : Option Nat) → ¬ v = w → get (setAt D w y) v = get D v
+  | [], w, v, y, _ => by rw [setAt]
+  | x :: D, 0, 0, y, h => (h rfl).elim
+  | x :: D, 0, v + 1, y, _ => by rw [setAt, get, get]
+  | x :: D, w + 1, 0, y, _ => by rw [setAt, get, get]
+  | x :: D, w + 1, v + 1, y, h => by rw [setAt, get, get]; exact get_setAt_ne D w v y (fun e => h (by rw [e]))
+
+theorem get_setAt_eq : (D : Tab) → (w : Nat) → (y : Option Nat) → get (setAt D w y) w = y ∨ get (setAt D w y) w = get D w
+  | [], w, y => by rw [setAt]; exact Or.inr rfl
+  | x :: D, 0, y => by rw [setAt, get]; exact Or.inl rfl
+  | x :: D, w + 1, y => by rw [setAt, get, get]; exact get_setAt_eq D w y
+
+def getB : List Bool → Nat → Bool
+  | [], _ => true
+  | x :: _, 0 => x
+  | _ :: V, i + 1 => getB V i
+
+def setB : List Bool → Nat → List Bool
+  | [], _ => []
+  | _ :: V, 0 => true :: V
+  | x :: V, i + 1 => x :: setB V i
+
+/-- Relax the edges `L` leaving `u`, whose distance is `du`. -/
+def relax (u du : Nat) : List Edge → Tab → Tab
+  | [], D => D
+  | e :: L, D => relax u du L (if e.1 = u then setAt D e.2.1 (minO (get D e.2.1) (some (du + e.2.2))) else D)
+
+/-- The unvisited vertex `< m` with the least known distance. -/
+def better (D : Tab) (V : List Bool) (v : Nat) : Option Nat → Option Nat
+  | none => match get D v with
+    | some _ => if getB V v = false then some v else none
+    | none => none
+  | some b => match get D v, get D b with
+    | some dv, some db => if getB V v = false ∧ dv < db then some v else some b
+    | _, _ => some b
+
+def pickMin (D : Tab) (V : List Bool) : Nat → Option Nat
+  | 0 => none
+  | m + 1 => better D V m (pickMin D V m)
+
+def settle (es : List Edge) (D : Tab) (u : Nat) : Option Nat → Tab
+  | some du => relax u du es D
+  | none => D
+
+structure St where
+  D : Tab
+  V : List Bool
+
+def round (n : Nat) (es : List Edge) (S : St) : Option Nat → St
+  | some u => ⟨settle es S.D u (get S.D u), setB S.V u⟩
+  | none => S
+
+def loop (n : Nat) (es : List Edge) : Nat → St → St
+  | 0, S => S
+  | k + 1, S => loop n es k (round n es S (pickMin S.D S.V n))
+
+def init (n s : Nat) : Tab := setAt (List.replicate n none) s (some 0)
+
+/-- **Dijkstra**: tentative distances from `s` after `n` rounds. -/
+def dijkstra (n : Nat) (es : List Edge) (s : Nat) : Tab :=
+  (loop n es n ⟨init n s, List.replicate n false⟩).D
+
+/-! ## Soundness -/
+
+abbrev Good (es : List Edge) (s : Nat) (D : Tab) : Prop := ∀ v d, get D v = some d → ∃ j, WWalk es s v j d
+
+theorem relax_one (es : List Edge) (s u du j0 a b c : Nat) (wu : WWalk es s u j0 du) (me : (a, b, c) ∈ es)
+    (D : Tab) (g : Good es s D) :
+    Good es s (if a = u then setAt D b (minO (get D b) (some (du + c))) else D) := by
+  by_cases h : a = u
+  · rw [if_pos h]
+    intro v d hv
+    by_cases ev : v = b
+    · rw [ev] at hv
+      rw [ev]
+      cases get_setAt_eq D b (minO (get D b) (some (du + c))) with
+      | inr k => rw [k] at hv; exact g b d hv
+      | inl k =>
+        rw [k] at hv
+        cases minO_some hv with
+        | inl k2 => exact g b d k2
+        | inr k2 =>
+          cases k2
+          rw [h] at me
+          exact ⟨j0 + 1, WWalk.step wu me⟩
+    · rw [get_setAt_ne D b v _ ev] at hv
+      exact g v d hv
+  · rw [if_neg h]; exact g
+
+theorem relax_good (es : List Edge) (s u du j0 : Nat) (wu : WWalk es s u j0 du) :
+    (L : List Edge) → (∀ e, e ∈ L → e ∈ es) → (D : Tab) → Good es s D → Good es s (relax u du L D)
+  | [], _, D, g => by rw [relax]; exact g
+  | e :: L, sub, D, g => by
+    rw [relax]
+    refine relax_good es s u du j0 wu L (fun x m => sub x (List.mem_cons_of_mem e m)) _ ?_
+    have me := sub e (List.mem_cons_self e L)
+    cases e with
+    | mk a bc =>
+      cases bc with
+      | mk b c => exact relax_one es s u du j0 a b c wu me D g
+
+theorem settle_good (es : List Edge) (s u : Nat) (D : Tab) (g : Good es s D) :
+    (o : Option Nat) → get D u = o → Good es s (settle es D u o)
+  | none, _ => by rw [settle]; exact g
+  | some du, h => by
+    rw [settle]
+    obtain ⟨j, w⟩ := g u du h
+    exact relax_good es s u du j w es (fun e m => m) D g
+
+theorem round_good (n : Nat) (es : List Edge) (s : Nat) (S : St) (g : Good es s S.D) :
+    (o : Option Nat) → Good es s (round n es S o).D
+  | none => by rw [round]; exact g
+  | some u => by
+    rw [round]
+    exact settle_good es s u S.D g _ rfl
+
+theorem loop_good (n : Nat) (es : List Edge) (s : Nat) : (k : Nat) → (S : St) → Good es s S.D → Good es s (loop n es k S).D
+  | 0, S, g => by rw [loop]; exact g
+  | k + 1, S, g => by
+    rw [loop]
+    exact loop_good n es s k _ (round_good n es s S g _)
+
+theorem get_replicate : (n v : Nat) → get (List.replicate n none) v = none
+  | 0, v => by rw [List.replicate, get]
+  | n + 1, 0 => by rw [List.replicate, get]
+  | n + 1, v + 1 => by rw [List.replicate, get]; exact get_replicate n v
+
+theorem init_good (es : List Edge) (n s : Nat) : Good es s (init n s) unfolding init := by
+  intro v d h
+  by_cases ev : v = s
+  · rw [ev] at h
+    rw [ev]
+    cases get_setAt_eq (List.replicate n none) s (some 0) with
+    | inl k =>
+      rw [k] at h
+      cases h
+      exact ⟨0, WWalk.nil⟩
+    | inr k => rw [k, get_replicate] at h; cases h
+  · rw [get_setAt_ne _ s v _ ev, get_replicate] at h; cases h
+
+/-- **Soundness**: every reported distance is achieved by a walk. -/
+theorem dijkstra_sound (n : Nat) (es : List Edge) (s v d : Nat) (h : get (dijkstra n es s) v = some d) :
+    ∃ j, WWalk es s v j d unfolding dijkstra :=
+  loop_good n es s n _ (init_good es n s) v d h
+
+end Dijkstra
+end Leecs

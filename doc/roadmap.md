@@ -59,6 +59,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.26 | 驗證過的編譯器：運算式（含 let）→ 堆疊機，`compile_correct`；常數折疊保持語意 | ✅ |
 | v0.27 | IMP 與 Hoare 邏輯：大步語意、確定性、直譯器健全、Hoare 規則健全、乘法迴圈的推導 | ✅ |
 | v0.28 | Hoare 邏輯的相對完備性：最弱前置條件 `wp` 可推導，`der_iff_valid` | ✅ |
+| v0.29 | IMP 編譯到含跳躍的機器：條件碼短路、`compile_correct`（含 while）與 `machine_correct` | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -357,7 +358,7 @@ Ackermann 編碼的 HF 模型（`x ∈ y` ⟺ `y` 的第 `x` 位元為 1）：**
 `Compiler.StackVM`：運算式（數、變數、加減乘、`let`）、求值器 `eval`、堆疊機（`push`/`load`/算術/`bind`/`unbind`）、
 編譯器 `compile`。**`compile_correct`**（編譯碼接任意後續碼＝推入值再執行後續碼，儲存不變）、`run_compile`；
 常數折疊 `fold`（含 `0+e`、`e*1`、`e-0` 等律）與 **`fold_correct`**、`run_compile_fold`。
-待做：含 `while` 的 IMP 編譯到含跳躍的機器。
+**v0.29** `Compiler.Jump`：堆疊機加儲存與絕對跳躍（`jmp`、`jlt`、`jge`），IMP 編譯（`&&` 短路、`!` 翻轉旗標）；`acomp_correct`、**`bcomp_correct`**（條件為給定真值時跳到目標，否則落到下一段）、**`compile_correct`**（大步執行 ⇒ 機器從碼首走到碼尾，碼可放在程式任何位置）、`machine_correct`。測試以直譯器對照。
 
 ## 前綴碼與 Huffman（v0.25 已完成）
 

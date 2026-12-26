@@ -1,0 +1,52 @@
+-- IMP compiled to a jump machine: same results as the interpreter.
+import Leecs.Compiler.Jump
+
+open Leecs Leecs.Hoare Leecs.Jump
+
+def init (l : List Nat) : St := fun x => l.getD x 0
+
+def gcd : Com :=
+  .while (.lt (.num 0) (.var 1))
+    (.ifte (.le (.var 1) (.var 0)) (.assign 0 (.sub (.var 0) (.var 1)))
+      (.seq (.assign 2 (.var 0)) (.seq (.assign 0 (.var 1)) (.assign 1 (.var 2)))))
+
+/-- `while x0 < 10 && !(7 ≤ x1) do (x0 := x0 + 1; x1 := x1 + 2)`: exercises `&&` and `!`. -/
+def cnt : Com :=
+  .while (.conj (.lt (.var 0) (.num 10)) (.neg (.le (.num 7) (.var 1))))
+    (.seq (.assign 0 (.add (.var 0) (.num 1))) (.assign 1 (.add (.var 1) (.num 2))))
+
+def showIns : Ins → String
+  | .loadi n => s!"loadi {n}"
+  | .load x => s!"load {x}"
+  | .add => "add"
+  | .sub => "sub"
+  | .mul => "mul"
+  | .store x => s!"store {x}"
+  | .jmp j => s!"jmp {j}"
+  | .jlt j => s!"jlt {j}"
+  | .jge j => s!"jge {j}"
+
+def machine (c : Com) (s : St) (x : Nat) : String :=
+  let r := mrun (compile c 0) 10000 (0, s, [])
+  s!"pc {r.1}/{(compile c 0).length}, x{x} = {r.2.1 x}"
+
+def interp (c : Com) (s : St) (x : Nat) : String :=
+  match run 1000 c s with
+  | some t => s!"x{x} = {t x}"
+  | none => "out of fuel"
+
+def lines : List String :=
+  [s!"mult code: {(compile mult 0).map showIns}",
+   s!"mult 6 7: machine {machine mult (init [0, 0, 6, 7]) 0}; interpreter {interp mult (init [0, 0, 6, 7]) 0}",
+   s!"gcd 84 36: machine {machine gcd (init [84, 36]) 0}; interpreter {interp gcd (init [84, 36]) 0}",
+   s!"cnt code: {(compile cnt 0).map showIns}",
+   s!"cnt: machine {machine cnt (init [0, 0]) 0}; interpreter {interp cnt (init [0, 0]) 0}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: mult code: [loadi 0, store 0, loadi 0, store 1, load 1, load 2, jge 16, load 0, load 3, add, store 0, load 1, loadi 1, add, store 1, jmp 4]
+-- expect: mult 6 7: machine pc 16/16, x0 = 42; interpreter x0 = 42
+-- expect: gcd 84 36: machine pc 18/18, x0 = 12; interpreter x0 = 12
+-- expect: cnt code: [load 0, loadi 10, jge 15, load 1, loadi 7, jge 15, load 0, loadi 1, add, store 0, load 1, loadi 2, add, store 1, jmp 0]
+-- expect: cnt: machine pc 15/15, x0 = 4; interpreter x0 = 4

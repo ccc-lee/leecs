@@ -51,6 +51,7 @@ lee test         # run tests/
 | `Leecs.Algo.Huffman` | prefix codes, Huffman | prefix-free; decode ∘ encode = id; Huffman tree holds exactly the symbols |
 | `Leecs.Compiler.StackVM` | verified compiler | expressions with `let` to a stack machine, `compile_correct`; constant folding keeps meaning |
 | `Leecs.Compiler.Hoare` | IMP and Hoare logic | big-step semantics deterministic; interpreter sound; Hoare rules sound and relatively complete (`wp`); a verified loop |
+| `Leecs.Compiler.Jump` | IMP to a jump machine | short-circuit conditions; `compile_correct` with `while`; `machine_correct` |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

@@ -65,3 +65,6 @@ before writing `.lee` files: Lee looks like Lean 4 but is not Lean. Never edit t
 - A closure `fun s => … g x s …` re-evaluates `g x` on every call: pass the computed table as an argument of a helper (`negS K (sat K a)`) so the VM evaluates it once; state the unfolded equation as a lemma with `unfolding … := rfl`.
 - A new namespace must not reuse a module's name (`Leecs.Stack` exists): `push` then resolved to the old one. Check `lee check` on the main file, not only the new file, before committing.
 - `Option`/`Nat` patterns in a def by arms (`some 0`, `none, none`): `show` may not reduce the `none` arms; add `unfolding f` to the theorem or state `f_nn … unfolding f := rfl`.
+- `rw [lemma] at h` / `show` inside a structurally recursive theorem can fail with metavariable-context errors ("expected `?m … _below …`"); move the case into a separate non-recursive lemma (e.g. `sel_le`) and call it.
+- `if decide p = b …`: prove facts with an `↔` and `ite_iff` (rewrites through any `Decidable` instance) instead of `rw [dec_of h]`, whose instance may not match.
+- Use `set -o pipefail` when chaining `lee check | tail` with `&& git commit`: otherwise a failing check still commits.

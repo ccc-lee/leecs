@@ -1,0 +1,525 @@
+/-! # Compiling IMP to a machine with jumps
+
+A stack machine with absolute jumps (`jmp`, `jlt`, `jge`) and stores; IMP
+commands compile to it (`if` and `while` become conditional jumps, `&&`
+short-circuits).
+- `acomp_correct`: arithmetic code pushes the value;
+- `bcomp_correct`: condition code jumps to its target exactly when the
+  condition has the given truth value, and falls through otherwise;
+- **`compile_correct`**: if `c` runs from `s` to `t` (big-step `Exec`), its
+  code, placed anywhere in a program, runs from its first to just past its
+  last instruction, taking `s` to `t`;
+- `machine_correct`: the compiled program, started at 0, reaches its end in `t`. -/
+import Std.Arith
+import Std.List
+import Leecs.Compiler.Hoare
+
+namespace Leecs
+namespace Jump
+
+open Leecs.Hoare (St AE BE Com Exec aval bval upd)
+
+inductive Ins where
+  | loadi (n : Nat)
+  | load (x : Nat)
+  | add
+  | sub
+  | mul
+  | store (x : Nat)
+  | jmp (j : Nat)
+  | jlt (j : Nat)
+  | jge (j : Nat)
+
+open Ins
+
+abbrev Cfg := Nat × St × List Nat
+
+def hd0 : List Nat → Nat
+  | [] => 0
+  | v :: _ => v
+
+def tl : List Nat → List Nat
+  | [] => []
+  | _ :: l => l
+
+/-- One instruction (a missing stack entry reads as 0). -/
+def exec1 : Ins → Cfg → Cfg
+  | loadi n, (pc, s, st) => (pc + 1, s, n :: st)
+  | load x, (pc, s, st) => (pc + 1, s, s x :: st)
+  | add, (pc, s, st) => (pc + 1, s, (hd0 (tl st) + hd0 st) :: tl (tl st))
+  | sub, (pc, s, st) => (pc + 1, s, (hd0 (tl st) - hd0 st) :: tl (tl st))
+  | mul, (pc, s, st) => (pc + 1, s, (hd0 (tl st) * hd0 st) :: tl (tl st))
+  | store x, (pc, s, st) => (pc + 1, upd s x (hd0 st), tl st)
+  | jmp j, (_, s, st) => (j, s, st)
+  | jlt j, (pc, s, st) => (if hd0 (tl st) < hd0 st then j else pc + 1, s, tl (tl st))
+  | jge j, (pc, s, st) => (if hd0 (tl st) < hd0 st then pc + 1 else j, s, tl (tl st))
+
+def fetch : List Ins → Nat → Option Ins
+  | [], _ => none
+  | i :: _, 0 => some i
+  | _ :: P, n + 1 => fetch P n
+
+/-- Zero or more steps of program `P`. -/
+inductive Steps (P : List Ins) : Cfg → Cfg → Prop where
+  | refl (c : Cfg) : Steps P c c
+  | step {c d : Cfg} (i : Ins) : fetch P c.1 = some i → Steps P (exec1 i c) d → Steps P c d
+
+theorem steps_trans (P : List Ins) (a b c : Cfg) (h1 : Steps P a b) (h2 : Steps P b c) : Steps P a c := by
+  induction h1 with
+  | refl _ => exact h2
+  | step i hf _ ih => exact Steps.step i hf (ih h2)
+
+theorem steps_one (P : List Ins) (c : Cfg) (i : Ins) (h : fetch P c.1 = some i) : Steps P c (exec1 i c) :=
+  Steps.step i h (Steps.refl _)
+
+/-! ## Code placed in a program -/
+
+/-- `code` sits in `P` from address `p` on. -/
+abbrev At (P : List Ins) (p : Nat) (code : List Ins) : Prop := ∀ i, i < code.length → fetch P (p + i) = fetch code i
+
+theorem at_left (P : List Ins) (p : Nat) (c1 c2 : List Ins) (h : At P p (c1 ++ c2)) : At P p c1 := by
+  intro i hi
+  rw [h i (by rw [List.length_append]; omega), fetch_append_left c1 c2 i hi]
+where
+  fetch_append_left : (c1 c2 : List Ins) → (i : Nat) → i < c1.length → fetch (c1 ++ c2) i = fetch c1 i
+    | [], _, i, h => by rw [List.length_nil] at h; omega
+    | x :: c1, c2, 0, _ => by rw [List.cons_append, fetch, fetch]
+    | x :: c1, c2, i + 1, h => by
+      rw [List.length_cons] at h
+      rw [List.cons_append, fetch, fetch, fetch_append_left c1 c2 i (by omega)]
+
+theorem fetch_append_right : (c1 c2 : List Ins) → (i : Nat) → fetch (c1 ++ c2) (c1.length + i) = fetch c2 i
+  | [], c2, i => by rw [List.nil_append, List.length_nil, Nat.zero_add]
+  | x :: c1, c2, i => by
+    rw [List.cons_append, List.length_cons, (by omega : c1.length + 1 + i = (c1.length + i) + 1), fetch,
+      fetch_append_right c1 c2 i]
+
+theorem at_right (P : List Ins) (p : Nat) (c1 c2 : List Ins) (h : At P p (c1 ++ c2)) : At P (p + c1.length) c2 := by
+  intro i hi
+  rw [Nat.add_assoc, h (c1.length + i) (by rw [List.length_append]; omega), fetch_append_right]
+
+theorem at_one (P : List Ins) (p : Nat) (i : Ins) (h : At P p [i]) : fetch P p = some i := by
+  have k := h 0 (by rw [List.length_cons, List.length_nil]; omega)
+  rw [Nat.add_zero] at k
+  rw [k, fetch]
+
+/-! ## Arithmetic expressions -/
+
+def acomp : AE → List Ins
+  | .num n => [loadi n]
+  | .var x => [load x]
+  | .add a b => acomp a ++ acomp b ++ [add]
+  | .sub a b => acomp a ++ acomp b ++ [sub]
+  | .mul a b => acomp a ++ acomp b ++ [mul]
+
+theorem ex_loadi (n pc : Nat) (s : St) (st : List Nat) : exec1 (loadi n) (pc, s, st) = (pc + 1, s, n :: st)
+  unfolding exec1 := rfl
+theorem ex_load (x pc : Nat) (s : St) (st : List Nat) : exec1 (load x) (pc, s, st) = (pc + 1, s, s x :: st)
+  unfolding exec1 := rfl
+theorem ex_add (pc : Nat) (s : St) (u v : Nat) (st : List Nat) : exec1 add (pc, s, v :: u :: st) = (pc + 1, s, (u + v) :: st)
+  unfolding exec1 hd0 tl := rfl
+theorem ex_sub (pc : Nat) (s : St) (u v : Nat) (st : List Nat) : exec1 sub (pc, s, v :: u :: st) = (pc + 1, s, (u - v) :: st)
+  unfolding exec1 hd0 tl := rfl
+theorem ex_mul (pc : Nat) (s : St) (u v : Nat) (st : List Nat) : exec1 mul (pc, s, v :: u :: st) = (pc + 1, s, (u * v) :: st)
+  unfolding exec1 hd0 tl := rfl
+theorem ex_store (x pc : Nat) (s : St) (v : Nat) (st : List Nat) :
+    exec1 (store x) (pc, s, v :: st) = (pc + 1, upd s x v, st) unfolding exec1 hd0 tl := rfl
+theorem ex_jmp (j pc : Nat) (s : St) (st : List Nat) : exec1 (jmp j) (pc, s, st) = (j, s, st) unfolding exec1 := rfl
+theorem ex_jlt (j pc : Nat) (s : St) (u v : Nat) (st : List Nat) :
+    exec1 (jlt j) (pc, s, v :: u :: st) = (if u < v then j else pc + 1, s, st) unfolding exec1 hd0 tl := rfl
+theorem ex_jge (j pc : Nat) (s : St) (u v : Nat) (st : List Nat) :
+    exec1 (jge j) (pc, s, v :: u :: st) = (if u < v then pc + 1 else j, s, st) unfolding exec1 hd0 tl := rfl
+
+theorem steps_eq (P : List Ins) (a b b' : Cfg) (h : Steps P a b) (e : b = b') : Steps P a b' := by
+  rw [← e]; exact h
+
+/-- Last instruction of a block, taken from configuration `c`. -/
+theorem steps_last (P : List Ins) (p : Nat) (code : List Ins) (i : Ins) (h : At P p (code ++ [i])) (s : St)
+    (st : List Nat) : Steps P (p + code.length, s, st) (exec1 i (p + code.length, s, st)) :=
+  steps_one P _ i (at_one P _ i (at_right P p code [i] h))
+
+theorem len_snoc (c : List Ins) (i : Ins) : (c ++ [i]).length = c.length + 1 := by
+  rw [List.length_append, List.length_cons, List.length_nil]
+
+theorem acomp_bin (P : List Ins) (s : St) (ca cb : List Ins) (op : Ins) (p : Nat) (st : List Nat) (u v w : Nat)
+    (hop : exec1 op (p + (ca ++ cb).length, s, v :: u :: st) = (p + (ca ++ cb).length + 1, s, w :: st))
+    (h : At P p (ca ++ cb ++ [op]))
+    (h1 : Steps P (p, s, st) (p + ca.length, s, u :: st))
+    (h2 : Steps P (p + ca.length, s, u :: st) (p + ca.length + cb.length, s, v :: u :: st)) :
+    Steps P (p, s, st) (p + (ca ++ cb ++ [op]).length, s, w :: st) := by
+  have h3 := steps_last P p (ca ++ cb) op h s (v :: u :: st)
+  rw [hop] at h3
+  have e1 : p + ca.length + cb.length = p + (ca ++ cb).length := by rw [List.length_append]; omega
+  rw [e1] at h2
+  rw [len_snoc, ← Nat.add_assoc]
+  exact steps_trans _ _ _ _ h1 (steps_trans _ _ _ _ h2 h3)
+
+theorem acomp_correct (P : List Ins) (s : St) : (a : AE) → (p : Nat) → (st : List Nat) → At P p (acomp a) →
+    Steps P (p, s, st) (p + (acomp a).length, s, aval s a :: st)
+  | .num n, p, st, h => by
+    rw [acomp] at h ⊢
+    rw [Hoare.av_num, List.length_cons, List.length_nil]
+    exact steps_eq _ _ _ _ (steps_one P (p, s, st) _ (at_one P p _ h)) (by rw [ex_loadi])
+  | .var x, p, st, h => by
+    rw [acomp] at h ⊢
+    rw [Hoare.av_var, List.length_cons, List.length_nil]
+    exact steps_eq _ _ _ _ (steps_one P (p, s, st) _ (at_one P p _ h)) (by rw [ex_load])
+  | .add a b, p, st, h => by
+    rw [acomp] at h ⊢
+    rw [Hoare.av_add]
+    exact acomp_bin P s _ _ add p st _ _ _ (ex_add _ s _ _ st) h
+      (acomp_correct P s a p st (at_left P p _ _ (at_left P p _ _ h)))
+      (acomp_correct P s b _ _ (at_right P p _ _ (at_left P p _ _ h)))
+  | .sub a b, p, st, h => by
+    rw [acomp] at h ⊢
+    have e : aval s (.sub a b) = aval s a - aval s b := by rw [Hoare.aval]
+    rw [e]
+    exact acomp_bin P s _ _ sub p st _ _ _ (ex_sub _ s _ _ st) h
+      (acomp_correct P s a p st (at_left P p _ _ (at_left P p _ _ h)))
+      (acomp_correct P s b _ _ (at_right P p _ _ (at_left P p _ _ h)))
+  | .mul a b, p, st, h => by
+    rw [acomp] at h ⊢
+    have e : aval s (.mul a b) = aval s a * aval s b := by rw [Hoare.aval]
+    rw [e]
+    exact acomp_bin P s _ _ mul p st _ _ _ (ex_mul _ s _ _ st) h
+      (acomp_correct P s a p st (at_left P p _ _ (at_left P p _ _ h)))
+      (acomp_correct P s b _ _ (at_right P p _ _ (at_left P p _ _ h)))
+
+/-! ## Conditions -/
+
+def bsel : Bool → List Ins → List Ins → List Ins
+  | true, x, _ => x
+  | false, _, y => y
+
+def selJ : Bool → Ins → Ins → Ins
+  | true, x, _ => x
+  | false, _, y => y
+
+/-- Code that jumps to `j` when `b` has truth value `f`, and falls through otherwise. -/
+def bcomp : BE → Bool → Nat → Nat → List Ins
+  | .tt, f, j, _ => bsel f [jmp j] []
+  | .ff, f, j, _ => bsel f [] [jmp j]
+  | .neg b, f, j, p => bcomp b (!f) j p
+  | .conj a b, f, j, p => bsel f
+      (bcomp a false (p + (bcomp a false 0 0).length + (bcomp b true 0 0).length) p ++
+        bcomp b true j (p + (bcomp a false 0 0).length))
+      (bcomp a false j p ++ bcomp b false j (p + (bcomp a false 0 0).length))
+  | .le a b, f, j, _ => acomp b ++ acomp a ++ [selJ f (jge j) (jlt j)]
+  | .lt a b, f, j, _ => acomp a ++ acomp b ++ [selJ f (jlt j) (jge j)]
+
+theorem bsel_t (x y : List Ins) : bsel true x y = x unfolding bsel := rfl
+theorem bsel_f (x y : List Ins) : bsel false x y = y unfolding bsel := rfl
+
+theorem len_bsel (f : Bool) (c : List Ins) (x y : Ins) : (c ++ bsel f [x] [y]).length = c.length + 1 := by
+  cases f
+  · rw [bsel_f, len_snoc]
+  · rw [bsel_t, len_snoc]
+
+theorem bsel_len (f : Bool) (x y : List Ins) (n : Nat) (hx : x.length = n) (hy : y.length = n) :
+    (bsel f x y).length = n := by
+  cases f
+  · rw [bsel_f]; exact hy
+  · rw [bsel_t]; exact hx
+
+theorem len_bcomp : (b : BE) → (f : Bool) → (j p : Nat) → (bcomp b f j p).length = (bcomp b f 0 0).length
+  | .tt, f, j, p => by
+    rw [bcomp, bcomp]
+    cases f
+    · rw [bsel_f, bsel_f]
+    · rw [bsel_t, bsel_t, List.length_cons, List.length_cons]
+  | .ff, f, j, p => by
+    rw [bcomp, bcomp]
+    cases f
+    · rw [bsel_f, bsel_f, List.length_cons, List.length_cons]
+    · rw [bsel_t, bsel_t]
+  | .neg b, f, j, p => by rw [bcomp, bcomp, len_bcomp b (!f) j p]
+  | .conj a b, f, j, p => by
+    rw [bcomp, bcomp]
+    cases f
+    · rw [bsel_f, bsel_f, List.length_append, List.length_append, len_bcomp a false j p, len_bcomp b false j,
+        len_bcomp b false 0 (0 + (bcomp a false 0 0).length)]
+    · rw [bsel_t, bsel_t, List.length_append, List.length_append, len_bcomp a false _ p, len_bcomp b true j,
+        len_bcomp a false (0 + (bcomp a false 0 0).length + (bcomp b true 0 0).length) 0,
+        len_bcomp b true 0 (0 + (bcomp a false 0 0).length)]
+  | .le a b, f, j, p => by
+    rw [bcomp, bcomp, len_snoc, len_snoc]
+  | .lt a b, f, j, p => by
+    rw [bcomp, bcomp, len_snoc, len_snoc]
+
+theorem bv_le (s : St) (a b : AE) : bval s (.le a b) = decide (aval s a ≤ aval s b) := by rw [bval]
+theorem bv_lt (s : St) (a b : AE) : bval s (.lt a b) = decide (aval s a < aval s b) := by rw [bval]
+theorem bv_neg (s : St) (b : BE) : bval s (.neg b) = !bval s b := by rw [bval]
+theorem bv_conj (s : St) (a b : BE) : bval s (.conj a b) = (bval s a && bval s b) := by rw [bval]
+
+theorem dec_of {p : Prop} [d : Decidable p] (h : p) : decide p = true := by
+  cases d with
+  | isTrue _ => rfl
+  | isFalse n => exact (n h).elim
+
+theorem ite_iff {P Q : Prop} [Decidable P] [Decidable Q] (h : P ↔ Q) (a b : Nat) :
+    (if P then a else b) = (if Q then a else b) := by
+  by_cases hp : P
+  · rw [if_pos hp, if_pos (h.mp hp)]
+  · rw [if_neg hp, if_neg (fun q => hp (h.mpr q))]
+
+theorem decF {p : Prop} [d : Decidable p] (h : ¬ p) : decide p = false := by
+  cases d with
+  | isTrue y => exact (h y).elim
+  | isFalse _ => rfl
+
+/-- The comparison step: two values on the stack, a conditional jump. -/
+theorem cmp_step (P : List Ins) (s : St) (ca cb : List Ins) (J : Ins) (p : Nat) (st : List Nat) (u v : Nat)
+    (h : At P p (ca ++ cb ++ [J]))
+    (h1 : Steps P (p, s, st) (p + ca.length, s, u :: st))
+    (h2 : Steps P (p + ca.length, s, u :: st) (p + ca.length + cb.length, s, v :: u :: st)) :
+    Steps P (p, s, st) (exec1 J (p + (ca ++ cb).length, s, v :: u :: st)) := by
+  have h3 := steps_last P p (ca ++ cb) J h s (v :: u :: st)
+  have e1 : p + ca.length + cb.length = p + (ca ++ cb).length := by rw [List.length_append]; omega
+  rw [e1] at h2
+  exact steps_trans _ _ _ _ h1 (steps_trans _ _ _ _ h2 h3)
+
+theorem selJ_t (x y : Ins) : selJ true x y = x unfolding selJ := rfl
+theorem selJ_f (x y : Ins) : selJ false x y = y unfolding selJ := rfl
+
+theorem decF_inv {p : Prop} [d : Decidable p] (h : decide p = false) : ¬ p := by
+  cases d with
+  | isTrue _ => cases h
+  | isFalse n => exact n
+
+theorem ite_flip (c : Prop) [Decidable c] (a b : Nat) : (if c then a else b) = (if ¬ c then b else a) := by
+  by_cases h : c
+  · rw [if_pos h, if_neg (fun k : ¬ c => k h)]
+  · rw [if_neg h, if_pos h]
+
+/-- The jump closing `le a b` (stack: value of `a` on top of value of `b`). -/
+theorem sel_le (f : Bool) (j pc : Nat) (s : St) (u v : Nat) (st : List Nat) :
+    exec1 (selJ f (jge j) (jlt j)) (pc, s, v :: u :: st) = ((if decide (v ≤ u) = f then j else pc + 1), s, st) := by
+  cases f
+  · have k : decide (v ≤ u) = false ↔ u < v := ⟨fun e => by have := decF_inv e; omega, fun _ => decF (by omega)⟩
+    rw [selJ_f, ex_jlt, ite_iff k]
+  · have k : decide (v ≤ u) = true ↔ ¬ u < v :=
+      ⟨fun e => by have := of_decide_eq_true e; omega, fun _ => dec_of (by omega)⟩
+    rw [selJ_t, ex_jge, ite_iff k, ite_flip (u < v)]
+
+/-- The jump closing `lt a b` (stack: value of `b` on top of value of `a`). -/
+theorem sel_lt (f : Bool) (j pc : Nat) (s : St) (u v : Nat) (st : List Nat) :
+    exec1 (selJ f (jlt j) (jge j)) (pc, s, v :: u :: st) = ((if decide (u < v) = f then j else pc + 1), s, st) := by
+  cases f
+  · have k : decide (u < v) = false ↔ ¬ u < v := ⟨fun e => decF_inv e, fun h => decF h⟩
+    rw [selJ_f, ex_jge, ite_iff k, ite_flip (u < v)]
+  · have k : decide (u < v) = true ↔ u < v := ⟨fun e => of_decide_eq_true e, fun h => dec_of h⟩
+    rw [selJ_t, ex_jlt, ite_iff k]
+
+theorem bcomp_correct (P : List Ins) (s : St) : (b : BE) → (f : Bool) → (j p : Nat) → (st : List Nat) →
+    At P p (bcomp b f j p) → Steps P (p, s, st) ((if bval s b = f then j else p + (bcomp b f j p).length), s, st)
+  | .tt, f, j, p, st, h => by
+    rw [bcomp] at h ⊢
+    have e : bval s .tt = true := by rw [bval]
+    rw [e]
+    cases f
+    · rw [bsel_f, List.length_nil, Nat.add_zero, if_neg (by decide)]; exact Steps.refl _
+    · rw [bsel_t] at h
+      rw [if_pos rfl]
+      exact steps_eq _ _ _ _ (steps_one P (p, s, st) _ (at_one P p _ h)) (by rw [ex_jmp])
+  | .ff, f, j, p, st, h => by
+    rw [bcomp] at h ⊢
+    have e : bval s .ff = false := by rw [bval]
+    rw [e]
+    cases f
+    · rw [bsel_f] at h
+      rw [if_pos rfl]
+      exact steps_eq _ _ _ _ (steps_one P (p, s, st) _ (at_one P p _ h)) (by rw [ex_jmp])
+    · rw [bsel_t, List.length_nil, Nat.add_zero, if_neg (by decide)]; exact Steps.refl _
+  | .neg b, f, j, p, st, h => by
+    rw [bcomp] at h ⊢
+    have k := bcomp_correct P s b (!f) j p st h
+    rw [bv_neg]
+    have e : ((!bval s b) = f) ↔ (bval s b = !f) := by
+      cases bval s b <;> cases f
+      · exact ⟨fun h => by cases h, fun h => by cases h⟩
+      · exact ⟨fun _ => rfl, fun _ => rfl⟩
+      · exact ⟨fun _ => rfl, fun _ => rfl⟩
+      · exact ⟨fun h => by cases h, fun h => by cases h⟩
+    rw [ite_iff e]
+    exact k
+  | .conj a b, f, j, p, st, h => by
+    rw [bcomp] at h ⊢
+    rw [bv_conj]
+    cases f
+    · -- jump to `j` as soon as one side is false
+      rw [bsel_f] at h ⊢
+      have ka := bcomp_correct P s a false j p st (at_left P p _ _ h)
+      have la : (bcomp a false j p).length = (bcomp a false 0 0).length := len_bcomp a false j p
+      cases ea : bval s a
+      · rw [ea, if_pos rfl] at ka
+        show Steps P (p, s, st) ((if (false && bval s b) = false then j else _), s, st)
+        rw [if_pos rfl]; exact ka
+      · rw [ea, if_neg (by decide), la] at ka
+        have kb := bcomp_correct P s b false j _ st (by have := at_right P p _ _ h; rw [la] at this; exact this)
+        refine steps_trans _ _ _ _ ka (steps_eq _ _ _ _ kb ?_)
+        show _ = ((if (true && bval s b) = false then j else _), s, st)
+        rw [List.length_append, la, Nat.add_assoc]
+    · -- jump to `j` only when both sides are true
+      rw [bsel_t] at h ⊢
+      have la : ∀ q, (bcomp a false q p).length = (bcomp a false 0 0).length := fun q => len_bcomp a false q p
+      have lb : (bcomp b true j (p + (bcomp a false 0 0).length)).length = (bcomp b true 0 0).length := len_bcomp b true _ _
+      have ka := bcomp_correct P s a false _ p st (at_left P p _ _ h)
+      cases ea : bval s a
+      · rw [ea, if_pos rfl] at ka
+        refine steps_eq _ _ _ _ ka ?_
+        show _ = ((if (false && bval s b) = true then j else _), s, st)
+        rw [if_neg (by decide), List.length_append, la, lb, Nat.add_assoc]
+      · rw [ea, if_neg (by decide), la] at ka
+        have kb := bcomp_correct P s b true j _ st (by have := at_right P p _ _ h; rw [la] at this; exact this)
+        refine steps_trans _ _ _ _ ka (steps_eq _ _ _ _ kb ?_)
+        show _ = ((if (true && bval s b) = true then j else _), s, st)
+        rw [List.length_append, la, Nat.add_assoc]
+  | .le a b, f, j, p, st, h => by
+    rw [bcomp] at h ⊢
+    rw [bv_le]
+    have h1 := acomp_correct P s b p st (at_left P p _ _ (at_left P p _ _ h))
+    have h2 := acomp_correct P s a _ _ (at_right P p _ _ (at_left P p _ _ h))
+    refine steps_eq _ _ _ _ (cmp_step P s _ _ _ p st _ _ h h1 h2) ?_
+    rw [sel_le, len_snoc, ← Nat.add_assoc]
+  | .lt a b, f, j, p, st, h => by
+    rw [bcomp] at h ⊢
+    rw [bv_lt]
+    have h1 := acomp_correct P s a p st (at_left P p _ _ (at_left P p _ _ h))
+    have h2 := acomp_correct P s b _ _ (at_right P p _ _ (at_left P p _ _ h))
+    refine steps_eq _ _ _ _ (cmp_step P s _ _ _ p st _ _ h h1 h2) ?_
+    rw [sel_lt, len_snoc, ← Nat.add_assoc]
+
+/-! ## Commands -/
+
+abbrev blen (b : BE) : Nat := (bcomp b false 0 0).length
+
+/-- Code length of a command. -/
+def clen : Com → Nat
+  | .skip => 0
+  | .assign _ a => (acomp a).length + 1
+  | .seq c d => clen c + clen d
+  | .ifte b c d => blen b + clen c + 1 + clen d
+  | .while b c => blen b + clen c + 1
+
+/-- Code for `c` placed at address `p`. -/
+def compile : Com → Nat → List Ins
+  | .skip, _ => []
+  | .assign x a, _ => acomp a ++ [store x]
+  | .seq c d, p => compile c p ++ compile d (p + clen c)
+  | .ifte b c d, p =>
+    bcomp b false (p + blen b + clen c + 1) p ++ compile c (p + blen b) ++
+      [jmp (p + blen b + clen c + 1 + clen d)] ++ compile d (p + blen b + clen c + 1)
+  | .while b c, p => bcomp b false (p + blen b + clen c + 1) p ++ compile c (p + blen b) ++ [jmp p]
+
+theorem len_compile : (c : Com) → (p : Nat) → (compile c p).length = clen c
+  | .skip, p => by rw [compile, clen, List.length_nil]
+  | .assign x a, p => by rw [compile, clen, len_snoc]
+  | .seq c d, p => by rw [compile, clen, List.length_append, len_compile c, len_compile d]
+  | .ifte b c d, p => by
+    rw [compile, clen, List.length_append, len_snoc, List.length_append, len_bcomp, len_compile c, len_compile d]
+  | .while b c, p => by rw [compile, clen, len_snoc, List.length_append, len_bcomp, len_compile c]
+
+theorem addr (x y : Nat) (s : St) (st : List Nat) (e : x = y) : ((x, s, st) : Cfg) = (y, s, st) := by rw [e]
+
+theorem ne_false (c : Bool) (h : c = true) : ¬ c = false := fun e => by rw [h] at e; cases e
+
+/-- **Compiler correctness.** -/
+theorem compile_correct (P : List Ins) (c : Com) (s t : St) (h : Exec c s t) :
+    ∀ p st, At P p (compile c p) → Steps P (p, s, st) (p + clen c, t, st) := by
+  induction h with
+  | skip s =>
+    intro p st _
+    rw [clen, Nat.add_zero]
+    exact Steps.refl _
+  | assign x a s =>
+    intro p st h
+    rw [compile] at h
+    have h1 := acomp_correct P s a p st (at_left P p _ _ h)
+    have h2 := steps_last P p (acomp a) (store x) h s (aval s a :: st)
+    rw [ex_store] at h2
+    rw [clen]
+    exact steps_trans _ _ _ _ h1 (steps_eq _ _ _ _ h2 (addr _ _ _ _ (by omega)))
+  | seq _ _ ih1 ih2 =>
+    intro p st h
+    rw [compile] at h
+    have k1 := ih1 p st (at_left P p _ _ h)
+    have hd := at_right P p _ _ h
+    rw [len_compile] at hd
+    have k2 := ih2 _ st hd
+    rw [clen]
+    exact steps_trans _ _ _ _ k1 (steps_eq _ _ _ _ k2 (addr _ _ _ _ (by omega)))
+  | @ifT b c d s t hb _ ih =>
+    intro p st h
+    rw [compile] at h
+    have kb := bcomp_correct P _ _ false _ p st (at_left P p _ _ (at_left P p _ _ (at_left P p _ _ h)))
+    rw [if_neg (ne_false _ hb), len_bcomp] at kb
+    have hc := at_right P p _ _ (at_left P p _ _ (at_left P p _ _ h))
+    rw [len_bcomp] at hc
+    have kc := ih _ st hc
+    have hj := at_one P _ _ (at_right P p _ _ (at_left P p _ _ h))
+    rw [List.length_append, len_bcomp, len_compile] at hj
+    rw [← Nat.add_assoc] at hj
+    have kj := steps_one P (p + blen b + clen c, t, st) _ hj
+    rw [ex_jmp] at kj
+    rw [clen]
+    exact steps_trans _ _ _ _ kb (steps_trans _ _ _ _ kc (steps_eq _ _ _ _ kj (addr _ _ _ _ (by omega))))
+  | @ifF b c d s t hb _ ih =>
+    intro p st h
+    rw [compile] at h
+    have kb := bcomp_correct P _ _ false _ p st (at_left P p _ _ (at_left P p _ _ (at_left P p _ _ h)))
+    rw [if_pos hb] at kb
+    have hd := at_right P p _ _ h
+    rw [len_snoc, List.length_append, len_bcomp, len_compile] at hd
+    have kd := ih _ st (by
+      have e : p + ((bcomp b false 0 0).length + clen c + 1) = p + blen b + clen c + 1 := by
+        show p + (blen b + clen c + 1) = _
+        omega
+      rw [e] at hd
+      exact hd)
+    rw [clen]
+    exact steps_trans _ _ _ _ kb (steps_eq _ _ _ _ kd (addr _ _ _ _ (by omega)))
+  | whileF hb =>
+    intro p st h
+    rw [compile] at h
+    have kb := bcomp_correct P _ _ false _ p st (at_left P p _ _ (at_left P p _ _ h))
+    rw [if_pos hb] at kb
+    rw [clen]
+    exact steps_eq _ _ _ _ kb (addr _ _ _ _ (by omega))
+  | @whileT b c s t u hb _ _ ih1 ih2 =>
+    intro p st h
+    have h0 := h
+    rw [compile] at h
+    have kb := bcomp_correct P _ _ false _ p st (at_left P p _ _ (at_left P p _ _ h))
+    rw [if_neg (ne_false _ hb), len_bcomp] at kb
+    have hc := at_right P p _ _ (at_left P p _ _ h)
+    rw [len_bcomp] at hc
+    have kc := ih1 _ st hc
+    have hj := at_one P _ _ (at_right P p _ _ h)
+    rw [List.length_append, len_bcomp, len_compile] at hj
+    rw [← Nat.add_assoc] at hj
+    have kj := steps_one P (p + blen b + clen c, t, st) _ hj
+    rw [ex_jmp] at kj
+    have kw := ih2 p st h0
+    exact steps_trans _ _ _ _ kb (steps_trans _ _ _ _ kc (steps_trans _ _ _ _ kj kw))
+
+theorem at_self (P : List Ins) : At P 0 P := by
+  intro i _
+  rw [Nat.zero_add]
+
+/-- **The compiled program**, started at address 0, reaches its end in the final state. -/
+theorem machine_correct (c : Com) (s t : St) (h : Exec c s t) :
+    Steps (compile c 0) (0, s, []) ((compile c 0).length, t, []) := by
+  have k := compile_correct (compile c 0) c s t h 0 [] (at_self _)
+  rw [Nat.zero_add] at k
+  rw [len_compile]
+  exact k
+
+/-- Run the machine for at most `n` instructions (stops when `pc` leaves the program). -/
+def mrun (P : List Ins) : Nat → Cfg → Cfg
+  | 0, c => c
+  | n + 1, c => match fetch P c.1 with
+    | some i => mrun P n (exec1 i c)
+    | none => c
+
+end Jump
+end Leecs

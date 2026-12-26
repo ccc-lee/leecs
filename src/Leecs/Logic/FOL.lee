@@ -1,0 +1,360 @@
+/-! # First-order logic
+
+Terms `x | c | f(t) | g(t, u)`, formulas with unary and binary predicates,
+equality, connectives and quantifiers; bound variables are de Bruijn indices
+(`all φ` binds index 0). A structure interprets symbols over any type `D`, so
+infinite models such as `Nat` are allowed.
+
+Proved:
+- `ren_sat`, `subst_sat`: renaming and the **substitution lemma**;
+- `inst_sat`, `shift_sat`: instantiating the bound variable, and shifting;
+- **`nd_sound`**: first-order natural deduction (intuitionistic: no axioms
+  are needed in Lee) is sound in every structure. -/
+import Std.ListLemmas
+
+namespace Leecs
+namespace FOL
+
+inductive Term where
+  | var (n : Nat)
+  | const (c : Nat)
+  | app1 (f : Nat) (t : Term)
+  | app2 (f : Nat) (t u : Term)
+deriving DecidableEq
+
+inductive Fm where
+  | pred (p : Nat) (t : Term)
+  | rel (r : Nat) (t u : Term)
+  | eq (t u : Term)
+  | bot
+  | imp (a b : Fm)
+  | conj (a b : Fm)
+  | disj (a b : Fm)
+  | all (a : Fm)
+  | ex (a : Fm)
+
+open Term Fm
+
+structure Str (D : Type) where
+  c : Nat → D
+  f1 : Nat → D → D
+  f2 : Nat → D → D → D
+  p : Nat → D → Prop
+  r : Nat → D → D → Prop
+
+variable {D : Type}
+
+def evalT (M : Str D) (ρ : Nat → D) : Term → D
+  | var n => ρ n
+  | const c => M.c c
+  | app1 f t => M.f1 f (evalT M ρ t)
+  | app2 f t u => M.f2 f (evalT M ρ t) (evalT M ρ u)
+
+def scons (d : D) (ρ : Nat → D) : Nat → D
+  | 0 => d
+  | n + 1 => ρ n
+
+def Sat (M : Str D) : (Nat → D) → Fm → Prop
+  | ρ, pred p t => M.p p (evalT M ρ t)
+  | ρ, rel r t u => M.r r (evalT M ρ t) (evalT M ρ u)
+  | ρ, eq t u => evalT M ρ t = evalT M ρ u
+  | _, bot => False
+  | ρ, imp a b => Sat M ρ a → Sat M ρ b
+  | ρ, conj a b => Sat M ρ a ∧ Sat M ρ b
+  | ρ, disj a b => Sat M ρ a ∨ Sat M ρ b
+  | ρ, all a => ∀ d, Sat M (scons d ρ) a
+  | ρ, ex a => ∃ d, Sat M (scons d ρ) a
+
+section Eqns
+variable (M : Str D) (ρ : Nat → D) (a b : Fm) (t u : Term) (p : Nat) (d : D) (n : Nat)
+theorem scons_zero : scons d ρ 0 = d := by rw [scons]
+theorem scons_succ : scons d ρ (n + 1) = ρ n := by rw [scons]
+theorem sat_pred : Sat M ρ (pred p t) = M.p p (evalT M ρ t) := by rw [Sat]
+theorem sat_rel : Sat M ρ (rel p t u) = M.r p (evalT M ρ t) (evalT M ρ u) := by rw [Sat]
+theorem sat_eq : Sat M ρ (eq t u) = (evalT M ρ t = evalT M ρ u) := by rw [Sat]
+theorem sat_bot : Sat M ρ bot = False := by rw [Sat]
+theorem sat_imp : Sat M ρ (imp a b) = (Sat M ρ a → Sat M ρ b) := by rw [Sat]
+theorem sat_conj : Sat M ρ (conj a b) = (Sat M ρ a ∧ Sat M ρ b) := by rw [Sat]
+theorem sat_disj : Sat M ρ (disj a b) = (Sat M ρ a ∨ Sat M ρ b) := by rw [Sat]
+theorem sat_all : Sat M ρ (all a) = ∀ d, Sat M (scons d ρ) a := by rw [Sat]
+theorem sat_ex : Sat M ρ (ex a) = ∃ d, Sat M (scons d ρ) a := by rw [Sat]
+end Eqns
+
+/-! ## Renaming -/
+
+def upR (ξ : Nat → Nat) : Nat → Nat
+  | 0 => 0
+  | n + 1 => ξ n + 1
+
+def renT (ξ : Nat → Nat) : Term → Term
+  | var n => var (ξ n)
+  | const c => const c
+  | app1 f t => app1 f (renT ξ t)
+  | app2 f t u => app2 f (renT ξ t) (renT ξ u)
+
+def renF : (Nat → Nat) → Fm → Fm
+  | ξ, pred p t => pred p (renT ξ t)
+  | ξ, rel r t u => rel r (renT ξ t) (renT ξ u)
+  | ξ, eq t u => eq (renT ξ t) (renT ξ u)
+  | _, bot => bot
+  | ξ, imp a b => imp (renF ξ a) (renF ξ b)
+  | ξ, conj a b => conj (renF ξ a) (renF ξ b)
+  | ξ, disj a b => disj (renF ξ a) (renF ξ b)
+  | ξ, all a => all (renF (upR ξ) a)
+  | ξ, ex a => ex (renF (upR ξ) a)
+
+theorem renT_eval (M : Str D) (ξ : Nat → Nat) (ρ : Nat → D) : (t : Term) →
+    evalT M ρ (renT ξ t) = evalT M (fun n => ρ (ξ n)) t
+  | var n => by rw [renT, evalT, evalT]
+  | const c => by rw [renT, evalT, evalT]
+  | app1 f t => by rw [renT, evalT, evalT, renT_eval M ξ ρ t]
+  | app2 f t u => by rw [renT, evalT, evalT, renT_eval M ξ ρ t, renT_eval M ξ ρ u]
+
+theorem scons_upR (ξ : Nat → Nat) (ρ : Nat → D) (d : D) :
+    (fun n => scons d ρ (upR ξ n)) = scons d (fun n => ρ (ξ n)) := funext (fun n => by
+  cases n with
+  | zero => rw [upR, scons_zero, scons_zero]
+  | succ n => rw [upR, scons_succ, scons_succ])
+
+theorem iff_of_eq {p q : Prop} (h : p = q) : p ↔ q := by rw [h]
+
+/-- **Renaming lemma.** -/
+theorem ren_sat (M : Str D) : (a : Fm) → (ξ : Nat → Nat) → (ρ : Nat → D) →
+    (Sat M ρ (renF ξ a) ↔ Sat M (fun n => ρ (ξ n)) a)
+  | pred p t, ξ, ρ => by rw [renF, sat_pred, sat_pred, renT_eval]
+  | rel r t u, ξ, ρ => by rw [renF, sat_rel, sat_rel, renT_eval, renT_eval]
+  | eq t u, ξ, ρ => by rw [renF, sat_eq, sat_eq, renT_eval, renT_eval]
+  | bot, ξ, ρ => by rw [renF, sat_bot, sat_bot]
+  | imp a b, ξ, ρ => by
+    rw [renF, sat_imp, sat_imp]
+    have ha := ren_sat M a ξ ρ
+    have hb := ren_sat M b ξ ρ
+    exact ⟨fun h x => hb.mp (h (ha.mpr x)), fun h x => hb.mpr (h (ha.mp x))⟩
+  | conj a b, ξ, ρ => by
+    rw [renF, sat_conj, sat_conj]
+    have ha := ren_sat M a ξ ρ
+    have hb := ren_sat M b ξ ρ
+    exact ⟨fun h => ⟨ha.mp h.1, hb.mp h.2⟩, fun h => ⟨ha.mpr h.1, hb.mpr h.2⟩⟩
+  | disj a b, ξ, ρ => by
+    rw [renF, sat_disj, sat_disj]
+    have ha := ren_sat M a ξ ρ
+    have hb := ren_sat M b ξ ρ
+    exact ⟨fun h => h.elim (fun x => Or.inl (ha.mp x)) (fun x => Or.inr (hb.mp x)),
+      fun h => h.elim (fun x => Or.inl (ha.mpr x)) (fun x => Or.inr (hb.mpr x))⟩
+  | all a, ξ, ρ => by
+    rw [renF, sat_all, sat_all]
+    constructor
+    · intro h d
+      have k := (ren_sat M a (upR ξ) (scons d ρ)).mp (h d)
+      rw [scons_upR] at k
+      exact k
+    · intro h d
+      apply (ren_sat M a (upR ξ) (scons d ρ)).mpr
+      rw [scons_upR]
+      exact h d
+  | ex a, ξ, ρ => by
+    rw [renF, sat_ex, sat_ex]
+    constructor
+    · intro ⟨d, h⟩
+      have k := (ren_sat M a (upR ξ) (scons d ρ)).mp h
+      rw [scons_upR] at k
+      exact ⟨d, k⟩
+    · intro ⟨d, h⟩
+      refine ⟨d, (ren_sat M a (upR ξ) (scons d ρ)).mpr ?_⟩
+      rw [scons_upR]
+      exact h
+
+/-! ## Substitution -/
+
+def upS (σ : Nat → Term) : Nat → Term
+  | 0 => var 0
+  | n + 1 => renT (fun m => m + 1) (σ n)
+
+def substT (σ : Nat → Term) : Term → Term
+  | var n => σ n
+  | const c => const c
+  | app1 f t => app1 f (substT σ t)
+  | app2 f t u => app2 f (substT σ t) (substT σ u)
+
+def substF : (Nat → Term) → Fm → Fm
+  | σ, pred p t => pred p (substT σ t)
+  | σ, rel r t u => rel r (substT σ t) (substT σ u)
+  | σ, eq t u => eq (substT σ t) (substT σ u)
+  | _, bot => bot
+  | σ, imp a b => imp (substF σ a) (substF σ b)
+  | σ, conj a b => conj (substF σ a) (substF σ b)
+  | σ, disj a b => disj (substF σ a) (substF σ b)
+  | σ, all a => all (substF (upS σ) a)
+  | σ, ex a => ex (substF (upS σ) a)
+
+theorem substT_eval (M : Str D) (σ : Nat → Term) (ρ : Nat → D) : (t : Term) →
+    evalT M ρ (substT σ t) = evalT M (fun n => evalT M ρ (σ n)) t
+  | var n => by rw [substT, evalT]
+  | const c => by rw [substT, evalT, evalT]
+  | app1 f t => by rw [substT, evalT, evalT, substT_eval M σ ρ t]
+  | app2 f t u => by rw [substT, evalT, evalT, substT_eval M σ ρ t, substT_eval M σ ρ u]
+
+theorem scons_shift (ρ : Nat → D) (d : D) : (fun m => scons d ρ (m + 1)) = ρ :=
+  funext (fun m => by rw [scons_succ])
+
+theorem scons_upS (M : Str D) (σ : Nat → Term) (ρ : Nat → D) (d : D) :
+    (fun n => evalT M (scons d ρ) (upS σ n)) = scons d (fun n => evalT M ρ (σ n)) := funext (fun n => by
+  cases n with
+  | zero => rw [upS, evalT, scons_zero, scons_zero]
+  | succ n => rw [upS, scons_succ, renT_eval, scons_shift])
+
+/-- **Substitution lemma**: substituting is evaluating in the substituted environment. -/
+theorem subst_sat (M : Str D) : (a : Fm) → (σ : Nat → Term) → (ρ : Nat → D) →
+    (Sat M ρ (substF σ a) ↔ Sat M (fun n => evalT M ρ (σ n)) a)
+  | pred p t, σ, ρ => by rw [substF, sat_pred, sat_pred, substT_eval]
+  | rel r t u, σ, ρ => by rw [substF, sat_rel, sat_rel, substT_eval, substT_eval]
+  | eq t u, σ, ρ => by rw [substF, sat_eq, sat_eq, substT_eval, substT_eval]
+  | bot, σ, ρ => by rw [substF, sat_bot, sat_bot]
+  | imp a b, σ, ρ => by
+    rw [substF, sat_imp, sat_imp]
+    have ha := subst_sat M a σ ρ
+    have hb := subst_sat M b σ ρ
+    exact ⟨fun h x => hb.mp (h (ha.mpr x)), fun h x => hb.mpr (h (ha.mp x))⟩
+  | conj a b, σ, ρ => by
+    rw [substF, sat_conj, sat_conj]
+    have ha := subst_sat M a σ ρ
+    have hb := subst_sat M b σ ρ
+    exact ⟨fun h => ⟨ha.mp h.1, hb.mp h.2⟩, fun h => ⟨ha.mpr h.1, hb.mpr h.2⟩⟩
+  | disj a b, σ, ρ => by
+    rw [substF, sat_disj, sat_disj]
+    have ha := subst_sat M a σ ρ
+    have hb := subst_sat M b σ ρ
+    exact ⟨fun h => h.elim (fun x => Or.inl (ha.mp x)) (fun x => Or.inr (hb.mp x)),
+      fun h => h.elim (fun x => Or.inl (ha.mpr x)) (fun x => Or.inr (hb.mpr x))⟩
+  | all a, σ, ρ => by
+    rw [substF, sat_all, sat_all]
+    constructor
+    · intro h d
+      have k := (subst_sat M a (upS σ) (scons d ρ)).mp (h d)
+      rw [scons_upS] at k
+      exact k
+    · intro h d
+      apply (subst_sat M a (upS σ) (scons d ρ)).mpr
+      rw [scons_upS]
+      exact h d
+  | ex a, σ, ρ => by
+    rw [substF, sat_ex, sat_ex]
+    constructor
+    · intro ⟨d, h⟩
+      have k := (subst_sat M a (upS σ) (scons d ρ)).mp h
+      rw [scons_upS] at k
+      exact ⟨d, k⟩
+    · intro ⟨d, h⟩
+      refine ⟨d, (subst_sat M a (upS σ) (scons d ρ)).mpr ?_⟩
+      rw [scons_upS]
+      exact h
+
+/-- `a[t/0]`: put `t` for the bound variable. -/
+def instS (t : Term) : Nat → Term
+  | 0 => t
+  | n + 1 => var n
+
+def inst (t : Term) (a : Fm) : Fm := substF (instS t) a
+
+def shift (a : Fm) : Fm := renF (fun n => n + 1) a
+
+theorem inst_sat (M : Str D) (t : Term) (a : Fm) (ρ : Nat → D) :
+    Sat M ρ (inst t a) ↔ Sat M (scons (evalT M ρ t) ρ) a unfolding inst := by
+  have e : (fun n => evalT M ρ (instS t n)) = scons (evalT M ρ t) ρ := funext (fun n => by
+    cases n with
+    | zero => rw [instS, scons_zero]
+    | succ n => rw [instS, evalT, scons_succ])
+  have k := subst_sat M a (instS t) ρ
+  rw [e] at k
+  exact k
+
+theorem shift_sat (M : Str D) (a : Fm) (ρ : Nat → D) (d : D) :
+    Sat M (scons d ρ) (shift a) ↔ Sat M ρ a unfolding shift := by
+  have k := ren_sat M a (fun n => n + 1) (scons d ρ)
+  rw [scons_shift] at k
+  exact k
+
+/-! ## Natural deduction -/
+
+inductive ND : List Fm → Fm → Prop where
+  | hyp {Γ : List Fm} {a : Fm} : a ∈ Γ → ND Γ a
+  | impI {Γ : List Fm} {a b : Fm} : ND (a :: Γ) b → ND Γ (imp a b)
+  | impE {Γ : List Fm} {a b : Fm} : ND Γ (imp a b) → ND Γ a → ND Γ b
+  | andI {Γ : List Fm} {a b : Fm} : ND Γ a → ND Γ b → ND Γ (conj a b)
+  | andE1 {Γ : List Fm} {a b : Fm} : ND Γ (conj a b) → ND Γ a
+  | andE2 {Γ : List Fm} {a b : Fm} : ND Γ (conj a b) → ND Γ b
+  | orI1 {Γ : List Fm} {a b : Fm} : ND Γ a → ND Γ (disj a b)
+  | orI2 {Γ : List Fm} {a b : Fm} : ND Γ b → ND Γ (disj a b)
+  | orE {Γ : List Fm} {a b c : Fm} : ND Γ (disj a b) → ND (a :: Γ) c → ND (b :: Γ) c → ND Γ c
+  | botE {Γ : List Fm} {a : Fm} : ND Γ bot → ND Γ a
+  | allI {Γ : List Fm} {a : Fm} : ND (Γ.map shift) a → ND Γ (all a)
+  | allE {Γ : List Fm} {a : Fm} (t : Term) : ND Γ (all a) → ND Γ (inst t a)
+  | exI {Γ : List Fm} {a : Fm} (t : Term) : ND Γ (inst t a) → ND Γ (ex a)
+  | exE {Γ : List Fm} {a c : Fm} : ND Γ (ex a) → ND (a :: Γ.map shift) (shift c) → ND Γ c
+  | refl {Γ : List Fm} (t : Term) : ND Γ (eq t t)
+  | subst {Γ : List Fm} {a : Fm} {t u : Term} : ND Γ (eq t u) → ND Γ (inst t a) → ND Γ (inst u a)
+
+/-- `Γ ⊨ a` in the structure `M`. -/
+def Entails (M : Str D) (Γ : List Fm) (a : Fm) : Prop :=
+  ∀ ρ, (∀ g, g ∈ Γ → Sat M ρ g) → Sat M ρ a
+
+theorem sat_cons {M : Str D} {ρ : Nat → D} {a : Fm} {Γ : List Fm} (ha : Sat M ρ a)
+    (h : ∀ g, g ∈ Γ → Sat M ρ g) : ∀ g, g ∈ a :: Γ → Sat M ρ g := by
+  intro g m
+  cases List.mem_cons.mp m with
+  | inl e => rw [e]; exact ha
+  | inr k => exact h g k
+
+theorem sat_map_shift {M : Str D} {ρ : Nat → D} {Γ : List Fm} (d : D) (h : ∀ g, g ∈ Γ → Sat M ρ g) :
+    ∀ g, g ∈ Γ.map shift → Sat M (scons d ρ) g := by
+  intro g m
+  obtain ⟨g0, m0, e⟩ := List.mem_map.mp m
+  rw [← e]
+  exact (shift_sat M g0 ρ d).mpr (h g0 m0)
+
+/-- **Soundness of first-order natural deduction**, in every structure. -/
+theorem nd_sound (M : Str D) {Γ : List Fm} {a : Fm} (h : ND Γ a) : Entails M Γ a unfolding Entails := by
+  induction h with
+  | hyp m => intro ρ hρ; exact hρ _ m
+  | impI _ ih => intro ρ hρ; rw [sat_imp]; exact fun x => ih ρ (sat_cons x hρ)
+  | impE _ _ ih1 ih2 => intro ρ hρ; have k := ih1 ρ hρ; rw [sat_imp] at k; exact k (ih2 ρ hρ)
+  | andI _ _ ih1 ih2 => intro ρ hρ; rw [sat_conj]; exact ⟨ih1 ρ hρ, ih2 ρ hρ⟩
+  | andE1 _ ih => intro ρ hρ; have k := ih ρ hρ; rw [sat_conj] at k; exact k.1
+  | andE2 _ ih => intro ρ hρ; have k := ih ρ hρ; rw [sat_conj] at k; exact k.2
+  | orI1 _ ih => intro ρ hρ; rw [sat_disj]; exact Or.inl (ih ρ hρ)
+  | orI2 _ ih => intro ρ hρ; rw [sat_disj]; exact Or.inr (ih ρ hρ)
+  | orE _ _ _ ih ih1 ih2 =>
+    intro ρ hρ
+    have k := ih ρ hρ
+    rw [sat_disj] at k
+    cases k with
+    | inl x => exact ih1 ρ (sat_cons x hρ)
+    | inr x => exact ih2 ρ (sat_cons x hρ)
+  | botE _ ih => intro ρ hρ; have k := ih ρ hρ; rw [sat_bot] at k; exact k.elim
+  | allI _ ih => intro ρ hρ; rw [sat_all]; exact fun d => ih (scons d ρ) (sat_map_shift d hρ)
+  | @allE _ a t _ ih =>
+    intro ρ hρ
+    have k := ih ρ hρ
+    rw [sat_all] at k
+    exact (inst_sat M t a ρ).mpr (k _)
+  | @exI _ a t _ ih =>
+    intro ρ hρ
+    rw [sat_ex]
+    exact ⟨_, (inst_sat M t a ρ).mp (ih ρ hρ)⟩
+  | @exE _ a c _ _ ih1 ih2 =>
+    intro ρ hρ
+    have k := ih1 ρ hρ
+    rw [sat_ex] at k
+    obtain ⟨d, hd⟩ := k
+    exact (shift_sat M c ρ d).mp (ih2 (scons d ρ) (sat_cons hd (sat_map_shift d hρ)))
+  | refl t => intro ρ _; rw [sat_eq]
+  | @subst _ a t u _ _ ih1 ih2 =>
+    intro ρ hρ
+    have e := ih1 ρ hρ
+    rw [sat_eq] at e
+    apply (inst_sat M u a ρ).mpr
+    rw [← e]
+    exact (inst_sat M t a ρ).mp (ih2 ρ hρ)
+
+end FOL
+end Leecs

@@ -29,6 +29,8 @@ lee test         # run tests/
 | `Leecs.Logic.Prop` | propositional logic, Hilbert system, natural deduction | truth tables decide validity; Hilbert and ND sound; deduction theorem; Hilbert → ND |
 | `Leecs.Logic.LK` | Gentzen's sequent calculus, proof search | LK sound and complete; cut admissible |
 | `Leecs.Logic.Resolution` | clause form, resolution, refutation prover | resolution sound and refutation-complete; valid ⟺ refutable; prover sound |
+| `Leecs.Logic.FOL` | first-order logic, structures, natural deduction | substitution lemma; first-order ND sound in every structure |
+| `Leecs.Logic.Unify` | Robinson unification | the returned substitution unifies |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

@@ -42,7 +42,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.9 | M3h 複雜度類別 P、NP、coNP、P vs NP；SAT 與 NP-complete：CNF、DPLL（可靠＋完備）、證書驗證器、歸約 3-SAT／團／獨立集／頂點覆蓋／子集和、Cook–Levin 陳述 | ✅ |
 | v0.10 | M4a 命題（布林）邏輯：語法、真值表語意、Hilbert 系統、自然演繹、Gentzen 相繼式（LK），可靠性與完備性 | ✅ |
 | v0.11 | M4b 自動證明（命題）：NNF/CNF/Tseitin、resolution＋反證法（可靠＋完備）、DPLL、tableau | ✅ |
-| v0.12 | M4c 一階邏輯：項、公式、結構與語意、代換、Hilbert／自然演繹／LK、可靠性；Skolem 化、合一（unification）、一階 resolution、Herbrand | ⬜ |
+| v0.12 | M4c 一階邏輯：項、公式、結構與語意、代換、Hilbert／自然演繹／LK、可靠性；Skolem 化、合一（unification）、一階 resolution、Herbrand | ✅ |
 | v0.13 | M4d 高階邏輯與型別論：簡單型別 λ 演算為基礎的 HOL、Curry–Howard、STLC 型別安全（移植 Ct） | ⬜ |
 | v0.14 | M4e 集合論：ZFC 公理（以一階理論表述）、在 Lee 中的模型（遺傳有限集合 HF）、Russell 悖論、Cantor 定理、序數入門 | ⬜ |
 | v0.15 | M4f 哥德爾：完備定理（命題完整證明、一階以 Henkin／可數模型）、不完備定理（Gödel 編號、對角化引理、第一／第二不完備定理） | ⬜ |
@@ -268,6 +268,12 @@ DPLL 見 v0.9 的 `Complexity.SAT`（可靠＋完備），相繼式證明搜尋�
 - DPLL（與 v0.9 共用）、語意 tableau；與 Lee 的 `Std.Sat`（RUP 證書）銜接。
 
 ### M4c 一階邏輯（`Leecs.Logic.FOL`）
+
+已完成（v0.12）：`Logic.FOL`：項、公式（de Bruijn 約束變數）、任意型別上的結構與 `Sat`；**`ren_sat`**（換名引理）、
+**`subst_sat`**（代換引理）、**`inst_sat`**、**`shift_sat`**；一階自然演繹（直覺主義版，含等號的 refl 與代入）
+**`nd_sound`**（在每個結構中可靠）。`Logic.Unify`：Robinson 合一（分解、消去、occurs check）**`unify_sound`**。
+說明：Lee 中 `Sat` 取值於 `Prop`，古典的 RAA 需要排中律公理，故自然演繹取直覺主義版；最一般合一子（mgu）性質、
+Skolem 化、一階 resolution 與 Herbrand 定理留作待做（一階完備性見 v0.15 的說明）。
 - 項與公式（de Bruijn 或具名變數）、結構（定義域、函數、關係的解釋）、指派、滿足關係 `⊨`。
 - 代換與其語意引理（substitution lemma）。
 - Hilbert 系統、自然演繹、LK 的一階版；**可靠性**定理。完備性（Gödel）列為長期目標（Henkin 構造很重）。

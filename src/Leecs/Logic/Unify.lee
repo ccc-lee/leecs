@@ -1,0 +1,257 @@
+/-! # First-order unification (Robinson)
+
+Solve a list of equations `tᵢ ≐ uᵢ` between terms by decomposition and
+variable elimination with the occurs check.
+
+Proved: **`unify_sound`**: a returned substitution makes both sides of every
+equation identical. (That it is the *most general* unifier is not proved
+here.) -/
+import Leecs.Logic.FOL
+import Leecs.Complexity.SAT
+
+namespace Leecs
+namespace FOL
+
+open Term
+
+def occurs (x : Nat) : Term → Bool
+  | var n => if n = x then true else false
+  | const _ => false
+  | app1 _ t => occurs x t
+  | app2 _ t u => Leecs.SAT.bor (occurs x t) (occurs x u)
+
+/-- `x ↦ r`, everything else fixed. -/
+def bind (x : Nat) (r : Term) (n : Nat) : Term := if n = x then r else var n
+
+/-- Apply `σ` after `τ`. -/
+def comp (σ τ : Nat → Term) (n : Nat) : Term := substT σ (τ n)
+
+theorem substT_var (t : Term) : substT var t = t := by
+  induction t with
+  | var n => rw [substT]
+  | const c => rw [substT]
+  | app1 f t ih => rw [substT, ih]
+  | app2 f t u ih1 ih2 => rw [substT, ih1, ih2]
+
+theorem substT_comp (σ τ : Nat → Term) : (t : Term) → substT (comp σ τ) t = substT σ (substT τ t)
+  | var n => by rw [substT, substT]; unfold comp; rfl
+  | const c => by rw [substT, substT, substT]
+  | app1 f t => by rw [substT, substT, substT, substT_comp σ τ t]
+  | app2 f t u => by rw [substT, substT, substT, substT_comp σ τ t, substT_comp σ τ u]
+
+theorem bind_self (x : Nat) (r : Term) : bind x r x = r unfolding bind := by
+  show (if x = x then r else var x) = r
+  rw [if_pos rfl]
+
+theorem substT_bind_fresh (x : Nat) (r : Term) : (s : Term) → occurs x s = false → substT (bind x r) s = s
+  | var n, h => by
+    rw [substT]
+    unfold bind
+    rw [occurs] at h
+    by_cases e : n = x
+    · rw [if_pos e] at h; exact (Bool.false_ne_true h.symm).elim
+    · rw [if_neg e]
+  | const c, _ => by rw [substT]
+  | app1 f t, h => by
+    rw [occurs] at h
+    rw [substT, substT_bind_fresh x r t h]
+  | app2 f t u, h => by
+    rw [occurs] at h
+    have k : occurs x t = false ∧ occurs x u = false := by
+      cases e : occurs x t with
+      | true => rw [e, Leecs.SAT.bor_true] at h; exact (Bool.false_ne_true h.symm).elim
+      | false => rw [e, Leecs.SAT.bor_false] at h; exact ⟨rfl, h⟩
+    rw [substT, substT_bind_fresh x r t k.1, substT_bind_fresh x r u k.2]
+
+/-! ## One step -/
+
+inductive Act where
+  | decomp (ps : List (Term × Term))
+  | bindv (x : Nat) (s : Term)
+
+def varCase (x : Nat) (u : Term) : Option Act :=
+  if u = var x then some (Act.decomp []) else if occurs x u = true then none else some (Act.bindv x u)
+
+def constCase (c : Nat) : Term → Option Act
+  | var y => varCase y (const c)
+  | const d => if c = d then some (Act.decomp []) else none
+  | _ => none
+
+def app1Case (f : Nat) (t : Term) : Term → Option Act
+  | var y => varCase y (app1 f t)
+  | app1 g u => if f = g then some (Act.decomp [(t, u)]) else none
+  | _ => none
+
+def app2Case (f : Nat) (t1 t2 : Term) : Term → Option Act
+  | var y => varCase y (app2 f t1 t2)
+  | app2 g u1 u2 => if f = g then some (Act.decomp [(t1, u1), (t2, u2)]) else none
+  | _ => none
+
+def stepU : Term → Term → Option Act
+  | var x, u => varCase x u
+  | const c, u => constCase c u
+  | app1 f t, u => app1Case f t u
+  | app2 f t1 t2, u => app2Case f t1 t2 u
+
+/-- What a step promises. -/
+def Good (t u : Term) : Act → Prop
+  | Act.decomp ps => ∀ σ, (∀ p, p ∈ ps → substT σ p.1 = substT σ p.2) → substT σ t = substT σ u
+  | Act.bindv x s => occurs x s = false ∧ ((t = var x ∧ u = s) ∨ (u = var x ∧ t = s))
+
+theorem not_true_eq_false {b : Bool} (h : ¬ b = true) : b = false := by
+  cases b with
+  | false => rfl
+  | true => exact (h rfl).elim
+
+theorem varCase_eq (x : Nat) (u : Term) : varCase x u =
+    (if u = var x then some (Act.decomp []) else if occurs x u = true then none else some (Act.bindv x u))
+    unfolding varCase := rfl
+
+theorem varCase_good (x : Nat) (u : Term) (a : Act) (h : varCase x u = some a) :
+    Good (var x) u a ∧ Good u (var x) a := by
+  rw [varCase_eq] at h
+  by_cases e : u = var x
+  · rw [if_pos e] at h
+    cases h
+    rw [e, Good, Good]
+    exact ⟨fun _ _ => rfl, fun _ _ => rfl⟩
+  · rw [if_neg e] at h
+    by_cases o : occurs x u = true
+    · rw [if_pos o] at h; cases h
+    · rw [if_neg o] at h
+      cases h
+      rw [Good, Good]
+      exact ⟨⟨not_true_eq_false o, Or.inl ⟨rfl, rfl⟩⟩, ⟨not_true_eq_false o, Or.inr ⟨rfl, rfl⟩⟩⟩
+
+theorem mem2 {p a b : Term × Term} (m : p ∈ [a, b]) : p = a ∨ p = b := by
+  cases List.mem_cons.mp m with
+  | inl e => exact Or.inl e
+  | inr k =>
+    cases List.mem_cons.mp k with
+    | inl e => exact Or.inr e
+    | inr k2 => exact False.elim ((List.mem_nil_iff p).mp k2)
+
+theorem stepU_good (t u : Term) (a : Act) (h : stepU t u = some a) : Good t u a := by
+  cases t with
+  | var x => rw [stepU] at h; exact (varCase_good x u a h).1
+  | const c =>
+    rw [stepU] at h
+    cases u with
+    | var y => rw [constCase] at h; exact (varCase_good y _ a h).2
+    | const d =>
+      rw [constCase] at h
+      by_cases e : c = d
+      · rw [if_pos e] at h; cases h; rw [Good, e]; exact fun _ _ => rfl
+      · rw [if_neg e] at h; cases h
+    | app1 g u => rw [constCase] at h; cases h
+    | app2 g u1 u2 => rw [constCase] at h; cases h
+  | app1 f t =>
+    rw [stepU] at h
+    cases u with
+    | var y => rw [app1Case] at h; exact (varCase_good y _ a h).2
+    | const d => rw [app1Case] at h; cases h
+    | app1 g u =>
+      rw [app1Case] at h
+      by_cases e : f = g
+      · rw [if_pos e] at h
+        cases h
+        rw [Good, e]
+        intro σ hp
+        rw [substT, substT, hp (t, u) (List.mem_cons_self _ _)]
+      · rw [if_neg e] at h; cases h
+    | app2 g u1 u2 => rw [app1Case] at h; cases h
+  | app2 f t1 t2 =>
+    rw [stepU] at h
+    cases u with
+    | var y => rw [app2Case] at h; exact (varCase_good y _ a h).2
+    | const d => rw [app2Case] at h; cases h
+    | app1 g u => rw [app2Case] at h; cases h
+    | app2 g u1 u2 =>
+      rw [app2Case] at h
+      by_cases e : f = g
+      · rw [if_pos e] at h
+        cases h
+        rw [Good, e]
+        intro σ hp
+        rw [substT, substT, hp (t1, u1) (List.mem_cons_self _ _),
+          hp (t2, u2) (List.mem_cons_of_mem _ (List.mem_cons_self _ _))]
+      · rw [if_neg e] at h; cases h
+
+/-! ## The algorithm -/
+
+def substP (σ : Nat → Term) (p : Term × Term) : Term × Term := (substT σ p.1, substT σ p.2)
+
+def afterBind (x : Nat) (s : Term) : Option (Nat → Term) → Option (Nat → Term)
+  | none => none
+  | some σ => some (comp σ (bind x s))
+
+def unifyAux : Nat → List (Term × Term) → Option (Nat → Term)
+  | 0, _ => none
+  | _ + 1, [] => some var
+  | k + 1, p :: E =>
+    match stepU p.1 p.2 with
+    | none => none
+    | some (Act.decomp ps) => unifyAux k (ps ++ E)
+    | some (Act.bindv x s) => afterBind x s (unifyAux k (E.map (substP (bind x s))))
+
+def unify (fuel : Nat) (t u : Term) : Option (Nat → Term) := unifyAux fuel [(t, u)]
+
+theorem unifyAux_cons (k : Nat) (p : Term × Term) (E : List (Term × Term)) : unifyAux (k + 1) (p :: E) =
+    (match stepU p.1 p.2 with
+    | none => none
+    | some (Act.decomp ps) => unifyAux k (ps ++ E)
+    | some (Act.bindv x s) => afterBind x s (unifyAux k (E.map (substP (bind x s))))) unfolding unifyAux := rfl
+
+/-- **Unification is sound**: the result unifies every equation. -/
+theorem unifyAux_sound : (k : Nat) → (E : List (Term × Term)) → (σ : Nat → Term) → unifyAux k E = some σ →
+    ∀ p, p ∈ E → substT σ p.1 = substT σ p.2
+  | 0, E, σ, h => by rw [unifyAux] at h; cases h
+  | k + 1, [], σ, _ => fun p m => False.elim ((List.mem_nil_iff p).mp m)
+  | k + 1, q :: E, σ, h => by
+    rw [unifyAux_cons] at h
+    cases hs : stepU q.1 q.2 with
+    | none => rw [hs] at h; cases h
+    | some a =>
+      have g := stepU_good q.1 q.2 a hs
+      cases a with
+      | decomp ps =>
+        rw [hs] at h
+        have ih := unifyAux_sound k (ps ++ E) σ h
+        intro p m
+        cases List.mem_cons.mp m with
+        | inl e =>
+          rw [e]
+          rw [Good] at g
+          exact g σ (fun r mr => ih r (List.mem_append.mpr (Or.inl mr)))
+        | inr k2 => exact ih p (List.mem_append.mpr (Or.inr k2))
+      | bindv x s =>
+        rw [hs] at h
+        have h' : afterBind x s (unifyAux k (E.map (substP (bind x s)))) = some σ := h
+        cases hr : unifyAux k (E.map (substP (bind x s))) with
+        | none => rw [hr, afterBind] at h'; cases h'
+        | some τ =>
+          rw [hr, afterBind] at h'
+          cases h'
+          have ih := unifyAux_sound k _ τ hr
+          rw [Good] at g
+          obtain ⟨fresh, cases2⟩ := g
+          have key : substT (comp τ (bind x s)) (var x) = substT (comp τ (bind x s)) s := by
+            rw [substT_comp, substT_comp, substT, bind_self, substT_bind_fresh x s s fresh]
+          intro p m
+          cases List.mem_cons.mp m with
+          | inl e =>
+            rw [e]
+            cases cases2 with
+            | inl c => rw [c.1, c.2]; exact key
+            | inr c => rw [c.1, c.2]; exact key.symm
+          | inr k2 =>
+            have k3 := ih (substP (bind x s) p) (List.mem_map_of_mem k2)
+            unfold substP at k3
+            rw [substT_comp, substT_comp]
+            exact k3
+
+theorem unify_sound (fuel : Nat) (t u : Term) (σ : Nat → Term) (h : unify fuel t u = some σ) : substT σ t = substT σ u unfolding unify :=
+  unifyAux_sound fuel [(t, u)] σ h (t, u) (List.mem_cons_self _ _)
+
+end FOL
+end Leecs

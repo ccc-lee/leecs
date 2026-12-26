@@ -1,0 +1,50 @@
+-- First-order logic: derivations, a model over Nat, unification.
+import Leecs.Logic.Unify
+
+open Leecs Leecs.FOL Leecs.FOL.Term Leecs.FOL.Fm
+
+/-- `P(x)` with `P` = predicate 0. -/
+def P (t : Term) : Fm := pred 0 t
+def Q (t : Term) : Fm := pred 1 t
+
+theorem m0 {x : Fm} {l : List Fm} : x ∈ x :: l := List.mem_cons_self _ _
+
+/-- `⊢ (∀x. P x) → P c` -/
+example : ND [] (imp (all (P (var 0))) (P (const 7))) := by
+  have h : ND [all (P (var 0))] (inst (const 7) (P (var 0))) := ND.allE (const 7) (ND.hyp m0)
+  have e : inst (const 7) (P (var 0)) = P (const 7) := by
+    unfold inst P
+    rw [substF, substT, instS]
+  rw [e] at h
+  exact ND.impI h
+
+/-- The standard model of arithmetic-like symbols on `Nat`: `c n ↦ n`, `f₀ = succ`, `g₀ = +`, `P₀ = even`. -/
+def natM : Str Nat := ⟨fun n => n, fun _ n => n + 1, fun _ a b => a + b, fun _ n => n % 2 = 0, fun _ a b => a ≤ b⟩
+
+/-- Soundness in action: `∀x. x ≤ x + 1`-style facts follow in `natM` from derivations. -/
+example (Γ : List Fm) (a : Fm) (h : ND Γ a) : Entails natM Γ a := nd_sound natM h
+
+def showT : Term → String
+  | var n => s!"x{n}"
+  | const c => s!"c{c}"
+  | app1 f t => s!"f{f}({showT t})"
+  | app2 f t u => s!"g{f}({showT t},{showT u})"
+
+def tryU (t u : Term) : String :=
+  match unify 50 t u with
+  | none => "fail"
+  | some σ => s!"{showT (substT σ t)} = {showT (substT σ u)}"
+
+def lines : List String :=
+  [tryU (app2 0 (var 0) (app1 0 (var 1))) (app2 0 (app1 0 (var 2)) (var 0)),
+   tryU (app2 0 (var 0) (const 1)) (app2 0 (const 2) (var 1)),
+   tryU (var 0) (app1 0 (var 0)),
+   tryU (app1 0 (var 0)) (app1 1 (var 0))]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: g0(f0(x2),f0(x2)) = g0(f0(x2),f0(x2))
+-- expect: g0(c2,c1) = g0(c2,c1)
+-- expect: fail
+-- expect: fail

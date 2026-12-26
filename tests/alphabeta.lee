@@ -1,0 +1,38 @@
+-- Alpha-beta equals minimax at the root (proved); here: how many leaves it reads.
+import Leecs.Algo.AlphaBeta
+
+open Leecs Leecs.AlphaBeta
+
+/-- Alpha-beta that also counts the leaves it evaluates (same cutoffs as `ab`). -/
+def abC : Game → Nat → Nat → Nat × Nat
+  | .leaf v, α, β => (clamp α β v, 1)
+  | .maxN l r, α, β =>
+    let (a, n) := abC l α β
+    if β ≤ a then (β, n) else let (b, m) := abC r a β; (b, n + m)
+  | .minN l r, α, β =>
+    let (a, n) := abC l α β
+    if a ≤ α then (α, n) else let (b, m) := abC r α a; (b, n + m)
+
+def leaves : Game → Nat
+  | .leaf _ => 1
+  | .maxN l r => leaves l + leaves r
+  | .minN l r => leaves l + leaves r
+
+/-- A full tree of depth `d` (max at even levels), leaves from a pseudo-random stream. -/
+def build : Nat → Bool → Nat → Game
+  | 0, _, s => .leaf ((s * 7919 + 13) % 100)
+  | d + 1, isMax, s =>
+    if isMax then .maxN (build d false (2 * s + 1)) (build d false (2 * s + 2))
+    else .minN (build d true (2 * s + 1)) (build d true (2 * s + 2))
+
+def small : Game := .maxN (.minN (.leaf 3) (.leaf 12)) (.minN (.leaf 2) (.leaf 8))
+
+def lines : List String :=
+  [s!"small: minimax {minimax small}, alpha-beta {ab small 0 100}, leaves read {(abC small 0 100).2} of {leaves small}",
+   s!"depth 10: minimax {minimax (build 10 true 0)}, alpha-beta {ab (build 10 true 0) 0 100}, leaves read {(abC (build 10 true 0) 0 100).2} of {leaves (build 10 true 0)}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: small: minimax 3, alpha-beta 3, leaves read 3 of 4
+-- expect: depth 10: minimax 50, alpha-beta 50, leaves read 307 of 1024

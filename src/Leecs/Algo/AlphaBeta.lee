@@ -1,0 +1,192 @@
+/-! # Minimax and alpha-beta pruning
+
+Binary game trees with `Nat` payoffs; the maximizer and the minimizer
+alternate as the tree says.
+- `minimax`: the game value;
+- **`ab_spec`**: fail-hard alpha-beta in the window `[α, β]` returns the
+  minimax value clamped to the window, so
+- **`ab_root`**: with the window `[0, B]` (a bound on all payoffs) it returns
+  exactly the minimax value, while skipping subtrees outside the window. -/
+import Std.Arith
+
+namespace Leecs
+namespace AlphaBeta
+
+inductive Game where
+  | leaf (v : Nat)
+  | maxN (l r : Game)
+  | minN (l r : Game)
+
+def mx (a b : Nat) : Nat := if a ≤ b then b else a
+def mn (a b : Nat) : Nat := if a ≤ b then a else b
+
+theorem mx_spec (a b : Nat) : (mx a b = b ∧ a ≤ b) ∨ (mx a b = a ∧ b < a) := by
+  rw [mx]
+  by_cases h : a ≤ b
+  · rw [if_pos h]; exact Or.inl ⟨rfl, h⟩
+  · rw [if_neg h]; exact Or.inr ⟨rfl, by omega⟩
+
+theorem mn_spec (a b : Nat) : (mn a b = a ∧ a ≤ b) ∨ (mn a b = b ∧ b < a) := by
+  rw [mn]
+  by_cases h : a ≤ b
+  · rw [if_pos h]; exact Or.inl ⟨rfl, h⟩
+  · rw [if_neg h]; exact Or.inr ⟨rfl, by omega⟩
+
+def minimax : Game → Nat
+  | .leaf v => v
+  | .maxN l r => mx (minimax l) (minimax r)
+  | .minN l r => mn (minimax l) (minimax r)
+
+/-- Clamp `v` into `[α, β]`. -/
+def clamp (α β v : Nat) : Nat := mx α (mn β v)
+
+def cutMax (β : Nat) (k : Nat → Nat) (a : Nat) : Nat := if β ≤ a then β else k a
+def cutMin (α : Nat) (k : Nat → Nat) (b : Nat) : Nat := if b ≤ α then α else k b
+
+/-- Fail-hard alpha-beta. -/
+def ab : Game → Nat → Nat → Nat
+  | .leaf v, α, β => clamp α β v
+  | .maxN l r, α, β => cutMax β (fun a => ab r a β) (ab l α β)
+  | .minN l r, α, β => cutMin α (fun b => ab r α b) (ab l α β)
+
+theorem ab_leaf (v α β : Nat) : ab (.leaf v) α β = clamp α β v := by rw [ab]
+theorem ab_max (l r : Game) (α β : Nat) : ab (.maxN l r) α β = cutMax β (fun a => ab r a β) (ab l α β) := by rw [ab]
+theorem ab_min (l r : Game) (α β : Nat) : ab (.minN l r) α β = cutMin α (fun b => ab r α b) (ab l α β) := by rw [ab]
+theorem mm_leaf (v : Nat) : minimax (.leaf v) = v := by rw [minimax]
+theorem mm_max (l r : Game) : minimax (.maxN l r) = mx (minimax l) (minimax r) unfolding minimax := rfl
+theorem mm_min (l r : Game) : minimax (.minN l r) = mn (minimax l) (minimax r) unfolding minimax := rfl
+
+theorem clamp_spec (α β v : Nat) (h : α ≤ β) : clamp α β v = (if v ≤ α then α else if β ≤ v then β else v) unfolding clamp := by
+  show mx α (mn β v) = (if v ≤ α then α else if β ≤ v then β else v)
+  rcases mn_spec β v with ⟨e1, l1⟩ | ⟨e1, l1⟩ <;> rw [e1] <;>
+    rcases mx_spec α _ with ⟨e2, l2⟩ | ⟨e2, l2⟩ <;> rw [e2]
+  all_goals
+    by_cases c1 : v ≤ α
+    · rw [if_pos c1] <;> omega
+    · rw [if_neg c1]
+      by_cases c2 : β ≤ v
+      · rw [if_pos c2] <;> omega
+      · rw [if_neg c2] <;> omega
+
+theorem clamp_le (α β v : Nat) (h : α ≤ β) : α ≤ clamp α β v ∧ clamp α β v ≤ β := by
+  rw [clamp_spec α β v h]
+  by_cases c1 : v ≤ α
+  · rw [if_pos c1]; omega
+  · rw [if_neg c1]
+    by_cases c2 : β ≤ v
+    · rw [if_pos c2]; omega
+    · rw [if_neg c2]; omega
+
+/-- Facts about `clamp` used below, all by cases. -/
+theorem clamp_eq (α β v c : Nat) (h : α ≤ β) (hc : c = clamp α β v) :
+    (v ≤ α ∧ c = α) ∨ (β ≤ v ∧ c = β) ∨ (α < v ∧ v < β ∧ c = v) := by
+  rw [hc, clamp_spec α β v h]
+  by_cases c1 : v ≤ α
+  · rw [if_pos c1]; exact Or.inl ⟨c1, rfl⟩
+  · rw [if_neg c1]
+    by_cases c2 : β ≤ v
+    · rw [if_pos c2]; exact Or.inr (Or.inl ⟨c2, rfl⟩)
+    · rw [if_neg c2]; exact Or.inr (Or.inr ⟨by omega, by omega, rfl⟩)
+
+theorem max_case (α β x y : Nat) (h : α ≤ β) :
+    cutMax β (fun a => clamp a β y) (clamp α β x) = clamp α β (mx x y) unfolding cutMax := by
+  show (if β ≤ clamp α β x then β else clamp (clamp α β x) β y) = clamp α β (mx x y)
+  have l := clamp_le α β x h
+  rcases clamp_eq α β x _ h rfl with ⟨a1, a2⟩ | ⟨a1, a2⟩ | ⟨a1, a2, a3⟩
+  · rw [a2]
+    by_cases c : β ≤ α
+    · rw [if_pos c]
+      have l2 := clamp_le α β (mx x y) h
+      omega
+    · rw [if_neg c]
+      rcases mx_spec x y with ⟨e, l3⟩ | ⟨e, l3⟩
+      · rw [e]
+      · rw [e]
+        rcases clamp_eq α β y _ h rfl with ⟨b1, b2⟩ | ⟨b1, b2⟩ | ⟨b1, b2, b3⟩ <;>
+          rcases clamp_eq α β x _ h rfl with ⟨d1, d2⟩ | ⟨d1, d2⟩ | ⟨d1, d2, d3⟩ <;> omega
+  · rw [a2, if_pos (Nat.le_refl β)]
+    rcases clamp_eq α β (mx x y) _ h rfl with ⟨b1, b2⟩ | ⟨b1, b2⟩ | ⟨b1, b2, b3⟩ <;>
+      rcases mx_spec x y with ⟨e, l3⟩ | ⟨e, l3⟩ <;> omega
+  · rw [a3, if_neg (by omega)]
+    rcases clamp_eq x β y _ (by omega) rfl with ⟨b1, b2⟩ | ⟨b1, b2⟩ | ⟨b1, b2, b3⟩ <;>
+      rcases clamp_eq α β (mx x y) _ h rfl with ⟨d1, d2⟩ | ⟨d1, d2⟩ | ⟨d1, d2, d3⟩ <;>
+      rcases mx_spec x y with ⟨e, l3⟩ | ⟨e, l3⟩ <;> omega
+
+theorem min_case (α β x y : Nat) (h : α ≤ β) :
+    cutMin α (fun b => clamp α b y) (clamp α β x) = clamp α β (mn x y) unfolding cutMin := by
+  show (if clamp α β x ≤ α then α else clamp α (clamp α β x) y) = clamp α β (mn x y)
+  have l := clamp_le α β x h
+  rcases clamp_eq α β x _ h rfl with ⟨a1, a2⟩ | ⟨a1, a2⟩ | ⟨a1, a2, a3⟩
+  · rw [a2, if_pos (Nat.le_refl α)]
+    rcases clamp_eq α β (mn x y) _ h rfl with ⟨b1, b2⟩ | ⟨b1, b2⟩ | ⟨b1, b2, b3⟩ <;>
+      rcases mn_spec x y with ⟨e, l3⟩ | ⟨e, l3⟩ <;> omega
+  · rw [a2]
+    by_cases c : β ≤ α
+    · rw [if_pos c]
+      have l2 := clamp_le α β (mn x y) h
+      omega
+    · rw [if_neg c]
+      rcases clamp_eq α β y _ h rfl with ⟨b1, b2⟩ | ⟨b1, b2⟩ | ⟨b1, b2, b3⟩ <;>
+        rcases clamp_eq α β (mn x y) _ h rfl with ⟨d1, d2⟩ | ⟨d1, d2⟩ | ⟨d1, d2, d3⟩ <;>
+        rcases mn_spec x y with ⟨e, l3⟩ | ⟨e, l3⟩ <;> omega
+  · rw [a3, if_neg (by omega)]
+    rcases clamp_eq α x y _ (by omega) rfl with ⟨b1, b2⟩ | ⟨b1, b2⟩ | ⟨b1, b2, b3⟩ <;>
+      rcases clamp_eq α β (mn x y) _ h rfl with ⟨d1, d2⟩ | ⟨d1, d2⟩ | ⟨d1, d2, d3⟩ <;>
+      rcases mn_spec x y with ⟨e, l3⟩ | ⟨e, l3⟩ <;> omega
+
+theorem cutMax_congr (β : Nat) (k k' : Nat → Nat) (a : Nat) (h : a < β → k a = k' a) :
+    cutMax β k a = cutMax β k' a unfolding cutMax := by
+  show (if β ≤ a then β else k a) = (if β ≤ a then β else k' a)
+  by_cases c : β ≤ a
+  · rw [if_pos c, if_pos c]
+  · rw [if_neg c, if_neg c, h (by omega)]
+
+theorem cutMin_congr (α : Nat) (k k' : Nat → Nat) (b : Nat) (h : α < b → k b = k' b) :
+    cutMin α k b = cutMin α k' b unfolding cutMin := by
+  show (if b ≤ α then α else k b) = (if b ≤ α then α else k' b)
+  by_cases c : b ≤ α
+  · rw [if_pos c, if_pos c]
+  · rw [if_neg c, if_neg c, h (by omega)]
+
+/-- **Alpha-beta is minimax clamped to the window.** -/
+theorem ab_spec : (t : Game) → ∀ α β, α ≤ β → ab t α β = clamp α β (minimax t)
+  | .leaf v, α, β, _ => by rw [ab_leaf, mm_leaf]
+  | .maxN l r, α, β, h => by
+    rw [ab_max, mm_max, ab_spec l α β h]
+    rw [cutMax_congr β _ (fun a => clamp a β (minimax r)) _ (fun hl => ab_spec r _ β (by omega))]
+    exact max_case α β _ _ h
+  | .minN l r, α, β, h => by
+    rw [ab_min, mm_min, ab_spec l α β h]
+    have l1 := clamp_le α β (minimax l) h
+    rw [cutMin_congr α _ (fun b => clamp α b (minimax r)) _ (fun hl => ab_spec r α _ (by omega))]
+    exact min_case α β _ _ h
+
+/-- Every payoff is at most `B`. -/
+def Bounded (B : Nat) : Game → Prop
+  | .leaf v => v ≤ B
+  | .maxN l r => Bounded B l ∧ Bounded B r
+  | .minN l r => Bounded B l ∧ Bounded B r
+
+theorem mm_bounded (B : Nat) : (t : Game) → Bounded B t → minimax t ≤ B
+  | .leaf v, h => by rw [mm_leaf]; rw [Bounded] at h; exact h
+  | .maxN l r, h => by
+    rw [Bounded] at h
+    rw [mm_max]
+    have := mm_bounded B l h.1
+    have := mm_bounded B r h.2
+    rcases mx_spec (minimax l) (minimax r) with ⟨e, _⟩ | ⟨e, _⟩ <;> omega
+  | .minN l r, h => by
+    rw [Bounded] at h
+    rw [mm_min]
+    have := mm_bounded B l h.1
+    have := mm_bounded B r h.2
+    rcases mn_spec (minimax l) (minimax r) with ⟨e, _⟩ | ⟨e, _⟩ <;> omega
+
+/-- **At the root, alpha-beta computes the minimax value.** -/
+theorem ab_root (B : Nat) (t : Game) (h : Bounded B t) : ab t 0 B = minimax t := by
+  rw [ab_spec t 0 B (Nat.zero_le B)]
+  have := mm_bounded B t h
+  rcases clamp_eq 0 B (minimax t) _ (Nat.zero_le B) rfl with ⟨a1, a2⟩ | ⟨a1, a2⟩ | ⟨a1, a2, a3⟩ <;> omega
+
+end AlphaBeta
+end Leecs

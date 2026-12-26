@@ -72,6 +72,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.39 | STLC 正規化（Tait 邏輯關係，環境與閉包的大步語意） | ✅ |
 | v0.40 | LTL：在最終週期（lasso）字上可判定，判定程序證明正確 | ✅ |
 | v0.41 | 算術電路：NAND 萬用、全加器、漣波進位加法器、移位相加乘法器、二補數減法 | ✅ |
+| v0.42 | Minimax 與 alpha-beta 剪枝：alpha-beta 等於夾在視窗內的 minimax 值 | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -490,6 +491,11 @@ DFS、最小生成樹、Dijkstra 留作待做。
 
 `Hardware.Adder`：位元串（低位在前）與 `val`。`nand_universal`、`full_add`、**`add_val`**（漣波進位加法器算出 `val l + val m + c`）、
 **`mul_val`**（移位相加乘法器）、**`compl_val`**（`val (~m) + val m + 1 = 2^|m|`）與 `sub_val`（以加補數做減法）。測試含 8 位元加法窮舉。
+
+## Minimax 與 alpha-beta（v0.42 已完成）
+
+`Algo.AlphaBeta`：二元賽局樹。**`ab_spec`**（fail-hard alpha-beta 在視窗 `[α, β]` 中回傳夾住的 minimax 值）、
+**`ab_root`**（視窗 `[0, B]` 時恰為 minimax 值）。測試：深度 10 的樹只讀 307／1024 個葉子。
 
 ## 尚未做的主題（截至 v0.30）
 

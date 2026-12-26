@@ -62,3 +62,4 @@ import Leecs.Algo.Fermat
 import Leecs.Logic.Normalize
 import Leecs.Verify.LTL
 import Leecs.Hardware.Adder
+import Leecs.Algo.AlphaBeta

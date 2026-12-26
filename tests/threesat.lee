@@ -1,0 +1,28 @@
+-- SAT ≤ 3-SAT: clause splitting, checked with the DPLL solver.
+import Leecs.Complexity.ThreeSAT
+
+open Leecs Leecs.ThreeSAT Leecs.SAT
+
+def p (v : Nat) : Lit := ⟨v, true⟩
+def n (v : Nat) : Lit := ⟨v, false⟩
+
+def showL (l : Lit) : String := if l.pos then s!"x{l.v}" else s!"¬x{l.v}"
+def showC (c : Clause) : String := "(" ++ String.intercalate " ∨ " (c.map showL) ++ ")"
+
+def φ1 : CNF := [[p 0, p 1, p 2, p 3, p 4], [n 0], [n 1], [n 2, n 3]]
+/-- Unsatisfiable: all five variables false, yet the long clause needs one. -/
+def φ2 : CNF := [[p 0, p 1, p 2, p 3, p 4], [n 0], [n 1], [n 2], [n 3], [n 4]]
+
+def isSat (φ : CNF) : Bool := (solve φ).isSome
+
+def lines : List String :=
+  [s!"reduce of the 5-literal clause: {(reduce [[p 0, p 1, p 2, p 3, p 4]]).map showC}",
+   s!"φ1: SAT {isSat φ1}, 3-SAT {isSat (reduce φ1)}, longest clause {((reduce φ1).map List.length).foldl Nat.max 0}",
+   s!"φ2: SAT {isSat φ2}, 3-SAT {isSat (reduce φ2)}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: reduce of the 5-literal clause: [(x0 ∨ x1 ∨ x5), (¬x5 ∨ x2 ∨ x6), (¬x6 ∨ x3 ∨ x4)]
+-- expect: φ1: SAT true, 3-SAT true, longest clause 3
+-- expect: φ2: SAT false, 3-SAT false

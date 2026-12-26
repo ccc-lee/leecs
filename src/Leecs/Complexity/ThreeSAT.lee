@@ -1,0 +1,427 @@
+/-! # SAT reduces to 3-SAT
+
+A long clause `l₁ ∨ l₂ ∨ l₃ ∨ … ∨ lₖ` is split with fresh variables `y`:
+`(l₁ ∨ l₂ ∨ y) ∧ (¬y ∨ l₃ ∨ … ∨ lₖ)`, repeated until every clause has at most
+three literals. Each clause gets its own block of fresh variables above all
+variables of the formula.
+- `to3_small`: every clause of the result has at most 3 literals;
+- `to3_back`: a model of the result is a model of the input;
+- `to3_forth`: a model of the input extends to a model of the result;
+- **`three_sat_equisat`**: `φ` is satisfiable iff `reduce φ` is.
+The output has at most `2 · size` clauses: a polynomial reduction, so 3-SAT is
+NP-complete as SAT is. -/
+import Std.Arith
+import Std.List
+import Leecs.Complexity.SAT
+
+namespace Leecs
+namespace ThreeSAT
+
+open Leecs.SAT (Lit Clause CNF litVal clauseVal eval clauseVal_cons eval_cons eval_nil upd upd_same upd_other)
+
+def posL (y : Nat) : Lit := ⟨y, true⟩
+def negL (y : Nat) : Lit := ⟨y, false⟩
+
+theorem posL_v (y : Nat) : (posL y).v = y unfolding posL := rfl
+theorem negL_v (y : Nat) : (negL y).v = y unfolding negL := rfl
+
+/-! ## Semantics as propositions -/
+
+abbrev LT (σ : Nat → Bool) (l : Lit) : Prop := litVal σ l = true
+abbrev ClT (σ : Nat → Bool) (c : Clause) : Prop := ∃ l, l ∈ c ∧ LT σ l
+abbrev AllT (σ : Nat → Bool) (φ : CNF) : Prop := ∀ c, c ∈ φ → ClT σ c
+
+theorem bor_iff (a b : Bool) : SAT.bor a b = true ↔ a = true ∨ b = true := by
+  cases a
+  · rw [SAT.bor_false]; exact ⟨Or.inr, fun h => h.elim (fun e => (Bool.false_ne_true e).elim) id⟩
+  · rw [SAT.bor_true]; exact ⟨fun _ => Or.inl rfl, fun _ => rfl⟩
+
+theorem band_iff (a b : Bool) : SAT.band a b = true ↔ a = true ∧ b = true := by
+  cases a
+  · rw [SAT.band_false]; exact ⟨fun h => (Bool.false_ne_true h).elim, fun h => h.1⟩
+  · rw [SAT.band_true]; exact ⟨fun h => ⟨rfl, h⟩, fun h => h.2⟩
+
+theorem clauseVal_iff (σ : Nat → Bool) : (c : Clause) → (clauseVal σ c = true ↔ ClT σ c)
+  | [] => by
+    rw [SAT.clauseVal_nil]
+    exact ⟨fun h => (Bool.false_ne_true h).elim, fun ⟨_, m, _⟩ => by cases m⟩
+  | l :: c => by
+    rw [clauseVal_cons]
+    refine (bor_iff _ _).trans ⟨fun h => ?_, fun ⟨x, m, hx⟩ => ?_⟩
+    · cases h with
+      | inl k => exact ⟨l, List.mem_cons_self l c, k⟩
+      | inr k =>
+        obtain ⟨x, m, hx⟩ := (clauseVal_iff σ c).mp k
+        exact ⟨x, List.mem_cons_of_mem l m, hx⟩
+    · cases List.mem_cons.mp m with
+      | inl e => rw [← e]; exact Or.inl hx
+      | inr k => exact Or.inr ((clauseVal_iff σ c).mpr ⟨x, k, hx⟩)
+
+theorem eval_iff (σ : Nat → Bool) : (φ : CNF) → (eval σ φ = true ↔ AllT σ φ)
+  | [] => by rw [eval_nil]; exact ⟨fun _ c m => by cases m, fun _ => rfl⟩
+  | c :: φ => by
+    rw [eval_cons]
+    refine (band_iff _ _).trans ⟨fun ⟨h1, h2⟩ d m => ?_, fun h => ⟨?_, ?_⟩⟩
+    · cases List.mem_cons.mp m with
+      | inl e => rw [e]; exact (clauseVal_iff σ c).mp h1
+      | inr k => exact (eval_iff σ φ).mp h2 d k
+    · exact (clauseVal_iff σ c).mpr (h c (List.mem_cons_self c φ))
+    · exact (eval_iff σ φ).mpr (fun d m => h d (List.mem_cons_of_mem c m))
+
+theorem litVal_pos (σ : Nat → Bool) (y : Nat) : litVal σ (posL y) = σ y unfolding litVal posL := by
+  show SAT.beqv true (σ y) = σ y
+  rw [SAT.beqv]
+
+theorem litVal_neg (σ : Nat → Bool) (y : Nat) : litVal σ (negL y) = SAT.bnot (σ y) unfolding litVal negL := by
+  show SAT.beqv false (σ y) = SAT.bnot (σ y)
+  rw [SAT.beqv]
+
+theorem litVal_congr (σ τ : Nat → Bool) (l : Lit) (h : τ l.v = σ l.v) : litVal τ l = litVal σ l unfolding litVal := by
+  show SAT.beqv l.pos (τ l.v) = SAT.beqv l.pos (σ l.v)
+  rw [h]
+
+/-! ## Splitting one clause -/
+
+/-- Split the clause `a :: b :: rest` with fresh variables from `y`. -/
+def sp (y : Nat) (a b : Lit) : Clause → CNF
+  | [] => [[a, b]]
+  | [c] => [[a, b, c]]
+  | c :: d :: rest => [a, b, posL y] :: sp (y + 1) (negL y) c (d :: rest)
+
+theorem sp_nil (y : Nat) (a b : Lit) : sp y a b [] = [[a, b]] := by rw [sp]
+theorem sp_one (y : Nat) (a b c : Lit) : sp y a b [c] = [[a, b, c]] := by rw [sp]
+theorem sp_more (y : Nat) (a b c d : Lit) (rest : Clause) :
+    sp y a b (c :: d :: rest) = [a, b, posL y] :: sp (y + 1) (negL y) c (d :: rest) := by rw [sp]
+
+abbrev VB (B : Nat) (c : Clause) : Prop := ∀ l, l ∈ c → l.v < B
+
+theorem sp_small (y : Nat) (a b : Lit) : (rest : Clause) → ∀ c, c ∈ sp y a b rest → c.length ≤ 3
+  | [], c, m => by
+    rw [sp_nil] at m
+    cases List.mem_cons.mp m with
+    | inl e => rw [e]; decide
+    | inr k => cases k
+  | [x], c, m => by
+    rw [sp_one] at m
+    cases List.mem_cons.mp m with
+    | inl e => rw [e]; decide
+    | inr k => cases k
+  | x :: z :: rest, c, m => by
+    rw [sp_more] at m
+    cases List.mem_cons.mp m with
+    | inl e => rw [e]; decide
+    | inr k => exact sp_small (y + 1) (negL y) x (z :: rest) c k
+
+theorem sp_vars (y : Nat) (a b : Lit) : (rest : Clause) → a.v < y → b.v < y → VB y rest →
+    ∀ c, c ∈ sp y a b rest → VB (y + rest.length) c
+  | [], ha, hb, _, c, m => by
+    rw [sp_nil] at m
+    cases List.mem_cons.mp m with
+    | inl e =>
+      rw [e]; intro l ml
+      cases List.mem_cons.mp ml with
+      | inl k => rw [k]; omega
+      | inr k =>
+        cases List.mem_cons.mp k with
+        | inl k2 => rw [k2]; omega
+        | inr k2 => cases k2
+    | inr k => cases k
+  | [x], ha, hb, hr, c, m => by
+    rw [sp_one] at m
+    have hx := hr x (List.mem_cons_self x [])
+    cases List.mem_cons.mp m with
+    | inl e =>
+      rw [e]; intro l ml
+      cases List.mem_cons.mp ml with
+      | inl k => rw [k]; omega
+      | inr k =>
+        cases List.mem_cons.mp k with
+        | inl k2 => rw [k2]; omega
+        | inr k2 =>
+          cases List.mem_cons.mp k2 with
+          | inl k3 => rw [k3]; rw [List.length_cons, List.length_nil]; omega
+          | inr k3 => cases k3
+    | inr k => cases k
+  | x :: z :: rest, ha, hb, hr, c, m => by
+    rw [sp_more] at m
+    rw [List.length_cons, List.length_cons]
+    cases List.mem_cons.mp m with
+    | inl e =>
+      rw [e]; intro l ml
+      cases List.mem_cons.mp ml with
+      | inl k => rw [k]; omega
+      | inr k =>
+        cases List.mem_cons.mp k with
+        | inl k2 => rw [k2]; omega
+        | inr k2 =>
+          cases List.mem_cons.mp k2 with
+          | inl k3 => rw [k3, posL_v]; omega
+          | inr k3 => cases k3
+    | inr k =>
+      have h := sp_vars (y + 1) (negL y) x (z :: rest) (by rw [negL_v]; omega)
+        (by have := hr x (List.mem_cons_self x _); omega)
+        (fun l ml => by have := hr l (List.mem_cons_of_mem x ml); omega) c k
+      rw [List.length_cons] at h
+      intro l ml
+      have := h l ml
+      omega
+
+theorem sp_back (τ : Nat → Bool) (y : Nat) (a b : Lit) : (rest : Clause) → AllT τ (sp y a b rest) → ClT τ (a :: b :: rest)
+  | [], h => by rw [sp_nil] at h; exact h _ (List.mem_cons_self _ _)
+  | [x], h => by rw [sp_one] at h; exact h _ (List.mem_cons_self _ _)
+  | x :: z :: rest, h => by
+    rw [sp_more] at h
+    obtain ⟨l, m, hl⟩ := h _ (List.mem_cons_self _ _)
+    have ih := sp_back τ (y + 1) (negL y) x (z :: rest) (fun c mc => h c (List.mem_cons_of_mem _ mc))
+    obtain ⟨l2, m2, hl2⟩ := ih
+    cases List.mem_cons.mp m2 with
+    | inr k => exact ⟨l2, List.mem_cons_of_mem a (List.mem_cons_of_mem b k), hl2⟩
+    | inl e =>
+      -- ¬y is true, so y is false and a ∨ b holds
+      rw [e] at hl2
+      have hy : τ y = false := by
+        have k : litVal τ (negL y) = true := hl2
+        rw [litVal_neg] at k
+        cases ey : τ y with
+        | false => rfl
+        | true => rw [ey, SAT.bnot] at k; exact (Bool.false_ne_true k).elim
+      cases List.mem_cons.mp m with
+      | inl k => exact ⟨l, by rw [k]; exact List.mem_cons_self a _, hl⟩
+      | inr k =>
+        cases List.mem_cons.mp k with
+        | inl k2 => exact ⟨l, by rw [k2]; exact List.mem_cons_of_mem a (List.mem_cons_self b _), hl⟩
+        | inr k2 =>
+          cases List.mem_cons.mp k2 with
+          | inl k3 =>
+            have k : litVal τ (posL y) = true := by rw [← k3]; exact hl
+            rw [litVal_pos, hy] at k
+            exact (Bool.false_ne_true k).elim
+          | inr k3 => cases k3
+
+theorem upd_below (σ : Nat → Bool) (y : Nat) (b : Bool) (v : Nat) (h : v < y) : upd σ y b v = σ v :=
+  upd_other σ b (by omega)
+
+theorem sp_forth (y : Nat) (a b : Lit) : (rest : Clause) → (σ : Nat → Bool) → a.v < y → b.v < y → VB y rest →
+    ClT σ (a :: b :: rest) → ∃ τ : Nat → Bool, (∀ v, v < y → τ v = σ v) ∧ AllT τ (sp y a b rest)
+  | [], σ, _, _, _, h => by
+    refine ⟨σ, fun _ _ => rfl, ?_⟩
+    rw [sp_nil]
+    intro c m
+    cases List.mem_cons.mp m with
+    | inl e => rw [e]; exact h
+    | inr k => cases k
+  | [x], σ, _, _, _, h => by
+    refine ⟨σ, fun _ _ => rfl, ?_⟩
+    rw [sp_one]
+    intro c m
+    cases List.mem_cons.mp m with
+    | inl e => rw [e]; exact h
+    | inr k => cases k
+  | x :: z :: rest, σ, ha, hb, hr, ⟨l, m, hl⟩ => by
+    rw [sp_more]
+    have hx : x.v < y := hr x (List.mem_cons_self x _)
+    have hr' : VB (y + 1) (z :: rest) := fun l ml => by have := hr l (List.mem_cons_of_mem x ml); omega
+    -- does a or b already hold?
+    by_cases ab : litVal σ a = true ∨ litVal σ b = true
+    · -- set y := false
+      have c1 : ClT (upd σ y false) (negL y :: x :: z :: rest) := by
+        refine ⟨negL y, List.mem_cons_self _ _, ?_⟩
+        show litVal (upd σ y false) (negL y) = true
+        rw [litVal_neg, upd_same, SAT.bnot]
+      obtain ⟨τ, agree, sat⟩ := sp_forth (y + 1) (negL y) x (z :: rest) (upd σ y false)
+        (by rw [negL_v]; omega) (by omega) hr' c1
+      refine ⟨τ, fun v hv => by rw [agree v (by omega), upd_below σ y false v hv], ?_⟩
+      intro c mc
+      cases List.mem_cons.mp mc with
+      | inr k => exact sat c k
+      | inl e =>
+        rw [e]
+        cases ab with
+        | inl k =>
+          refine ⟨a, List.mem_cons_self a _, ?_⟩
+          show litVal τ a = true
+          rw [litVal_congr σ τ a (by rw [agree a.v (by omega), upd_below σ y false a.v ha])]
+          exact k
+        | inr k =>
+          refine ⟨b, List.mem_cons_of_mem a (List.mem_cons_self b _), ?_⟩
+          show litVal τ b = true
+          rw [litVal_congr σ τ b (by rw [agree b.v (by omega), upd_below σ y false b.v hb])]
+          exact k
+    · -- the true literal is in the rest; set y := true
+      have inRest : l ∈ x :: z :: rest := by
+        cases List.mem_cons.mp m with
+        | inl e => rw [e] at hl; exact (ab (Or.inl hl)).elim
+        | inr k =>
+          cases List.mem_cons.mp k with
+          | inl e => rw [e] at hl; exact (ab (Or.inr hl)).elim
+          | inr k2 => exact k2
+      have lv : l.v < y := hr l inRest
+      have c1 : ClT (upd σ y true) (negL y :: x :: z :: rest) := by
+        refine ⟨l, List.mem_cons_of_mem _ inRest, ?_⟩
+        show litVal (upd σ y true) l = true
+        rw [litVal_congr σ _ l (upd_below σ y true l.v lv)]; exact hl
+      obtain ⟨τ, agree, sat⟩ := sp_forth (y + 1) (negL y) x (z :: rest) (upd σ y true)
+        (by rw [negL_v]; omega) (by omega) hr' c1
+      refine ⟨τ, fun v hv => by rw [agree v (by omega), upd_below σ y true v hv], ?_⟩
+      intro c mc
+      cases List.mem_cons.mp mc with
+      | inr k => exact sat c k
+      | inl e =>
+        rw [e]
+        refine ⟨posL y, List.mem_cons_of_mem a (List.mem_cons_of_mem b (List.mem_cons_self _ _)), ?_⟩
+        show litVal τ (posL y) = true
+        rw [litVal_pos, agree y (by omega), upd_same]
+
+/-! ## The whole formula -/
+
+def to3c (y : Nat) : Clause → CNF
+  | [] => [[]]
+  | [a] => [[a]]
+  | a :: b :: rest => sp y a b rest
+
+def to3 : Nat → CNF → CNF
+  | _, [] => []
+  | y, c :: φ => to3c y c ++ to3 (y + c.length) φ
+
+theorem to3_nil (y : Nat) : to3 y [] = [] := by rw [to3]
+theorem to3_cons (y : Nat) (c : Clause) (φ : CNF) : to3 y (c :: φ) = to3c y c ++ to3 (y + c.length) φ := by rw [to3]
+
+theorem to3c_small (y : Nat) : (c : Clause) → ∀ d, d ∈ to3c y c → d.length ≤ 3
+  | [], d, m => by
+    rw [to3c] at m
+    cases List.mem_cons.mp m with
+    | inl e => rw [e]; decide
+    | inr k => cases k
+  | [a], d, m => by
+    rw [to3c] at m
+    cases List.mem_cons.mp m with
+    | inl e => rw [e]; decide
+    | inr k => cases k
+  | a :: b :: rest, d, m => by rw [to3c] at m; exact sp_small y a b rest d m
+
+theorem to3_small : (φ : CNF) → (y : Nat) → ∀ d, d ∈ to3 y φ → d.length ≤ 3
+  | [], y, d, m => by rw [to3_nil] at m; cases m
+  | c :: φ, y, d, m => by
+    rw [to3_cons] at m
+    cases List.mem_append.mp m with
+    | inl k => exact to3c_small y c d k
+    | inr k => exact to3_small φ _ d k
+
+theorem to3c_vars (y : Nat) : (c : Clause) → VB y c → ∀ d, d ∈ to3c y c → VB (y + c.length) d
+  | [], _, d, m => by
+    rw [to3c] at m
+    cases List.mem_cons.mp m with
+    | inl e => rw [e]; intro l ml; cases ml
+    | inr k => cases k
+  | [a], h, d, m => by
+    rw [to3c] at m
+    cases List.mem_cons.mp m with
+    | inl e => rw [e]; intro l ml; have := h l ml; omega
+    | inr k => cases k
+  | a :: b :: rest, h, d, m => by
+    rw [to3c] at m
+    have k := sp_vars y a b rest (h a (List.mem_cons_self a _)) (h b (List.mem_cons_of_mem a (List.mem_cons_self b _)))
+      (fun l ml => h l (List.mem_cons_of_mem a (List.mem_cons_of_mem b ml))) d m
+    intro l ml
+    have := k l ml
+    rw [List.length_cons, List.length_cons]
+    omega
+
+theorem to3c_back (τ : Nat → Bool) (y : Nat) : (c : Clause) → AllT τ (to3c y c) → ClT τ c
+  | [], h => by rw [to3c] at h; exact h [] (List.mem_cons_self _ _)
+  | [a], h => by rw [to3c] at h; exact h [a] (List.mem_cons_self _ _)
+  | a :: b :: rest, h => by rw [to3c] at h; exact sp_back τ y a b rest h
+
+theorem to3_back (τ : Nat → Bool) : (φ : CNF) → (y : Nat) → AllT τ (to3 y φ) → AllT τ φ
+  | [], _, _ => fun c m => by cases m
+  | c :: φ, y, h => by
+    rw [to3_cons] at h
+    intro d m
+    cases List.mem_cons.mp m with
+    | inl e => rw [e]; exact to3c_back τ y c (fun x mx => h x (List.mem_append_left _ mx))
+    | inr k => exact to3_back τ φ _ (fun x mx => h x (List.mem_append_right _ mx)) d k
+
+theorem to3c_forth (y : Nat) (σ : Nat → Bool) : (c : Clause) → VB y c → ClT σ c →
+    ∃ τ : Nat → Bool, (∀ v, v < y → τ v = σ v) ∧ AllT τ (to3c y c)
+  | [], _, ⟨_, m, _⟩ => by cases m
+  | [a], _, h => by
+    refine ⟨σ, fun _ _ => rfl, ?_⟩
+    rw [to3c]
+    intro d m
+    cases List.mem_cons.mp m with
+    | inl e => rw [e]; exact h
+    | inr k => cases k
+  | a :: b :: rest, hv, h => by
+    rw [to3c]
+    exact sp_forth y a b rest σ (hv a (List.mem_cons_self a _)) (hv b (List.mem_cons_of_mem a (List.mem_cons_self b _)))
+      (fun l ml => hv l (List.mem_cons_of_mem a (List.mem_cons_of_mem b ml))) h
+
+theorem clT_congr (σ τ : Nat → Bool) (B : Nat) (c : Clause) (hv : VB B c) (agree : ∀ v, v < B → τ v = σ v)
+    (h : ClT σ c) : ClT τ c := by
+  obtain ⟨l, m, hl⟩ := h
+  exact ⟨l, m, by show litVal τ l = true; rw [litVal_congr σ τ l (agree l.v (hv l m))]; exact hl⟩
+
+theorem to3_forth : (φ : CNF) → (y : Nat) → (σ : Nat → Bool) → (∀ c, c ∈ φ → VB y c) → AllT σ φ →
+    ∃ τ : Nat → Bool, (∀ v, v < y → τ v = σ v) ∧ AllT τ (to3 y φ)
+  | [], y, σ, _, _ => ⟨σ, fun _ _ => rfl, by rw [to3_nil]; intro c m; cases m⟩
+  | c :: φ, y, σ, hv, h => by
+    rw [to3_cons]
+    obtain ⟨τ1, a1, s1⟩ := to3c_forth y σ c (hv c (List.mem_cons_self c φ)) (h c (List.mem_cons_self c φ))
+    have hv' : ∀ d, d ∈ φ → VB (y + c.length) d := fun d m l ml => by
+      have := hv d (List.mem_cons_of_mem c m) l ml; omega
+    have h' : AllT τ1 φ := fun d m =>
+      clT_congr σ τ1 y d (hv d (List.mem_cons_of_mem c m)) a1 (h d (List.mem_cons_of_mem c m))
+    obtain ⟨τ2, a2, s2⟩ := to3_forth φ (y + c.length) τ1 hv' h'
+    refine ⟨τ2, fun v hvv => by rw [a2 v (by omega), a1 v hvv], ?_⟩
+    intro d m
+    cases List.mem_append.mp m with
+    | inr k => exact s2 d k
+    | inl k =>
+      exact clT_congr τ1 τ2 (y + c.length) d (to3c_vars y c (hv c (List.mem_cons_self c φ)) d k) a2 (s1 d k)
+
+/-! ## The reduction -/
+
+def bigC : Clause → Nat
+  | [] => 0
+  | l :: c => Nat.max (l.v + 1) (bigC c)
+
+def bigF : CNF → Nat
+  | [] => 0
+  | c :: φ => Nat.max (bigC c) (bigF φ)
+
+theorem bigC_vb : (c : Clause) → VB (bigC c) c
+  | [] => fun l m => by cases m
+  | l :: c => by
+    intro x m
+    rw [bigC]
+    cases List.mem_cons.mp m with
+    | inl e => rw [e]; have := Nat.le_max_left (l.v + 1) (bigC c); omega
+    | inr k => have := bigC_vb c x k; have := Nat.le_max_right (l.v + 1) (bigC c); omega
+
+theorem bigF_vb : (φ : CNF) → ∀ c, c ∈ φ → VB (bigF φ) c
+  | [] => fun c m => by cases m
+  | d :: φ => by
+    intro c m l ml
+    rw [bigF]
+    cases List.mem_cons.mp m with
+    | inl e =>
+      rw [e] at ml
+      have := bigC_vb d l ml; have := Nat.le_max_left (bigC d) (bigF φ); omega
+    | inr k => have := bigF_vb φ c k l ml; have := Nat.le_max_right (bigC d) (bigF φ); omega
+
+/-- **The reduction SAT ≤ 3-SAT.** -/
+def reduce (φ : CNF) : CNF := to3 (bigF φ) φ
+
+theorem reduce_small (φ : CNF) : ∀ c, c ∈ reduce φ → c.length ≤ 3 unfolding reduce := to3_small φ _
+
+/-- **Equisatisfiability.** -/
+theorem three_sat_equisat (φ : CNF) : (∃ σ, eval σ φ = true) ↔ (∃ τ, eval τ (reduce φ) = true) unfolding reduce := by
+  constructor
+  · intro ⟨σ, h⟩
+    obtain ⟨τ, _, s⟩ := to3_forth φ (bigF φ) σ (bigF_vb φ) ((eval_iff σ φ).mp h)
+    exact ⟨τ, (eval_iff τ _).mpr s⟩
+  · intro ⟨τ, h⟩
+    exact ⟨τ, (eval_iff τ φ).mpr (to3_back τ φ _ ((eval_iff τ _).mp h))⟩
+
+end ThreeSAT
+end Leecs

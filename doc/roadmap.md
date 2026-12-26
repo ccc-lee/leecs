@@ -77,6 +77,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.44 | 組合完備性：括號抽象 `([x] t) a →* t[a/x]` | ✅ |
 | v0.45 | Horn-SAT 多項式時間：最小模型標記法，健全且完備 | ✅ |
 | v0.46 | 錯誤更正碼：Hamming 距離是度量、最小距離 2t+1 可唯一解碼、Hamming(7,4) 更正任一位元錯誤 | ✅ |
+| v0.47 | SAT ≤ 3-SAT：以新變數切分子句，可滿足性等價 | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -518,6 +519,12 @@ DFS、最小生成樹、Dijkstra 留作待做。
 
 `Coding.Hamming`：Hamming 距離 `dist` 是度量（`dist_self`、`dist_comm`、**`dist_triangle`**、`dist_zero`）；**`unique_decoding`**（最小距離 ≥ 2t+1 時，距離 t 內至多一個碼字）；
 Hamming(7,4)：**`hamming_corrects`**（任一單一位元翻轉或無錯，症狀解碼都還原 4 個資料位元）、`hamming_dmin`（相異碼字距離 ≥ 3）。
+
+## SAT ≤ 3-SAT（v0.47 已完成）
+
+`Complexity.ThreeSAT`：長子句以新變數 y 切成 `(l₁ ∨ l₂ ∨ y) ∧ (¬y ∨ l₃ ∨ …)`，各子句使用不同區段的新變數。
+`to3_small`（每個子句至多 3 個文字）、`to3_back`、`to3_forth`（模型可延伸），**`three_sat_equisat`**（`φ` 可滿足 ⟺ `reduce φ` 可滿足）；
+輸出大小為多項式，故 3-SAT 與 SAT 同為 NP 完全。
 
 ## 尚未做的主題（截至 v0.30）
 

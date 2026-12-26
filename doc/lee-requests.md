@@ -6,7 +6,7 @@ repository，先以 workaround 處理，Lee 改好後再移除。每項：需求
 | # | 需求 | 目前的 workaround | 狀態 |
 |---|---|---|---|
 | 1 | core 加上 `DecidableEq Char`（以及 `UInt8`…`UInt64`）。正規表示式、自動機、文法的字母表最自然是 `Char`，`deriv`、子集構造都要比較符號；目前 `'a' = 'b'` 沒有 `Decidable` instance | `src/Leecs/Prelude.lee` 的 `Leecs.Char.decEq'`：比較 `val`（`Nat.decEq`），再用結構外延 `Char.ext'` | Lee 排入 v2.14（測試中） |
-| 2 | core 加上 `DecidableEq (List α)`（給 `[DecidableEq α]`），以及 `deriving DecidableEq` 對含 `List` 欄位的型別可用。文法的句型是 `List Sym`，BFS 去重、比較都需要 | `src/Leecs/Prelude.lee` 的 `Leecs.listDecEq` 與 instance `List.decEq'` | 已送出（2026-12-26） |
+| 2 | core 加上 `DecidableEq (List α)`（給 `[DecidableEq α]`），以及 `deriving DecidableEq` 對含 `List` 欄位的型別可用。文法的句型是 `List Sym`，BFS 去重、比較都需要 | `src/Leecs/Prelude.lee` 的 `Leecs.listDecEq` 與 instance `List.decEq'` | Lee 排入 v2.14（instance `List.decEq`） |
 
 ## 最小重現
 

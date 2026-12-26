@@ -503,7 +503,7 @@ DFS、最小生成樹、Dijkstra 留作待做。
 
 `Computability.CL`：S、K 與應用，弱歸約。`skk`（`S K K` 是恆等）；平行歸約 `Par`、完全展開 `dev`，**`par_dev`**（Takahashi：`Par t u → Par u (dev t)`）、
 菱形性質、strip 引理，**`church_rosser`**（弱歸約匯合）、**`nf_unique`**（正規形唯一）。測試：最外與最內策略得到相同正規形。
-**\`abs_beta\`**（v0.44，組合完備性：括號抽象 `([x] t) a →* t[a/x]`，每個 λ 項都有對應的組合子）。
+**`abs_beta`**（v0.44，組合完備性：括號抽象 `([x] t) a →* t[a/x]`，每個 λ 項都有對應的組合子）。
 λ 演算本身的 Church–Rosser（de Bruijn 代換引理）未做。
 
 ## 尚未做的主題（截至 v0.30）

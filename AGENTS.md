@@ -42,3 +42,6 @@ before writing `.lee` files: Lee looks like Lean 4 but is not Lean. Never edit t
   one round in a helper (`grow F`) and recurse as `grow (configs k)`.
 - Lee has no `DecidableEq (α × β)`: `Leecs.Prelude` provides it (lee-requests #3).
 - `match` is a keyword: it cannot name a constructor.
+- `open SAT` inside `namespace Leecs.X` does not find `Leecs.SAT`: write `open Leecs.SAT`.
+- `rw [if_neg (fun e => Bool.false_ne_true e)]` may fail to elaborate: use a named `ff_ne : ¬ (false = true)`.
+- A `def … : Prop` (e.g. `InP`, `Verifier.Accepts`) must be listed in `unfolding` before `obtain`/`⟨…⟩` can see its shape.

@@ -1,0 +1,47 @@
+-- Complexity: the verified SAT solver, IS/VC/Clique, Karp's 3-SAT ≤ IS, subset sum.
+import Leecs.Complexity.NP
+import Leecs.Complexity.Graph
+
+open Leecs Leecs.SAT Leecs.Graph
+
+def L (v : Nat) : Lit := ⟨v, true⟩
+def N (v : Nat) : Lit := ⟨v, false⟩
+
+/-- (x0 ∨ x1) ∧ (¬x0 ∨ x1) ∧ (¬x1 ∨ x2): satisfiable. -/
+def f1 : CNF := [[L 0, L 1], [N 0, L 1], [N 1, L 2]]
+/-- Three pigeons, two holes: unsatisfiable. Variable 2p+h: pigeon p in hole h. -/
+def php : CNF :=
+  [[L 0, L 1], [L 2, L 3], [L 4, L 5],
+   [N 0, N 2], [N 0, N 4], [N 2, N 4], [N 1, N 3], [N 1, N 5], [N 3, N 5]]
+def f3 : CNF := [[L 0, L 1, N 2], [N 0, L 2], [N 1, L 2], [N 2]]
+
+def sat? (φ : CNF) : Bool :=
+  match solve φ with
+  | none => false
+  | some σ => eval σ φ
+
+/-- Karp: satisfiable iff the max independent set has one vertex per clause. -/
+def karpAgree (φ : CNF) : Bool := (maxIS (ofCNF φ) == φ.length) == sat? φ
+
+def pentagon : G := ⟨5, [(0, 1), (1, 2), (2, 3), (3, 4), (4, 0)]⟩
+
+/-- Subset sum: brute force over subsets; the certificate is the bit list. -/
+def subsetSum (xs : List Nat) (t : Nat) : Bool :=
+  (subsets xs.length).any (fun bs => ((xs.zip bs).filter (·.2)).foldl (fun a p => a + p.1) 0 == t)
+
+example (φ : CNF) : (∃ σ, eval σ φ = true) ↔ ∃ τ, solve φ = some τ := solve_iff φ
+example : Complexity.InNP (fun φ : CNF => ∃ σ, eval σ φ = true) := Complexity.sat_in_NP
+
+def lines : List String :=
+  [s!"sat f1={sat? f1} php={sat? php} f3={sat? f3} solve php none={(solve php).isNone}",
+   s!"pentagon maxIS={maxIS pentagon} minVC={minVC pentagon}",
+   s!"karp f1={karpAgree f1} f3={karpAgree f3} php-small={karpAgree [[L 0], [N 0]]} vertices={(ofCNF f1).n}",
+   s!"subset {subsetSum [3, 34, 4, 12, 5, 2] 9} {subsetSum [3, 34, 4, 12, 5, 2] 30}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: sat f1=true php=false f3=true solve php none=true
+-- expect: pentagon maxIS=2 minVC=3
+-- expect: karp f1=true f3=true php-small=true vertices=6
+-- expect: subset true false

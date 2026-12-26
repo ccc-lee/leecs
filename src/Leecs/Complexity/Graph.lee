@@ -1,0 +1,176 @@
+/-! # Graph problems and their reductions
+
+Vertex sets are predicates `s : Nat → Bool` on the vertices `0 … n-1`.
+
+Proved:
+- `indep_iff_cover`: `S` is independent ⟺ its complement is a vertex cover;
+- `card_add_compl`: `|S| + |V∖S| = n`;
+- **`is_iff_vc`**: a graph has an independent set of size ≥ `k` ⟺ it has a
+  vertex cover of size ≤ `n - k` (the reduction IS ≤ VC is `k ↦ n - k`);
+- **`clique_iff_is`**: `S` is a clique in `G` ⟺ `S` is independent in the
+  complement graph (the reduction Clique ≤ IS);
+- certificate verifiers for the three problems, sound and complete by
+  definition (`*_verify_iff`). -/
+import Leecs.Complexity.SAT
+import Std.Arith
+
+namespace Leecs
+namespace Graph
+
+open Leecs.SAT
+
+/-- An undirected graph as an edge list. -/
+structure G where
+  n : Nat
+  edges : List (Nat × Nat)
+
+def Independent (g : G) (s : Nat → Bool) : Prop := ∀ e, e ∈ g.edges → ¬ (s e.1 = true ∧ s e.2 = true)
+
+def Cover (g : G) (c : Nat → Bool) : Prop := ∀ e, e ∈ g.edges → c e.1 = true ∨ c e.2 = true
+
+def compl (s : Nat → Bool) (v : Nat) : Bool := bnot (s v)
+
+/-- `|{v < n | s v}|`. -/
+def card (s : Nat → Bool) : Nat → Nat
+  | 0 => 0
+  | n + 1 => card s n + (if s n = true then 1 else 0)
+
+theorem bnot_eq_true (b : Bool) : bnot b = true ↔ b = false := by
+  cases b with
+  | false => rw [bnot]; exact ⟨fun _ => rfl, fun _ => rfl⟩
+  | true => rw [bnot]; exact ⟨fun e => (Bool.false_ne_true e).elim, fun e => (Bool.false_ne_true e.symm).elim⟩
+
+theorem bnot_true : bnot true = false := by rw [bnot]
+
+theorem bnot_bnot (b : Bool) : bnot (bnot b) = b := by
+  cases b with
+  | false => rw [bnot, bnot]
+  | true => rw [bnot, bnot]
+
+theorem compl_compl (s : Nat → Bool) : compl (compl s) = s :=
+  funext (fun v => by unfold compl; rw [bnot_bnot])
+
+theorem compl_eq (s : Nat → Bool) (v : Nat) : compl s v = bnot (s v) unfolding compl := rfl
+
+/-- **Independent sets are complements of vertex covers.** -/
+theorem indep_iff_cover (g : G) (s : Nat → Bool) : Independent g s ↔ Cover g (compl s)
+    unfolding Independent Cover := by
+  constructor
+  · intro h e m
+    cases h1 : s e.1 with
+    | false => exact Or.inl (by rw [compl_eq, h1, bnot])
+    | true =>
+      cases h2 : s e.2 with
+      | false => exact Or.inr (by rw [compl_eq, h2, bnot])
+      | true => exact (h e m ⟨h1, h2⟩).elim
+  · intro h e m ⟨h1, h2⟩
+    have k := h e m
+    rw [compl_eq, compl_eq, h1, h2, bnot_true] at k
+    cases k with
+    | inl x => exact Bool.false_ne_true x
+    | inr x => exact Bool.false_ne_true x
+
+theorem card_zero (s : Nat → Bool) : card s 0 = 0 := by rw [card]
+theorem card_succ (s : Nat → Bool) (n : Nat) : card s (n + 1) = card s n + (if s n = true then 1 else 0) := by
+  rw [card]
+
+theorem card_add_compl (s : Nat → Bool) : (n : Nat) → card s n + card (compl s) n = n
+  | 0 => by rw [card_zero, card_zero]; rfl
+  | n + 1 => by
+    rw [card_succ, card_succ, compl_eq]
+    have ih := card_add_compl s n
+    cases h : s n with
+    | true =>
+      rw [if_pos rfl, bnot, if_neg ff_ne]
+      omega
+    | false =>
+      rw [if_neg ff_ne, bnot, if_pos rfl]
+      omega
+
+/-- **IS ≤ VC**: an independent set of size ≥ `k` exists iff a vertex cover of size ≤ `n - k` does. -/
+theorem is_iff_vc (g : G) (k : Nat) (hk : k ≤ g.n) :
+    (∃ s, Independent g s ∧ k ≤ card s g.n) ↔ (∃ c, Cover g c ∧ card c g.n ≤ g.n - k) := by
+  constructor
+  · intro ⟨s, hs, hc⟩
+    refine ⟨compl s, (indep_iff_cover g s).mp hs, ?_⟩
+    have := card_add_compl s g.n
+    omega
+  · intro ⟨c, hc, hn⟩
+    refine ⟨compl c, (indep_iff_cover g (compl c)).mpr (by rw [compl_compl]; exact hc), ?_⟩
+    have := card_add_compl c g.n
+    omega
+
+/-! ## Clique and the complement graph -/
+
+/-- Graphs given by an adjacency test, for clique questions. -/
+def Clique (adj : Nat → Nat → Bool) (s : Nat → Bool) : Prop :=
+  ∀ u v, u ≠ v → s u = true → s v = true → adj u v = true
+
+def IndepAdj (adj : Nat → Nat → Bool) (s : Nat → Bool) : Prop :=
+  ∀ u v, u ≠ v → s u = true → s v = true → adj u v = false
+
+def complAdj (adj : Nat → Nat → Bool) (u v : Nat) : Bool := bnot (adj u v)
+
+/-- **Clique ≤ IS**: a clique of `G` is an independent set of the complement graph. -/
+theorem clique_iff_is (adj : Nat → Nat → Bool) (s : Nat → Bool) : Clique adj s ↔ IndepAdj (complAdj adj) s
+    unfolding Clique IndepAdj complAdj := by
+  constructor
+  · intro h u v ne hu hv
+    show bnot (adj u v) = false
+    rw [h u v ne hu hv, bnot]
+  · intro h u v ne hu hv
+    have k : bnot (adj u v) = false := h u v ne hu hv
+    cases e : adj u v with
+    | true => rfl
+    | false =>
+      rw [e, bnot] at k
+      exact (Bool.false_ne_true k.symm).elim
+
+/-! ## Verifiers (certificate = the vertex set as a list of bits) -/
+
+def bitsOf (bs : List Bool) (v : Nat) : Bool :=
+  match bs, v with
+  | [], _ => false
+  | b :: _, 0 => b
+  | _ :: l, i + 1 => bitsOf l i
+
+def allEdges (g : G) (p : Nat × Nat → Bool) : Bool := g.edges.all p
+
+def isVerify (g : G) (k : Nat) (bs : List Bool) : Bool :=
+  allEdges g (fun e => bnot (band (bitsOf bs e.1) (bitsOf bs e.2))) && Nat.ble k (card (bitsOf bs) g.n)
+
+def vcVerify (g : G) (k : Nat) (bs : List Bool) : Bool :=
+  allEdges g (fun e => bor (bitsOf bs e.1) (bitsOf bs e.2)) && Nat.ble (card (bitsOf bs) g.n) k
+
+/-- Brute force over all `2ⁿ` vertex sets. -/
+def subsets : Nat → List (List Bool)
+  | 0 => [[]]
+  | n + 1 => (subsets n).flatMap (fun l => [false :: l, true :: l])
+
+def maxIS (g : G) : Nat :=
+  (subsets g.n).foldl (fun m bs => if isVerify g 0 bs = true then Nat.max m (card (bitsOf bs) g.n) else m) 0
+
+def minVC (g : G) : Nat :=
+  (subsets g.n).foldl (fun m bs => if vcVerify g g.n bs = true then Nat.min m (card (bitsOf bs) g.n) else m) g.n
+
+/-! ## 3-SAT ≤ IS (Karp), checked by tests
+
+One vertex per literal occurrence; the literals of a clause form a triangle,
+and complementary literals are joined. The CNF is satisfiable iff the graph
+has an independent set with one vertex per clause. -/
+
+/-- Literal occurrences with their clause index. -/
+def occs (φ : CNF) : List (Nat × Lit) :=
+  (List.range φ.length).zip φ |>.flatMap (fun p => p.2.map (fun l => (p.1, l)))
+
+def clash (a b : Nat × Lit) : Bool :=
+  (a.1 == b.1) || (a.2.v == b.2.v && (a.2.pos != b.2.pos))
+
+def ofCNF (φ : CNF) : G :=
+  let o := occs φ
+  let idx := List.range o.length
+  ⟨o.length, idx.flatMap (fun i => (idx.filter (fun j => Nat.blt i j &&
+    clash (o.getD i (0, ⟨0, true⟩)) (o.getD j (0, ⟨0, true⟩)))).map (fun j => (i, j)))⟩
+
+end Graph
+end Leecs

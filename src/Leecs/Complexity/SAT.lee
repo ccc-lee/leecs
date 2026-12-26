@@ -1,0 +1,517 @@
+/-! # Boolean satisfiability
+
+CNF formulas over variables `0, 1, 2, …`; a literal is a variable with a sign.
+`cond φ x b` sets `x := b` (drops satisfied clauses, deletes false literals).
+`solve` is a splitting (Davis–Putnam–Logemann–Loveland style) solver that
+prefers unit clauses; its fuel is the formula's size, which every split shrinks.
+
+Proved:
+- `eval_cond`: `cond φ x b` under `σ` is `φ` under `σ[x := b]`;
+- `solve_sound`: a returned assignment satisfies the formula;
+- `solve_complete`: `none` means the formula is unsatisfiable. -/
+import Std.Arith
+import Std.ListLemmas
+
+namespace Leecs
+namespace SAT
+
+structure Lit where
+  v : Nat
+  pos : Bool
+
+abbrev Clause := List Lit
+abbrev CNF := List Clause
+
+def bnot : Bool → Bool
+  | false => true
+  | true => false
+
+def band : Bool → Bool → Bool
+  | false, _ => false
+  | true, b => b
+
+def bor : Bool → Bool → Bool
+  | false, b => b
+  | true, _ => true
+
+/-- `a ↔ b` on booleans. -/
+def beqv : Bool → Bool → Bool
+  | false, b => bnot b
+  | true, b => b
+
+def litVal (σ : Nat → Bool) (l : Lit) : Bool := beqv l.pos (σ l.v)
+
+def clauseVal (σ : Nat → Bool) : Clause → Bool
+  | [] => false
+  | l :: c => bor (litVal σ l) (clauseVal σ c)
+
+def eval (σ : Nat → Bool) : CNF → Bool
+  | [] => true
+  | c :: φ => band (clauseVal σ c) (eval σ φ)
+
+theorem ff_ne : ¬ (false = true) := Bool.false_ne_true
+
+theorem litVal_eq (σ : Nat → Bool) (l : Lit) : litVal σ l = beqv l.pos (σ l.v) unfolding litVal := rfl
+
+def upd (σ : Nat → Bool) (x : Nat) (b : Bool) (y : Nat) : Bool := if y = x then b else σ y
+
+/-! ## Setting a variable -/
+
+/-- `x := b` makes the clause true. -/
+def hits (x : Nat) (b : Bool) : Clause → Bool
+  | [] => false
+  | l :: c => if l.v = x then (if l.pos = b then true else hits x b c) else hits x b c
+
+/-- Delete the literals on `x`. -/
+def dropVar (x : Nat) : Clause → Clause
+  | [] => []
+  | l :: c => if l.v = x then dropVar x c else l :: dropVar x c
+
+def cond (x : Nat) (b : Bool) : CNF → CNF
+  | [] => []
+  | c :: φ => if hits x b c = true then cond x b φ else dropVar x c :: cond x b φ
+
+theorem bor_false (b : Bool) : bor false b = b := by rw [bor]
+theorem bor_true (b : Bool) : bor true b = true := by rw [bor]
+theorem band_false (b : Bool) : band false b = false := by rw [band]
+theorem band_true (b : Bool) : band true b = b := by rw [band]
+theorem clauseVal_nil (σ : Nat → Bool) : clauseVal σ [] = false := by rw [clauseVal]
+theorem clauseVal_cons (σ : Nat → Bool) (l : Lit) (c : Clause) :
+    clauseVal σ (l :: c) = bor (litVal σ l) (clauseVal σ c) := by rw [clauseVal]
+theorem eval_nil (σ : Nat → Bool) : eval σ [] = true := by rw [eval]
+theorem eval_cons (σ : Nat → Bool) (c : Clause) (φ : CNF) : eval σ (c :: φ) = band (clauseVal σ c) (eval σ φ) := by
+  rw [eval]
+
+theorem upd_same (σ : Nat → Bool) (x : Nat) (b : Bool) : upd σ x b x = b unfolding upd := by
+  show (if x = x then b else σ x) = b
+  rw [if_pos rfl]
+
+theorem upd_other (σ : Nat → Bool) {x y : Nat} (b : Bool) (h : y ≠ x) : upd σ x b y = σ y unfolding upd := by
+  show (if y = x then b else σ y) = σ y
+  rw [if_neg h]
+
+theorem beqv_self (b : Bool) : beqv b b = true := by
+  cases b with
+  | false => rw [beqv, bnot]
+  | true => rw [beqv]
+
+theorem beqv_ne {a b : Bool} (h : a ≠ b) : beqv a b = false := by
+  cases a with
+  | false =>
+    cases b with
+    | false => exact (h rfl).elim
+    | true => rw [beqv, bnot]
+  | true =>
+    cases b with
+    | false => rw [beqv]
+    | true => exact (h rfl).elim
+
+theorem bor_comm3 (a b : Bool) : bor a (bor true b) = true := by
+  rw [bor_true]
+  cases a with
+  | false => rw [bor_false]
+  | true => rw [bor_true]
+
+/-- A clause hit by `x := b` is true under `σ[x := b]`. -/
+theorem clauseVal_hits (σ : Nat → Bool) (x : Nat) (b : Bool) : (c : Clause) → hits x b c = true →
+    clauseVal (upd σ x b) c = true
+  | [], h => by
+    rw [hits] at h
+    exact (Bool.false_ne_true h).elim
+  | l :: c, h => by
+    rw [hits] at h
+    rw [clauseVal_cons]
+    by_cases hv : l.v = x
+    · rw [if_pos hv] at h
+      by_cases hp : l.pos = b
+      · have : litVal (upd σ x b) l = true := by
+          rw [litVal_eq]
+          rw [hv, upd_same, ← hp, beqv_self]
+        rw [this, bor_true]
+      · rw [if_neg hp] at h
+        rw [clauseVal_hits σ x b c h]
+        cases litVal (upd σ x b) l with
+        | false => rw [bor_false]
+        | true => rw [bor_true]
+    · rw [if_neg hv] at h
+      rw [clauseVal_hits σ x b c h]
+      cases litVal (upd σ x b) l with
+      | false => rw [bor_false]
+      | true => rw [bor_true]
+
+/-- A clause not hit: its `x`-literals are false under `σ[x := b]`, the rest unchanged. -/
+theorem clauseVal_drop (σ : Nat → Bool) (x : Nat) (b : Bool) : (c : Clause) → hits x b c = false →
+    clauseVal σ (dropVar x c) = clauseVal (upd σ x b) c
+  | [], _ => by rw [dropVar, clauseVal_nil, clauseVal_nil]
+  | l :: c, h => by
+    rw [hits] at h
+    rw [dropVar, clauseVal_cons]
+    by_cases hv : l.v = x
+    · rw [if_pos hv] at h
+      rw [if_pos hv]
+      by_cases hp : l.pos = b
+      · rw [if_pos hp] at h
+        exact (Bool.false_ne_true h.symm).elim
+      · rw [if_neg hp] at h
+        have : litVal (upd σ x b) l = false := by
+          rw [litVal_eq]
+          rw [hv, upd_same]
+          exact beqv_ne hp
+        rw [this, bor_false, clauseVal_drop σ x b c h]
+    · rw [if_neg hv] at h
+      rw [if_neg hv, clauseVal_cons, clauseVal_drop σ x b c h]
+      have : litVal σ l = litVal (upd σ x b) l := by
+        rw [litVal_eq, litVal_eq]
+        rw [upd_other σ b hv]
+      rw [this]
+
+/-- **Setting a variable is substitution**: `cond x b φ` under `σ` is `φ` under `σ[x := b]`. -/
+theorem eval_cond (σ : Nat → Bool) (x : Nat) (b : Bool) : (φ : CNF) → eval σ (cond x b φ) = eval (upd σ x b) φ
+  | [] => by rw [cond, eval_nil, eval_nil]
+  | c :: φ => by
+    rw [cond, eval_cons]
+    cases hh : hits x b c with
+    | true =>
+      rw [if_pos rfl, clauseVal_hits σ x b c hh, band_true, eval_cond σ x b φ]
+    | false =>
+      rw [if_neg ff_ne, eval_cons, clauseVal_drop σ x b c hh, eval_cond σ x b φ]
+
+/-! ## Size -/
+
+def csize : CNF → Nat
+  | [] => 0
+  | c :: φ => c.length + csize φ
+
+theorem length_dropVar (x : Nat) : (c : Clause) → (dropVar x c).length ≤ c.length
+  | [] => by rw [dropVar]; exact Nat.le_refl _
+  | l :: c => by
+    rw [dropVar]
+    by_cases hv : l.v = x
+    · rw [if_pos hv, List.length_cons]
+      have := length_dropVar x c
+      omega
+    · rw [if_neg hv, List.length_cons, List.length_cons]
+      have := length_dropVar x c
+      omega
+
+theorem length_dropVar_lt (x : Nat) : (c : Clause) → (∃ l, l ∈ c ∧ l.v = x) → (dropVar x c).length < c.length
+  | [], ⟨l, m, _⟩ => False.elim ((List.mem_nil_iff l).mp m)
+  | l :: c, ⟨l', m, e⟩ => by
+    rw [dropVar]
+    by_cases hv : l.v = x
+    · rw [if_pos hv, List.length_cons]
+      have := length_dropVar x c
+      omega
+    · rw [if_neg hv, List.length_cons, List.length_cons]
+      cases List.mem_cons.mp m with
+      | inl k =>
+        rw [k] at e
+        exact (hv e).elim
+      | inr k =>
+        have := length_dropVar_lt x c ⟨l', k, e⟩
+        omega
+
+theorem csize_cond_le (x : Nat) (b : Bool) : (φ : CNF) → csize (cond x b φ) ≤ csize φ
+  | [] => by rw [cond]; exact Nat.le_refl _
+  | c :: φ => by
+    rw [cond, csize]
+    have ih := csize_cond_le x b φ
+    cases hits x b c with
+    | true => rw [if_pos rfl]; omega
+    | false =>
+      rw [if_neg ff_ne, csize]
+      have := length_dropVar x c
+      omega
+
+/-- Setting a variable that occurs shrinks the formula. -/
+theorem csize_cond_lt (x : Nat) (b : Bool) : (φ : CNF) → (∃ c l, c ∈ φ ∧ l ∈ c ∧ l.v = x) →
+    csize (cond x b φ) < csize φ
+  | [], ⟨c, _, m, _⟩ => False.elim ((List.mem_nil_iff c).mp m)
+  | c :: φ, ⟨c', l, m, ml, e⟩ => by
+    rw [cond, csize]
+    cases List.mem_cons.mp m with
+    | inl k =>
+      rw [k] at ml
+      have h1 := length_dropVar_lt x c ⟨l, ml, e⟩
+      have h2 := csize_cond_le x b φ
+      cases hits x b c with
+      | true => rw [if_pos rfl]; omega
+      | false => rw [if_neg ff_ne, csize]; omega
+    | inr k =>
+      have h1 := csize_cond_lt x b φ ⟨c', l, k, ml, e⟩
+      have h2 := length_dropVar x c
+      cases hits x b c with
+      | true => rw [if_pos rfl]; omega
+      | false => rw [if_neg ff_ne, csize]; omega
+
+/-! ## The solver -/
+
+/-- Some clause is empty. -/
+def hasEmpty : CNF → Bool
+  | [] => false
+  | [] :: _ => true
+  | _ :: φ => hasEmpty φ
+
+/-- The variable to split on: from a unit clause if there is one, else the first literal. -/
+def unitVar : CNF → Option Nat
+  | [] => none
+  | [l] :: _ => some l.v
+  | _ :: φ => unitVar φ
+
+def firstVar : CNF → Option Nat
+  | [] => none
+  | [] :: φ => firstVar φ
+  | (l :: _) :: _ => some l.v
+
+def pick (φ : CNF) : Option Nat :=
+  match unitVar φ with
+  | some x => some x
+  | none => firstVar φ
+
+def orElse : Option (Nat → Bool) → Option (Nat → Bool) → Option (Nat → Bool)
+  | some σ, _ => some σ
+  | none, o => o
+
+def mapUpd (x : Nat) (b : Bool) : Option (Nat → Bool) → Option (Nat → Bool)
+  | none => none
+  | some σ => some (upd σ x b)
+
+def solveAux : Nat → CNF → Option (Nat → Bool)
+  | 0, φ => match φ with
+    | [] => some (fun _ => false)
+    | _ => none
+  | n + 1, φ =>
+    if hasEmpty φ = true then none
+    else match pick φ with
+      | none => some (fun _ => false)
+      | some x => orElse (mapUpd x true (solveAux n (cond x true φ))) (mapUpd x false (solveAux n (cond x false φ)))
+
+def solve (φ : CNF) : Option (Nat → Bool) := solveAux (csize φ) φ
+
+/-! ### Facts about the helpers -/
+
+theorem clauseVal_mem_empty (σ : Nat → Bool) : (φ : CNF) → hasEmpty φ = true → eval σ φ = false
+  | [], h => by rw [hasEmpty] at h; exact (Bool.false_ne_true h).elim
+  | c :: φ, h => by
+    cases c with
+    | nil => rw [eval_cons, clauseVal_nil, band_false]
+    | cons l c =>
+      have h' : hasEmpty φ = true := by
+        have e : hasEmpty ((l :: c) :: φ) = hasEmpty φ := by rw [hasEmpty]
+        rw [← e]; exact h
+      rw [eval_cons, clauseVal_mem_empty σ φ h']
+      cases clauseVal σ (l :: c) with
+      | false => rw [band_false]
+      | true => rw [band_true]
+
+theorem unitVar_occurs : (φ : CNF) → (x : Nat) → unitVar φ = some x → ∃ c l, c ∈ φ ∧ l ∈ c ∧ l.v = x
+  | [], x, h => by rw [unitVar] at h; cases h
+  | c :: φ, x, h => by
+    cases c with
+    | nil =>
+      have e : unitVar ([] :: φ) = unitVar φ := by rw [unitVar]
+      rw [e] at h
+      obtain ⟨c', l, m, ml, ev⟩ := unitVar_occurs φ x h
+      exact ⟨c', l, List.mem_cons_of_mem _ m, ml, ev⟩
+    | cons l c =>
+      cases c with
+      | nil =>
+        have e : unitVar ([l] :: φ) = some l.v := by rw [unitVar]
+        rw [e] at h
+        cases h
+        exact ⟨[l], l, List.mem_cons_self _ _, List.mem_cons_self _ _, rfl⟩
+      | cons l2 c =>
+        have e : unitVar ((l :: l2 :: c) :: φ) = unitVar φ := by rw [unitVar]
+        rw [e] at h
+        obtain ⟨c', l', m, ml, ev⟩ := unitVar_occurs φ x h
+        exact ⟨c', l', List.mem_cons_of_mem _ m, ml, ev⟩
+
+theorem firstVar_occurs : (φ : CNF) → (x : Nat) → firstVar φ = some x → ∃ c l, c ∈ φ ∧ l ∈ c ∧ l.v = x
+  | [], x, h => by rw [firstVar] at h; cases h
+  | c :: φ, x, h => by
+    cases c with
+    | nil =>
+      have e : firstVar ([] :: φ) = firstVar φ := by rw [firstVar]
+      rw [e] at h
+      obtain ⟨c', l, m, ml, ev⟩ := firstVar_occurs φ x h
+      exact ⟨c', l, List.mem_cons_of_mem _ m, ml, ev⟩
+    | cons l c =>
+      have e : firstVar ((l :: c) :: φ) = some l.v := by rw [firstVar]
+      rw [e] at h
+      cases h
+      exact ⟨l :: c, l, List.mem_cons_self _ _, List.mem_cons_self _ _, rfl⟩
+
+theorem pick_occurs (φ : CNF) (x : Nat) (h : pick φ = some x) : ∃ c l, c ∈ φ ∧ l ∈ c ∧ l.v = x unfolding pick := by
+  cases hu : unitVar φ with
+  | some y =>
+    have h' : (match unitVar φ with
+      | some x => some x
+      | none => firstVar φ) = some x := h
+    rw [hu] at h'
+    cases h'
+    exact unitVar_occurs φ y hu
+  | none =>
+    have h' : (match unitVar φ with
+      | some x => some x
+      | none => firstVar φ) = some x := h
+    rw [hu] at h'
+    exact firstVar_occurs φ x h'
+
+/-- With nothing to pick, every clause is empty; with no empty clause, there are none. -/
+theorem pick_none_nil : (φ : CNF) → firstVar φ = none → hasEmpty φ = false → φ = []
+  | [], _, _ => rfl
+  | c :: φ, h1, h2 => by
+    cases c with
+    | nil =>
+      have e : hasEmpty ([] :: φ) = true := by rw [hasEmpty]
+      rw [e] at h2
+      exact (Bool.false_ne_true h2.symm).elim
+    | cons l c =>
+      have e : firstVar ((l :: c) :: φ) = some l.v := by rw [firstVar]
+      rw [e] at h1
+      cases h1
+
+theorem pick_none (φ : CNF) (h : pick φ = none) (he : hasEmpty φ = false) : φ = [] unfolding pick := by
+  cases hu : unitVar φ with
+  | some y =>
+    have h' : (match unitVar φ with
+      | some x => some x
+      | none => firstVar φ) = none := h
+    rw [hu] at h'
+    cases h'
+  | none =>
+    have h' : (match unitVar φ with
+      | some x => some x
+      | none => firstVar φ) = none := h
+    rw [hu] at h'
+    exact pick_none_nil φ h' he
+
+theorem solveAux_succ (n : Nat) (φ : CNF) : solveAux (n + 1) φ =
+    (if hasEmpty φ = true then none
+    else match pick φ with
+      | none => some (fun _ => false)
+      | some x => orElse (mapUpd x true (solveAux n (cond x true φ)))
+          (mapUpd x false (solveAux n (cond x false φ)))) unfolding solveAux := rfl
+
+theorem solveAux_zero (φ : CNF) : solveAux 0 φ = (match φ with
+    | [] => some (fun _ => false)
+    | _ => none) unfolding solveAux := rfl
+
+theorem mapUpd_some {x : Nat} {b : Bool} {o : Option (Nat → Bool)} {σ : Nat → Bool} (h : mapUpd x b o = some σ) :
+    ∃ τ, o = some τ ∧ σ = upd τ x b := by
+  cases o with
+  | none => rw [mapUpd] at h; cases h
+  | some τ =>
+    rw [mapUpd] at h
+    cases h
+    exact ⟨τ, rfl, rfl⟩
+
+/-- **Soundness**: a returned assignment satisfies the formula. -/
+theorem solveAux_sound : (n : Nat) → (φ : CNF) → (σ : Nat → Bool) → solveAux n φ = some σ → eval σ φ = true
+  | 0, φ, σ, h => by
+    rw [solveAux_zero] at h
+    cases φ with
+    | nil => exact eval_nil σ
+    | cons c φ => cases h
+  | n + 1, φ, σ, h => by
+    rw [solveAux_succ] at h
+    cases he : hasEmpty φ with
+    | true => rw [he, if_pos rfl] at h; cases h
+    | false =>
+      rw [he, if_neg ff_ne] at h
+      cases hp : pick φ with
+      | none =>
+        rw [pick_none φ hp he]
+        exact eval_nil σ
+      | some x =>
+        rw [hp] at h
+        have h' : orElse (mapUpd x true (solveAux n (cond x true φ)))
+          (mapUpd x false (solveAux n (cond x false φ))) = some σ := h
+        cases h1 : mapUpd x true (solveAux n (cond x true φ)) with
+        | some τ =>
+          rw [h1, orElse] at h'
+          cases h'
+          obtain ⟨ρ, hρ, e⟩ := mapUpd_some h1
+          rw [e, ← eval_cond]
+          exact solveAux_sound n _ ρ hρ
+        | none =>
+          rw [h1, orElse] at h'
+          obtain ⟨ρ, hρ, e⟩ := mapUpd_some h'
+          rw [e, ← eval_cond]
+          exact solveAux_sound n _ ρ hρ
+
+theorem solve_sound (φ : CNF) (σ : Nat → Bool) (h : solve φ = some σ) : eval σ φ = true unfolding solve :=
+  solveAux_sound _ φ σ h
+
+theorem upd_self_eval {σ : Nat → Bool} {x : Nat} {b : Bool} (hb : σ x = b) (φ : CNF) :
+    eval (upd σ x b) φ = eval σ φ := by
+  have e : upd σ x b = σ := funext (fun y => by
+    by_cases h : y = x
+    · rw [h, upd_same, hb]
+    · rw [upd_other σ b h])
+  rw [e]
+
+theorem orElse_none {a b : Option (Nat → Bool)} (h : orElse a b = none) : a = none ∧ b = none := by
+  cases a with
+  | some σ => rw [orElse] at h; cases h
+  | none => rw [orElse] at h; exact ⟨rfl, h⟩
+
+theorem mapUpd_none {x : Nat} {b : Bool} {o : Option (Nat → Bool)} (h : mapUpd x b o = none) : o = none := by
+  cases o with
+  | none => rfl
+  | some τ => rw [mapUpd] at h; cases h
+
+/-- **Completeness**: with enough fuel, `none` means unsatisfiable. -/
+theorem solveAux_complete : (n : Nat) → (φ : CNF) → csize φ ≤ n → solveAux n φ = none →
+    ∀ σ, eval σ φ = false
+  | 0, φ, hs, h, σ => by
+    rw [solveAux_zero] at h
+    cases φ with
+    | nil => cases h
+    | cons c φ =>
+      cases c with
+      | nil => rw [eval_cons, clauseVal_nil, band_false]
+      | cons l c =>
+        rw [csize, List.length_cons] at hs
+        omega
+  | n + 1, φ, hs, h, σ => by
+    rw [solveAux_succ] at h
+    cases he : hasEmpty φ with
+    | true => exact clauseVal_mem_empty σ φ he
+    | false =>
+      rw [he, if_neg ff_ne] at h
+      cases hp : pick φ with
+      | none => rw [hp] at h; cases h
+      | some x =>
+        rw [hp] at h
+        have occ := pick_occurs φ x hp
+        have k := orElse_none h
+        cases hb : σ x with
+        | true =>
+          have r := solveAux_complete n (cond x true φ)
+            (by have := csize_cond_lt x true φ occ; omega) (mapUpd_none k.1) σ
+          rw [eval_cond, upd_self_eval hb] at r
+          exact r
+        | false =>
+          have r := solveAux_complete n (cond x false φ)
+            (by have := csize_cond_lt x false φ occ; omega) (mapUpd_none k.2) σ
+          rw [eval_cond, upd_self_eval hb] at r
+          exact r
+
+theorem solve_complete (φ : CNF) (h : solve φ = none) (σ : Nat → Bool) : eval σ φ = false unfolding solve :=
+  solveAux_complete _ φ (Nat.le_refl _) h σ
+
+/-- **The solver decides satisfiability.** -/
+theorem solve_iff (φ : CNF) : (∃ σ, eval σ φ = true) ↔ ∃ τ, solve φ = some τ := by
+  constructor
+  · intro ⟨σ, hσ⟩
+    cases h : solve φ with
+    | some τ => exact ⟨τ, rfl⟩
+    | none =>
+      rw [solve_complete φ h σ] at hσ
+      exact (Bool.false_ne_true hσ).elim
+  · intro ⟨τ, h⟩
+    exact ⟨τ, solve_sound φ τ h⟩
+
+end SAT
+end Leecs

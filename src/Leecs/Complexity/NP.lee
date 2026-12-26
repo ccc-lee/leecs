@@ -1,0 +1,121 @@
+/-! # P, NP, coNP by certificates
+
+A *verifier* checks a certificate whose size is bounded by a polynomial in
+the size of the instance. A problem is in NP when "yes" is exactly "some
+certificate passes"; in coNP when its complement is in NP; in P (here: has a
+decider). Lee has no cost model yet, so running time is not measured: the
+classes below are the certificate-shaped definitions, with time bounds left
+as documented assumptions.
+
+Proved: `P_sub_NP` (a decider is a verifier with an empty certificate),
+`P_sub_coNP`, and **SAT ∈ NP** (`sat_in_NP`): a CNF is satisfiable iff some
+bit string of length `maxVar + 1` satisfies it. `PvsNP` is stated, not
+proved (it is open). -/
+import Leecs.Complexity.SAT
+import Leecs.Turing.Universal
+
+namespace Leecs
+namespace Complexity
+
+structure Verifier (I C : Type) where
+  size : I → Nat
+  csize : C → Nat
+  degree : Nat
+  verify : I → C → Bool
+
+def Verifier.Accepts {I C : Type} (V : Verifier I C) (x : I) : Prop :=
+  ∃ c, V.csize c ≤ (V.size x + 1) ^ V.degree ∧ V.verify x c = true
+
+def InNP {I : Type} (P : I → Prop) : Prop := ∃ (C : Type) (V : Verifier I C), ∀ x, P x ↔ V.Accepts x
+
+def InCoNP {I : Type} (P : I → Prop) : Prop := InNP (fun x => ¬ P x)
+
+/-- Decidable by a total function (time bound: see the module note). -/
+def InP {I : Type} (P : I → Prop) : Prop := ∃ d : I → Bool, ∀ x, P x ↔ d x = true
+
+/-- **P ⊆ NP**: ignore the certificate. -/
+theorem P_sub_NP {I : Type} (P : I → Prop) (h : InP P) : InNP P unfolding InP InNP Verifier.Accepts := by
+  obtain ⟨d, hd⟩ := h
+  refine ⟨Unit, ⟨fun _ => 0, fun _ => 0, 0, fun x _ => d x⟩, fun x => ?_⟩
+  constructor
+  · intro px
+    exact ⟨(), Nat.zero_le _, (hd x).mp px⟩
+  · intro ⟨_, _, v⟩
+    exact (hd x).mpr v
+
+theorem bnot_true_iff (b : Bool) : SAT.bnot b = true ↔ ¬ b = true := by
+  cases b with
+  | false =>
+    rw [SAT.bnot]
+    exact ⟨fun _ e => Bool.false_ne_true e, fun _ => rfl⟩
+  | true =>
+    rw [SAT.bnot]
+    exact ⟨fun e => (Bool.false_ne_true e).elim, fun n => (n rfl).elim⟩
+
+/-- **P ⊆ coNP**: P is closed under complement. -/
+theorem P_sub_coNP {I : Type} (P : I → Prop) (h : InP P) : InCoNP P unfolding InP InCoNP := by
+  obtain ⟨d, hd⟩ := h
+  refine P_sub_NP _ ⟨fun x => SAT.bnot (d x), fun x => ?_⟩
+  show ¬ P x ↔ SAT.bnot (d x) = true
+  exact ⟨fun n => (bnot_true_iff _).mpr (fun e => n ((hd x).mpr e)),
+    fun h p => (bnot_true_iff _).mp h ((hd x).mp p)⟩
+
+/-- The P versus NP question, as a proposition (open). -/
+def PvsNP : Prop := ∀ (I : Type) (P : I → Prop), InNP P → InP P
+
+/-! ## SAT ∈ NP -/
+
+open Leecs.SAT
+
+def maxLit : Clause → Nat
+  | [] => 0
+  | l :: c => Nat.max l.v (maxLit c)
+
+def maxVar : CNF → Nat
+  | [] => 0
+  | c :: φ => Nat.max (maxLit c) (maxVar φ)
+
+def satSize (φ : CNF) : Nat := maxVar φ + csize φ
+
+/-- The certificate is the list of values of variables `0 … maxVar`. -/
+def satVerifier : Verifier CNF (List Bool) :=
+  ⟨satSize, List.length, 1, fun φ bs => eval (fun v => Turing.nthB bs v) φ⟩
+
+theorem clauseVal_congr {σ τ : Nat → Bool} : (c : Clause) → (∀ v, v ≤ maxLit c → σ v = τ v) →
+    clauseVal σ c = clauseVal τ c
+  | [], _ => by rw [clauseVal_nil, clauseVal_nil]
+  | l :: c, h => by
+    rw [maxLit] at h
+    rw [clauseVal_cons, clauseVal_cons, litVal_eq, litVal_eq, h l.v (Nat.le_max_left _ _),
+      clauseVal_congr c (fun v hv => h v (Nat.le_trans hv (Nat.le_max_right _ _)))]
+
+theorem eval_congr {σ τ : Nat → Bool} : (φ : CNF) → (∀ v, v ≤ maxVar φ → σ v = τ v) → eval σ φ = eval τ φ
+  | [], _ => by rw [eval_nil, eval_nil]
+  | c :: φ, h => by
+    rw [maxVar] at h
+    rw [eval_cons, eval_cons, clauseVal_congr c (fun v hv => h v (Nat.le_trans hv (Nat.le_max_left _ _))),
+      eval_congr φ (fun v hv => h v (Nat.le_trans hv (Nat.le_max_right _ _)))]
+
+theorem length_tab (f : Nat → Bool) : (n k : Nat) → (Turing.tab f k n).length = n
+  | 0, k => by rw [Turing.tab_zero, List.length_nil]
+  | n + 1, k => by rw [Turing.tab_succ, List.length_cons, length_tab f n (k + 1)]
+
+/-- **SAT ∈ NP.** -/
+theorem sat_in_NP : InNP (fun φ : CNF => ∃ σ, eval σ φ = true) unfolding InNP Verifier.Accepts satVerifier satSize := by
+  refine ⟨List Bool, satVerifier, fun φ => ⟨?_, ?_⟩⟩
+  · intro ⟨σ, hσ⟩
+    refine ⟨Turing.tab σ 0 (maxVar φ + 1), ?_, ?_⟩
+    · show (Turing.tab σ 0 (maxVar φ + 1)).length ≤ (maxVar φ + csize φ + 1) ^ 1
+      have p1 : (maxVar φ + csize φ + 1) ^ 1 = (maxVar φ + csize φ + 1) ^ 0 * (maxVar φ + csize φ + 1) :=
+        Nat.pow_succ_eq _ 0
+      rw [length_tab, p1, Nat.pow_zero_eq, Nat.one_mul]
+      omega
+    · show eval (fun v => Turing.nthB (Turing.tab σ 0 (maxVar φ + 1)) v) φ = true
+      rw [eval_congr φ (τ := σ) (fun v hv => by
+        rw [Turing.nthB_tab, if_pos (by omega), Nat.zero_add])]
+      exact hσ
+  · intro ⟨bs, _, hv⟩
+    exact ⟨fun v => Turing.nthB bs v, hv⟩
+
+end Complexity
+end Leecs

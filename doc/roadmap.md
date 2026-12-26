@@ -39,7 +39,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.6 | M3e 抽取引理：aⁿbⁿ 非正規（pumping lemma 證明） | ✅ |
 | v0.7 | M3f 圖靈機與 LBA：單帶 TM 模擬器、aⁿbⁿcⁿ／ww 判定器、二進位加一、忙碌海狸；**通用圖靈機（UTM）** | ✅ |
 | v0.8 | M3g 可計算性：停機問題不可判定（對角化證明）、λ 演算、Church 1936（λ-可定義、正規形問題不可判定、Church 論題）、μ-遞迴 | ✅ |
-| v0.9 | M3h 複雜度類別 P、NP、coNP、P vs NP；SAT 與 NP-complete：CNF、DPLL（可靠＋完備）、證書驗證器、歸約 3-SAT／團／獨立集／頂點覆蓋／子集和、Cook–Levin 陳述 | ⬜ |
+| v0.9 | M3h 複雜度類別 P、NP、coNP、P vs NP；SAT 與 NP-complete：CNF、DPLL（可靠＋完備）、證書驗證器、歸約 3-SAT／團／獨立集／頂點覆蓋／子集和、Cook–Levin 陳述 | ✅ |
 | v0.10 | M4a 命題（布林）邏輯：語法、真值表語意、Hilbert 系統、自然演繹、Gentzen 相繼式（LK），可靠性與完備性 | ⬜ |
 | v0.11 | M4b 自動證明（命題）：NNF/CNF/Tseitin、resolution＋反證法（可靠＋完備）、DPLL、tableau | ⬜ |
 | v0.12 | M4c 一階邏輯：項、公式、結構與語意、代換、Hilbert／自然演繹／LK、可靠性；Skolem 化、合一（unification）、一階 resolution、Herbrand | ⬜ |
@@ -216,6 +216,16 @@ Gödel 編號 `encode`／`decode`（**`decode_encode`**）、一元位元編碼�
 - **更大的類別**（展示為主）：PSPACE（QBF 求值器）、EXP；時間階層定理的對角化觀念（與停機問題同一手法）。
 
 ### M3h SAT 與 NP-complete（`Leecs.Complexity`）
+
+已完成（v0.9）：
+- `Complexity.SAT`：CNF、`cond`（設定變數）與 **`eval_cond`**（設定即代換）；分裂式求解器（偏好單元子句）
+  **`solve_sound`**、**`solve_complete`**、**`solve_iff`**（決定可滿足性）。
+- `Complexity.NP`：證書驗證器、`InP`／`InNP`／`InCoNP`、**`P_sub_NP`**、**`P_sub_coNP`**、**`sat_in_NP`**，
+  `PvsNP` 只陳述（未解問題）。說明：Lee 尚無成本模型，「多項式時間」以證書長度界表示，時間界列為文件假設。
+- `Complexity.Graph`：**`indep_iff_cover`**、**`card_add_compl`**、**`is_iff_vc`**（IS ≤ VC）、
+  **`clique_iff_is`**（Clique ≤ IS，補圖）；Karp 的 3-SAT ≤ IS 構造 `ofCNF` 以測試驗證；子集和、最大獨立集、
+  最小頂點覆蓋的暴力求解。
+- 待做：SAT → 3-SAT 的證明、3-SAT ≤ IS 的證明、Cook–Levin（目前僅陳述於文件）。
 - CNF、指派、`eval`；暴力求解器與 DPLL（單元傳播、純文字）；**定理**：DPLL 回傳的模型滿足公式（可靠性），回傳 UNSAT 時無模型（完備性）。
 - 驗證器形式的 NP：`Verifier`（多項式大小證書以 list 長度界表示）。
 - 多項式時間歸約（以函式＋正確性定理表示，時間界以步數計數或列入待證）：

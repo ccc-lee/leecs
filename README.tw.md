@@ -23,6 +23,9 @@ lee test         # 執行 tests/
 | `Leecs.Computability.Halting` | Cantor、停機問題、Church 定理 | 對角化論證；TM 停機可半判定 |
 | `Leecs.Computability.Lambda` | 無型別 λ 演算、Church 數 | 數是正規形；Gödel 編號往返；`SUCC` λ-可定義；Ω 發散 |
 | `Leecs.Computability.Mu` | μ-遞迴函數 | `add`、`mul`、`pred` 正確 |
+| `Leecs.Complexity.SAT` | CNF、分裂式 SAT 求解器 | 求解器可靠且完備 |
+| `Leecs.Complexity.NP` | 驗證器、P、NP、coNP | P ⊆ NP、P ⊆ coNP、SAT ∈ NP；P vs NP 只陳述 |
+| `Leecs.Complexity.Graph` | 獨立集、頂點覆蓋、團、Karp 的 3-SAT → IS | IS ↔ VC、團 ↔ 補圖的獨立集 |
 | `Leecs.Grammar.CFG` | 上下文無關文法、推導樹語意 | `S → aSb \| ε` 恰好產生 aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | 無限制文法、喬姆斯基層級、BFS 產生器 | 算出的改寫都是推導步；產生的字都在語言中 |
 | `Leecs.Grammar.Examples` | aⁿbᵐ、aⁿbⁿ、回文、括號、aⁿbⁿcⁿ、a^(2^k) | 短字上文法 = 辨識器（測試） |

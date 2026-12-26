@@ -23,6 +23,9 @@ lee test         # run tests/
 | `Leecs.Computability.Halting` | Cantor, halting, Church's theorem | diagonal arguments; TM halting is semi-decidable |
 | `Leecs.Computability.Lambda` | untyped λ-calculus, Church numerals | numerals are normal; Gödel numbering round trip; `SUCC` λ-definable; Ω diverges |
 | `Leecs.Computability.Mu` | μ-recursive functions | `add`, `mul`, `pred` correct |
+| `Leecs.Complexity.SAT` | CNF, splitting SAT solver | solver sound and complete |
+| `Leecs.Complexity.NP` | verifiers, P, NP, coNP | P ⊆ NP, P ⊆ coNP, SAT ∈ NP; P vs NP stated |
+| `Leecs.Complexity.Graph` | independent set, vertex cover, clique, Karp's 3-SAT → IS | IS ↔ VC, Clique ↔ IS of the complement |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

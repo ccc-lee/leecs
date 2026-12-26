@@ -20,3 +20,6 @@ import Leecs.Turing.Universal
 import Leecs.Computability.Halting
 import Leecs.Computability.Lambda
 import Leecs.Computability.Mu
+import Leecs.Complexity.SAT
+import Leecs.Complexity.NP
+import Leecs.Complexity.Graph

@@ -58,3 +58,4 @@ import Leecs.Compiler.HoareTotal
 import Leecs.Algo.NumTheory
 import Leecs.Algo.StringMatch
 import Leecs.Algo.Dijkstra
+import Leecs.Algo.Fermat

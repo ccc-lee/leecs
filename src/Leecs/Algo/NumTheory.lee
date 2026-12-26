@@ -8,7 +8,7 @@
 - `inverse`: a modular inverse from the Bézout coefficients.
 
 The test runs RSA with small primes (key generation, encryption, decryption);
-the RSA correctness theorem (Fermat/Euler) is not proved. -/
+RSA correctness is proved in `Algo.Fermat`. -/
 import Std.Arith
 import Std.Nat
 import Std.Int

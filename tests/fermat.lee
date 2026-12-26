@@ -1,0 +1,24 @@
+-- Fermat's little theorem and RSA correctness: numeric instances of the proved statements.
+import Leecs.Algo.Fermat
+
+open Leecs Leecs.Fermat Leecs.NumTheory
+
+def row (n : Nat) : List Nat := (List.range (n + 1)).map (choose n)
+
+def primes : List Nat := [2, 3, 5, 7, 11, 13]
+
+def lines : List String :=
+  [s!"C(7, k): {row 7}",
+   s!"a^p mod p = a mod p for p in {primes}, a < 50: {primes.all (fun p => (List.range 50).all (fun a => powMod a p p == a % p))}",
+   s!"a^(1 + 3·(13-1)) mod 13 for a < 13: {(List.range 13).map (fun a => powMod a (1 + 3 * 12) 13)}",
+   s!"RSA p = 61, q = 53, e = 17, d = 2753: e·d = {17 * 2753} = 1 + 15·3120: {17 * 2753 == 1 + 15 * 3120}",
+   s!"decrypt (encrypt m) = m for m = 0, 1000, 3232: {[0, 1000, 3232].map (fun m => powMod (powMod m 17 3233) 2753 3233)}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: C(7, k): [1, 7, 21, 35, 35, 21, 7, 1]
+-- expect: a^p mod p = a mod p for p in [2, 3, 5, 7, 11, 13], a < 50: true
+-- expect: a^(1 + 3·(13-1)) mod 13 for a < 13: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+-- expect: RSA p = 61, q = 53, e = 17, d = 2753: e·d = 46801 = 1 + 15·3120: true
+-- expect: decrypt (encrypt m) = m for m = 0, 1000, 3232: [0, 1000, 3232]

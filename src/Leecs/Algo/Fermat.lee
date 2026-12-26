@@ -1,0 +1,210 @@
+/-! # Fermat's little theorem and RSA
+
+- `binomial`: `(a + 1) ^ n = Σ_{k ≤ n} C(n, k) · a ^ k`;
+- `absorb`: `(k + 1) · C(n + 1, k + 1) = (n + 1) · C(n, k)`, so a prime `p`
+  divides `C(p, k)` for `0 < k < p` (`prime_dvd_choose`);
+- **`fermat`**: `a ^ p ≡ a (mod p)` for every prime `p`;
+- `fermat_pow`: `a ^ (1 + k·(p - 1)) ≡ a (mod p)`;
+- `crt_eq`: equal residues modulo two distinct primes give equal residues
+  modulo their product;
+- **`rsa_correct`**: with `n = p·q` and `e·d = 1 + k·(p - 1)·(q - 1)`,
+  decrypting the encryption of any `m < n` (with `NumTheory.powMod`) gives `m`. -/
+import Std.Arith
+import Std.Nat
+import Std.Gcd
+import Leecs.Algo.NumTheory
+
+namespace Leecs
+namespace Fermat
+
+open Leecs.NumTheory (mul_mod pow_mod mod_mod powMod powMod_spec)
+
+def choose : Nat → Nat → Nat
+  | _, 0 => 1
+  | 0, _ + 1 => 0
+  | n + 1, k + 1 => choose n k + choose n (k + 1)
+
+theorem choose_zero (n : Nat) : choose n 0 = 1 unfolding choose := by cases n <;> rfl
+theorem choose_zero_succ (k : Nat) : choose 0 (k + 1) = 0 unfolding choose := rfl
+theorem choose_succ (n k : Nat) : choose (n + 1) (k + 1) = choose n k + choose n (k + 1) unfolding choose := rfl
+
+theorem choose_gt : (n k : Nat) → n < k → choose n k = 0
+  | n, 0, h => by omega
+  | 0, k + 1, _ => choose_zero_succ k
+  | n + 1, k + 1, h => by
+    rw [choose_succ, choose_gt n k (by omega), choose_gt n (k + 1) (by omega), Nat.add_zero]
+
+theorem choose_self : (n : Nat) → choose n n = 1
+  | 0 => choose_zero 0
+  | n + 1 => by rw [choose_succ, choose_self n, choose_gt n (n + 1) (by omega), Nat.add_zero]
+
+theorem choose_one : (n : Nat) → choose n 1 = n
+  | 0 => choose_zero_succ 0
+  | n + 1 => by rw [choose_succ, choose_zero, choose_one n]; omega
+
+/-! ## The binomial theorem -/
+
+/-- `S n a m = Σ_{k < m} C(n, k) · a ^ k`. -/
+def S (n a : Nat) : Nat → Nat
+  | 0 => 0
+  | m + 1 => S n a m + choose n m * a ^ m
+
+theorem S_zero (n a : Nat) : S n a 0 = 0 := by rw [S]
+theorem S_succ (n a m : Nat) : S n a (m + 1) = S n a m + choose n m * a ^ m := by rw [S]
+
+theorem S_pascal_step (n a m : Nat) (ih : S (n + 1) a (m + 1) = S n a (m + 1) + a * S n a m) :
+    S (n + 1) a (m + 1 + 1) = S n a (m + 1 + 1) + a * S n a (m + 1) := by
+  rw [S_succ (n + 1) a (m + 1), ih, S_succ n a (m + 1), S_succ n a m, choose_succ, Nat.pow_succ_eq]
+  ring
+
+theorem S_pascal (n a : Nat) : (m : Nat) → S (n + 1) a (m + 1) = S n a (m + 1) + a * S n a m
+  | 0 => by rw [S_succ, S_succ, S_zero, S_zero, choose_zero, choose_zero]; ring
+  | m + 1 => S_pascal_step n a m (S_pascal n a m)
+
+theorem binomial (a : Nat) : (n : Nat) → (a + 1) ^ n = S n a (n + 1)
+  | 0 => by rw [Nat.pow_zero_eq, S_succ, S_zero, choose_zero, Nat.pow_zero_eq]; ring
+  | n + 1 => by
+    rw [S_pascal, S_succ n a (n + 1), choose_gt n (n + 1) (by omega), Nat.pow_succ_eq, binomial a n]
+    ring
+
+/-! ## Primes divide the inner binomial coefficients -/
+
+theorem alg (j n A B c0 c1 : Nat) (e1 : (j + 1) * A = (n + 1) * c0) (e2 : (j + 1 + 1) * B = (n + 1) * c1)
+    (pas : A = c0 + c1) : (j + 1 + 1) * (A + B) = (n + 1 + 1) * A := by
+  have h : (j + 1 + 1) * (A + B) = (j + 1) * A + A + (j + 1 + 1) * B := by ring
+  rw [h, e1, e2, pas]
+  ring
+
+theorem absorb : (n k : Nat) → (k + 1) * choose (n + 1) (k + 1) = (n + 1) * choose n k
+  | 0, 0 => by rw [choose_succ, choose_zero, choose_zero_succ]; ring
+  | 0, k + 1 => by rw [choose_succ, choose_zero_succ, choose_zero_succ]; ring
+  | n + 1, 0 => by rw [choose_one, choose_zero]; ring
+  | n + 1, j + 1 => by
+    rw [choose_succ (n + 1) (j + 1)]
+    exact alg j n _ _ _ _ (absorb n j) (absorb n (j + 1)) (choose_succ n j)
+
+abbrev Prime (p : Nat) : Prop := 2 ≤ p ∧ ∀ d, Nat.dvd d p → d = 1 ∨ d = p
+
+theorem coprime_lt (p k : Nat) (hp : Prime p) (h0 : 0 < k) (hk : k < p) : Nat.gcd k p = 1 := by
+  cases hp.2 _ (Nat.gcd_dvd_right k p) with
+  | inl e => exact e
+  | inr e =>
+    have := Nat.le_of_dvd h0 (Nat.gcd_dvd_left k p)
+    omega
+
+theorem prime_dvd_choose (p k : Nat) (hp : Prime p) (h0 : 0 < k) (hk : k < p) : Nat.dvd p (choose p k) := by
+  have hd : Nat.dvd p (k * choose p k) := by
+    obtain ⟨m, hm⟩ : ∃ m, p = m + 1 := ⟨p - 1, by omega⟩
+    obtain ⟨j, hj⟩ : ∃ j, k = j + 1 := ⟨k - 1, by omega⟩
+    rw [hm, hj, absorb m j]
+    exact Nat.dvd_mul_right _ _
+  exact Nat.dvd_of_dvd_mul_coprime (coprime_lt p k hp h0 hk) hd
+
+/-! ## Fermat -/
+
+theorem add_mul_mod (x p y : Nat) (hp : 1 ≤ p) : (x + p * y) % p = x % p := by
+  rw [Nat.add_comm]; exact Nat.mod_add_mul_left x y p hp
+
+theorem inner (p a : Nat) (hp : Prime p) : (m : Nat) → m + 1 ≤ p → S p a (m + 1) % p = 1 % p
+  | 0, _ => by rw [S_succ, S_zero, choose_zero, Nat.pow_zero_eq, Nat.zero_add, Nat.one_mul]
+  | m + 1, h => by
+    rw [S_succ]
+    have d := prime_dvd_choose p (m + 1) hp (by omega) (by omega)
+    obtain ⟨q, hq⟩ : ∃ q, choose p (m + 1) = p * q := by unfold Nat.dvd at d; exact d
+    rw [hq, Nat.mul_assoc, add_mul_mod _ p _ (by omega)]
+    exact inner p a hp m (by omega)
+
+/-- **Fermat's little theorem.** -/
+theorem fermat (p : Nat) (hp : Prime p) : (a : Nat) → a ^ p % p = a % p
+  | 0 => by
+    have h2 := hp.1
+    obtain ⟨m, hm⟩ : ∃ m, p = m + 1 := ⟨p - 1, by omega⟩
+    rw [hm, Nat.pow_succ_eq, Nat.mul_zero]
+  | a + 1 => by
+    have h2 := hp.1
+    have hp1 : 1 ≤ p := by omega
+    obtain ⟨m, hm⟩ : ∃ m, p = m + 1 := ⟨p - 1, by omega⟩
+    rw [binomial]
+    have hS : S p a (p + 1) = S p a (m + 1) + a ^ p := by
+      rw [S_succ, choose_self, Nat.one_mul, hm]
+    rw [hS, ← Nat.mod_add_mod (S p a (m + 1)) (a ^ p) p hp1, inner p a hp m (by omega),
+      Nat.mod_add_mod 1 (a ^ p) p hp1, Nat.add_comm 1 (a ^ p), ← Nat.mod_add_mod (a ^ p) 1 p hp1,
+      fermat p hp a, Nat.mod_add_mod a 1 p hp1]
+
+theorem fermat_pow (p : Nat) (hp : Prime p) (a : Nat) : (k : Nat) → a ^ (1 + k * (p - 1)) % p = a % p
+  | 0 => by rw [Nat.zero_mul, Nat.add_zero, Nat.pow_succ_eq, Nat.pow_zero_eq, Nat.one_mul]
+  | k + 1 => by
+    have h2 := hp.1
+    have hp1 : 1 ≤ p := by omega
+    have e : 1 + (k + 1) * (p - 1) = k * (p - 1) + p := by rw [Nat.succ_mul]; omega
+    rw [e, Nat.pow_add, mul_mod _ _ p hp1, fermat p hp a, ← mul_mod _ _ p hp1, ← Nat.pow_succ_eq]
+    have e2 : k * (p - 1) + 1 = 1 + k * (p - 1) := by omega
+    rw [e2]
+    exact fermat_pow p hp a k
+
+/-! ## Chinese remainders for two primes, and RSA -/
+
+theorem dvd_sub_of_mod (p x y : Nat) (hp : 1 ≤ p) (hxy : y ≤ x) (h : x % p = y % p) : Nat.dvd p (x - y) unfolding Nat.dvd := by
+  have dx := Nat.div_add_mod x p
+  have dy := Nat.div_add_mod y p
+  refine ⟨x / p - y / p, ?_⟩
+  rw [Nat.mul_sub]
+  omega
+
+theorem crt_eq (p q x y : Nat) (hp : Prime p) (hq : Prime q) (hne : ¬ p = q)
+    (h1 : x % p = y % p) (h2 : x % q = y % q) : x % (p * q) = y % (p * q) unfolding Nat.dvd := by
+  have hp2 := hp.1
+  have hq2 := hq.1
+  have hp1 : 1 ≤ p := by omega
+  have hq1 : 1 ≤ q := by omega
+  have hn : 1 ≤ p * q := Nat.mul_pos hp1 hq1
+  have hpq : Nat.gcd p q = 1 := by
+    cases hq.2 _ (Nat.gcd_dvd_right p q) with
+    | inl e => exact e
+    | inr e =>
+      cases hp.2 _ (Nat.gcd_dvd_left p q) with
+      | inl e2 => rw [e2] at e; omega
+      | inr e2 => rw [e2] at e; exact (hne e).elim
+  have mp : (p * q) % p = 0 := Nat.mul_mod_self q p hp1
+  have mq : (p * q) % q = 0 := by rw [Nat.mul_comm]; exact Nat.mul_mod_self p q hq1
+  -- reduce to residues below p·q
+  have rx := Nat.mod_lt x (p * q) hn
+  have ry := Nat.mod_lt y (p * q) hn
+  have ex1 : x % (p * q) % p = y % (p * q) % p := by
+    rw [Nat.mod_mod_of_dvd x _ p hp1 mp, Nat.mod_mod_of_dvd y _ p hp1 mp]; exact h1
+  have ex2 : x % (p * q) % q = y % (p * q) % q := by
+    rw [Nat.mod_mod_of_dvd x _ q hq1 mq, Nat.mod_mod_of_dvd y _ q hq1 mq]; exact h2
+  have key : ∀ u v, v ≤ u → u < p * q → u % p = v % p → u % q = v % q → u = v := by
+    intro u v hvu hu e1 e2
+    have d1 := dvd_sub_of_mod p u v hp1 hvu e1
+    obtain ⟨c, hc⟩ := d1
+    have d2 := dvd_sub_of_mod q u v hq1 hvu e2
+    rw [hc] at d2
+    obtain ⟨c', hc'⟩ := Nat.dvd_of_dvd_mul_coprime hpq d2
+    have : u - v = p * q * c' := by rw [hc, hc', Nat.mul_assoc]
+    cases c' with
+    | zero => rw [Nat.mul_zero] at this; omega
+    | succ c'' =>
+      have : p * q ≤ p * q * (c'' + 1) := by rw [Nat.mul_succ]; omega
+      omega
+  by_cases c : y % (p * q) ≤ x % (p * q)
+  · exact key _ _ c rx ex1 ex2
+  · exact (key _ _ (by omega) ry ex1.symm ex2.symm).symm
+
+/-- **RSA is correct**: decryption inverts encryption for every message `m < p·q`. -/
+theorem rsa_correct (p q e d k m : Nat) (hp : Prime p) (hq : Prime q) (hne : ¬ p = q)
+    (hed : e * d = 1 + k * ((p - 1) * (q - 1))) (hm : m < p * q) :
+    powMod (powMod m e (p * q)) d (p * q) = m := by
+  have hn : 1 ≤ p * q := by omega
+  rw [powMod_spec _ _ _ hn, powMod_spec _ _ _ hn, pow_mod _ _ hn, ← Nat.pow_mul, hed]
+  have r1 : m ^ (1 + k * ((p - 1) * (q - 1))) % p = m % p := by
+    have e1 : k * ((p - 1) * (q - 1)) = (k * (q - 1)) * (p - 1) := by ring
+    rw [e1]; exact fermat_pow p hp m _
+  have r2 : m ^ (1 + k * ((p - 1) * (q - 1))) % q = m % q := by
+    have e1 : k * ((p - 1) * (q - 1)) = (k * (p - 1)) * (q - 1) := by ring
+    rw [e1]; exact fermat_pow q hq m _
+  rw [crt_eq p q _ m hp hq hne r1 r2]
+  exact Nat.mod_eq_of_lt _ _ hm
+
+end Fermat
+end Leecs

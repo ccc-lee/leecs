@@ -60,6 +60,7 @@ lee test         # 執行 tests/
 | `Leecs.Algo.NumTheory` | 數論 | 快速模冪、擴展歐幾里得（Bézout）、模反元素；RSA 範例 |
 | `Leecs.Algo.StringMatch` | 字串比對 | 樸素法證明；KMP 窮舉對照 |
 | `Leecs.Algo.Dijkstra` | Dijkstra | 回報距離皆有路徑達成；與 Bellman–Ford 對照 |
+| `Leecs.Algo.Fermat` | 費馬小定理、中國剩餘、RSA 正確性 |
 | `Leecs.Grammar.CFG` | 上下文無關文法、推導樹語意 | `S → aSb \| ε` 恰好產生 aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | 無限制文法、喬姆斯基層級、BFS 產生器 | 算出的改寫都是推導步；產生的字都在語言中 |
 | `Leecs.Grammar.Examples` | aⁿbᵐ、aⁿbⁿ、回文、括號、aⁿbⁿcⁿ、a^(2^k) | 短字上文法 = 辨識器（測試） |

@@ -398,8 +398,8 @@ LTL 與公平性留作待做。
 
 已完成（v0.18）：`Algo.GraphSearch`：BFS 層 **`layer_spec`**（第 k 層 ⟺ 至多 k 條邊可達）、最短距離 **`dist_spec`**、
 可達集合 **`explore_spec`**（以「封閉集合」判停，**`closed_complete`**）；`Algo.BellmanFord`：以表格記憶化的鬆弛，
-**`bf_sound`**、**`bf_complete`**（k 輪後的值 = 至多 k 條邊的最輕路徑）。DFS、最小生成樹、動態規劃（LCS、背包）
-留作待做。
+**`bf_sound`**、**`bf_complete`**（k 輪後的值 = 至多 k 條邊的最輕路徑）。動態規劃（LCS、背包）在 v0.23 完成；
+DFS、最小生成樹、Dijkstra 留作待做。
 
 
 已完成（v0.17）：`Algo.Heap`：skew heap，**`meld_perm`**、**`meld_heap`**、**`root_min`**、heapsort
@@ -416,6 +416,16 @@ LTL 與公平性留作待做。
 - 二分搜尋：在已排序陣列上找到 ↔ 元素存在。
 - 圖：BFS（最短邊數）、DFS（可達性完備且健全）、Dijkstra、Kruskal/Prim（以 M1 的 Union-Find 與 Heap）。
 - 動態規劃：費氏數、LCS、背包；**定理**：記憶化版本等於遞迴定義。
+
+## 尚未做的主題（截至 v0.30）
+
+以下主題有價值，但證明量大或已由其他函式庫涵蓋，暫不實作：
+- 演算法：DFS／拓撲排序、Dijkstra、Kruskal／Prim 的最優性（交換論證）、KMP 字串比對。
+- 邏輯：一階 resolution、Skolem 化、Herbrand 定理；HOL 本身；STLC／System F 的強正規化與 System F 的保持性。
+- 可計算性：μ-遞迴 ＝ 圖靈機（Ct `MuEqTuring`）；s-m-n 與遞迴定理對圖靈機的構造（v0.21 以公理化系統代替）。
+- 驗證：LTL 與公平性、Büchi 自動機；Hoare 全正確性。
+- 數論與密碼（gcd、模冪、RSA）：Std 的 `Gcd`/`Dvd` 與 leemath 已涵蓋數學部分。
+- ZFC：冪集、分離、正則、替換、選擇在 HF 中以句子形式成立。
 
 ## 慣例
 - 模組在 `src/Leecs/`，命名空間 `Leecs.X`；`src/Leecs.lee` 匯入全部。

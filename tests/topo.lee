@@ -1,0 +1,23 @@
+-- Topological sort: a course prerequisite graph, and a graph with a cycle.
+import Leecs.Algo.Topo
+
+open Leecs Leecs.Topo
+
+/-- 0 intro, 1 discrete math, 2 data structures, 3 algorithms, 4 automata, 5 compilers. -/
+def courses : Edges := [(0, 2), (1, 2), (2, 3), (1, 4), (4, 5), (3, 5)]
+def cyc : Edges := [(0, 1), (1, 2), (2, 1), (2, 3)]
+
+def showO (o : Option (List Nat)) : String :=
+  match o with
+  | some l => s!"{l}"
+  | none => "cycle"
+
+def lines : List String :=
+  [s!"courses: {showO (topo courses [5, 4, 3, 2, 1, 0])}",
+   s!"with cycle 1 → 2 → 1: {showO (topo cyc [0, 1, 2, 3])}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: courses: [1, 4, 0, 2, 3, 5]
+-- expect: with cycle 1 → 2 → 1: cycle

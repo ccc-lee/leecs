@@ -61,6 +61,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.28 | Hoare 邏輯的相對完備性：最弱前置條件 `wp` 可推導，`der_iff_valid` | ✅ |
 | v0.29 | IMP 編譯到含跳躍的機器：條件碼短路、`compile_correct`（含 while）與 `machine_correct` | ✅ |
 | v0.30 | 型別推論：λ 項的限制式產生＋一階合一，`gen_sound`、`infer_sound` | ✅ |
+| v0.31 | 拓撲排序（Kahn）：輸出無逆向邊、每個頂點恰一次；失敗即有環的證據 | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -417,10 +418,15 @@ DFS、最小生成樹、Dijkstra 留作待做。
 - 圖：BFS（最短邊數）、DFS（可達性完備且健全）、Dijkstra、Kruskal/Prim（以 M1 的 Union-Find 與 Heap）。
 - 動態規劃：費氏數、LCS、背包；**定理**：記憶化版本等於遞迴定義。
 
+## 拓撲排序（v0.31 已完成）
+
+`Algo.Topo`：Kahn 演算法（反覆輸出在剩餘頂點中沒有前驅的頂點）。**`topo_ordered`**（輸出中沒有邊指向前面）、
+**`topo_distinct`**、**`topo_mem`**（每個頂點恰出現一次）、**`topo_none`**（失敗時給出非空集合，其中每個頂點都在集合內有前驅，即有環）。
+
 ## 尚未做的主題（截至 v0.30）
 
 以下主題有價值，但證明量大或已由其他函式庫涵蓋，暫不實作：
-- 演算法：DFS／拓撲排序、Dijkstra、Kruskal／Prim 的最優性（交換論證）、KMP 字串比對。
+- 演算法：DFS、Dijkstra、Kruskal／Prim 的最優性（交換論證）、KMP 字串比對。
 - 邏輯：一階 resolution、Skolem 化、Herbrand 定理；HOL 本身；STLC／System F 的強正規化與 System F 的保持性。
 - 可計算性：μ-遞迴 ＝ 圖靈機（Ct `MuEqTuring`）；s-m-n 與遞迴定理對圖靈機的構造（v0.21 以公理化系統代替）。
 - 驗證：LTL 與公平性、Büchi 自動機；Hoare 全正確性。

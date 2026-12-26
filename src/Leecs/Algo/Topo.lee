@@ -1,0 +1,239 @@
+/-! # Topological sorting
+
+Kahn's algorithm: repeatedly output a vertex with no predecessor among the
+vertices still left. Edges are pairs `(u, v)` (`u` must come before `v`).
+- **`topo_ordered`**: in the output no edge points backwards;
+- **`topo_mem`**, **`topo_distinct`**: the output lists every vertex exactly once;
+- **`topo_none`**: if it fails, there is a nonempty set of vertices each of
+  which has a predecessor inside the set (following predecessors inside this
+  finite set must repeat a vertex: the graph has a cycle). -/
+import Std.Arith
+import Std.List
+
+namespace Leecs
+namespace Topo
+
+abbrev Edges := List (Nat × Nat)
+
+def hasEdge : Edges → Nat → Nat → Bool
+  | [], _, _ => false
+  | e :: E, a, b => if e.1 = a ∧ e.2 = b then true else hasEdge E a b
+
+abbrev Edge (E : Edges) (a b : Nat) : Prop := hasEdge E a b = true
+
+/-- Some vertex of `S` has an edge into `x`. -/
+def predIn (E : Edges) : List Nat → Nat → Bool
+  | [], _ => false
+  | y :: S, x => if hasEdge E y x = true then true else predIn E S x
+
+theorem predIn_true (E : Edges) : (S : List Nat) → (x : Nat) → predIn E S x = true → ∃ y, y ∈ S ∧ Edge E y x
+  | [], x, h => by rw [predIn] at h; cases h
+  | y :: S, x, h => by
+    rw [predIn] at h
+    by_cases e : hasEdge E y x = true
+    · exact ⟨y, List.mem_cons_self y S, e⟩
+    · rw [if_neg e] at h
+      obtain ⟨z, m, hz⟩ := predIn_true E S x h
+      exact ⟨z, List.mem_cons_of_mem y m, hz⟩
+
+theorem predIn_false (E : Edges) : (S : List Nat) → (x : Nat) → predIn E S x = false → ∀ y, y ∈ S → ¬ Edge E y x
+  | [], x, _ => fun y m => by cases m
+  | y :: S, x, h => by
+    rw [predIn] at h
+    by_cases e : hasEdge E y x = true
+    · rw [if_pos e] at h; cases h
+    · rw [if_neg e] at h
+      intro z m
+      cases List.mem_cons.mp m with
+      | inl ez => rw [ez]; exact e
+      | inr mz => exact predIn_false E S x h z mz
+
+/-- First vertex of `R` without a predecessor in `S`. -/
+def pick (E : Edges) (S : List Nat) : List Nat → Option Nat
+  | [] => none
+  | x :: R => if predIn E S x = true then pick E S R else some x
+
+theorem bool_ff (b : Bool) (h : ¬ b = true) : b = false := by
+  cases b
+  · rfl
+  · exact (h rfl).elim
+
+theorem pick_some (E : Edges) (S : List Nat) : (R : List Nat) → (x : Nat) → pick E S R = some x →
+    x ∈ R ∧ ∀ y, y ∈ S → ¬ Edge E y x
+  | [], x, h => by rw [pick] at h; cases h
+  | z :: R, x, h => by
+    rw [pick] at h
+    by_cases e : predIn E S z = true
+    · rw [if_pos e] at h
+      obtain ⟨m, k⟩ := pick_some E S R x h
+      exact ⟨List.mem_cons_of_mem z m, k⟩
+    · rw [if_neg e] at h
+      cases h
+      exact ⟨List.mem_cons_self _ _, predIn_false E S _ (bool_ff _ e)⟩
+
+theorem pick_none (E : Edges) (S : List Nat) : (R : List Nat) → pick E S R = none → ∀ x, x ∈ R → ∃ y, y ∈ S ∧ Edge E y x
+  | [], _ => fun x m => by cases m
+  | z :: R, h => by
+    rw [pick] at h
+    by_cases e : predIn E S z = true
+    · rw [if_pos e] at h
+      intro x m
+      cases List.mem_cons.mp m with
+      | inl ex => rw [ex]; exact predIn_true E S z e
+      | inr mx => exact pick_none E S R h x mx
+    · rw [if_neg e] at h; cases h
+
+/-! ## Removing a vertex -/
+
+def rm (x : Nat) : List Nat → List Nat
+  | [] => []
+  | y :: l => if y = x then rm x l else y :: rm x l
+
+theorem mem_rm (x z : Nat) : (l : List Nat) → (z ∈ rm x l ↔ z ∈ l ∧ z ≠ x)
+  | [] => by rw [rm]; exact ⟨fun m => by cases m, fun h => by cases h.1⟩
+  | y :: l => by
+    rw [rm]
+    have ih := mem_rm x z l
+    by_cases e : y = x
+    · rw [if_pos e]
+      constructor
+      · intro m; exact ⟨List.mem_cons_of_mem y (ih.mp m).1, (ih.mp m).2⟩
+      · intro ⟨m, ne⟩
+        cases List.mem_cons.mp m with
+        | inl ez => rw [ez, e] at ne; exact (ne rfl).elim
+        | inr mz => exact ih.mpr ⟨mz, ne⟩
+    · rw [if_neg e]
+      constructor
+      · intro m
+        cases List.mem_cons.mp m with
+        | inl ez => rw [ez]; exact ⟨List.mem_cons_self y l, e⟩
+        | inr mz => exact ⟨List.mem_cons_of_mem y (ih.mp mz).1, (ih.mp mz).2⟩
+      · intro ⟨m, ne⟩
+        cases List.mem_cons.mp m with
+        | inl ez => rw [ez]; exact List.mem_cons_self y _
+        | inr mz => exact List.mem_cons_of_mem y (ih.mpr ⟨mz, ne⟩)
+
+theorem len_rm_le (x : Nat) : (l : List Nat) → (rm x l).length ≤ l.length
+  | [] => by rw [rm]; exact Nat.le_refl _
+  | y :: l => by
+    rw [rm]
+    have := len_rm_le x l
+    by_cases e : y = x
+    · rw [if_pos e, List.length_cons]; omega
+    · rw [if_neg e, List.length_cons, List.length_cons]; omega
+
+theorem len_rm_lt (x : Nat) : (l : List Nat) → x ∈ l → (rm x l).length < l.length
+  | [], m => by cases m
+  | y :: l, m => by
+    rw [rm]
+    by_cases e : y = x
+    · rw [if_pos e, List.length_cons]; have := len_rm_le x l; omega
+    · rw [if_neg e, List.length_cons, List.length_cons]
+      cases List.mem_cons.mp m with
+      | inl ex => exact (e ex.symm).elim
+      | inr mx => have := len_rm_lt x l mx; omega
+
+/-! ## The algorithm -/
+
+def consO (x : Nat) : Option (List Nat) → Option (List Nat)
+  | some l => some (x :: l)
+  | none => none
+
+def stepT (E : Edges) (R : List Nat) (k : List Nat → Option (List Nat)) : Option Nat → Option (List Nat)
+  | some x => consO x (k (rm x R))
+  | none => none
+
+def topoAux (E : Edges) : Nat → List Nat → Option (List Nat)
+  | _, [] => some []
+  | 0, _ :: _ => none
+  | n + 1, x :: R => stepT E (x :: R) (topoAux E n) (pick E (x :: R) (x :: R))
+
+/-- **Topological sort** of the vertices `V`. -/
+def topo (E : Edges) (V : List Nat) : Option (List Nat) := topoAux E V.length V
+
+/-- No edge goes from a later vertex back to an earlier one. -/
+def Ordered (E : Edges) : List Nat → Prop
+  | [] => True
+  | x :: L => (∀ y, y ∈ L → ¬ Edge E y x) ∧ Ordered E L
+
+def Distinct : List Nat → Prop
+  | [] => True
+  | x :: L => x ∉ L ∧ Distinct L
+
+theorem topoAux_nil (E : Edges) (n : Nat) : topoAux E n [] = some [] unfolding topoAux := by cases n <;> rfl
+theorem topoAux_succ (E : Edges) (n x : Nat) (R : List Nat) :
+    topoAux E (n + 1) (x :: R) = stepT E (x :: R) (topoAux E n) (pick E (x :: R) (x :: R)) unfolding topoAux := rfl
+
+/-- Everything proved about a successful run. -/
+abbrev Good (E : Edges) (R L : List Nat) : Prop := Ordered E L ∧ Distinct L ∧ ∀ z, z ∈ L ↔ z ∈ R
+
+theorem topoAux_good (E : Edges) : (n : Nat) → (R L : List Nat) → topoAux E n R = some L → Good E R L
+  | n, [], L, h => by
+    rw [topoAux_nil] at h; cases h
+    refine ⟨by rw [Ordered]; trivial, by rw [Distinct]; trivial, fun z => Iff.rfl⟩
+  | 0, x :: R, L, h => by rw [topoAux] at h; cases h
+  | n + 1, x :: R, L, h => by
+    rw [topoAux_succ] at h
+    cases ep : pick E (x :: R) (x :: R) with
+    | none => rw [ep, stepT] at h; cases h
+    | some v =>
+      rw [ep, stepT] at h
+      obtain ⟨mv, nop⟩ := pick_some E _ _ v ep
+      cases er : topoAux E n (rm v (x :: R)) with
+      | none => rw [er, consO] at h; cases h
+      | some L' =>
+        rw [er, consO] at h
+        cases h
+        obtain ⟨o, d, m⟩ := topoAux_good E n _ L' er
+        refine ⟨?_, ?_, ?_⟩
+        · rw [Ordered]
+          exact ⟨fun y my => nop y ((mem_rm v y _).mp ((m y).mp my)).1, o⟩
+        · rw [Distinct]
+          exact ⟨fun mv' => ((mem_rm v v _).mp ((m v).mp mv')).2 rfl, d⟩
+        · intro z
+          constructor
+          · intro mz
+            cases List.mem_cons.mp mz with
+            | inl e => rw [e]; exact mv
+            | inr k => exact ((mem_rm v z _).mp ((m z).mp k)).1
+          · intro mz
+            by_cases e : z = v
+            · rw [e]; exact List.mem_cons_self v L'
+            · exact List.mem_cons_of_mem v ((m z).mpr ((mem_rm v z _).mpr ⟨mz, e⟩))
+
+theorem topo_good (E : Edges) (V L : List Nat) (h : topo E V = some L) : Good E V L unfolding topo :=
+  topoAux_good E V.length V L h
+
+theorem topo_ordered (E : Edges) (V L : List Nat) (h : topo E V = some L) : Ordered E L := (topo_good E V L h).1
+theorem topo_distinct (E : Edges) (V L : List Nat) (h : topo E V = some L) : Distinct L := (topo_good E V L h).2.1
+theorem topo_mem (E : Edges) (V L : List Nat) (h : topo E V = some L) (z : Nat) : z ∈ L ↔ z ∈ V :=
+  (topo_good E V L h).2.2 z
+
+/-- A cycle witness: a nonempty set of vertices each with a predecessor inside it. -/
+abbrev Stuck (E : Edges) (V : List Nat) : Prop :=
+  ∃ S : List Nat, S ≠ [] ∧ (∀ x, x ∈ S → x ∈ V) ∧ ∀ x, x ∈ S → ∃ y, y ∈ S ∧ Edge E y x
+
+theorem topoAux_none (E : Edges) : (n : Nat) → (R : List Nat) → R.length ≤ n → topoAux E n R = none → Stuck E R
+  | n, [], _, h => by rw [topoAux_nil] at h; cases h
+  | 0, x :: R, hl, _ => by rw [List.length_cons] at hl; omega
+  | n + 1, x :: R, hl, h => by
+    rw [topoAux_succ] at h
+    cases ep : pick E (x :: R) (x :: R) with
+    | none =>
+      exact ⟨x :: R, fun e => by cases e, fun z m => m, pick_none E _ _ ep⟩
+    | some v =>
+      rw [ep, stepT] at h
+      obtain ⟨mv, _⟩ := pick_some E _ _ v ep
+      cases er : topoAux E n (rm v (x :: R)) with
+      | some L' => rw [er, consO] at h; cases h
+      | none =>
+        have hl' : (rm v (x :: R)).length ≤ n := by have := len_rm_lt v (x :: R) mv; omega
+        obtain ⟨S, ne, sub, cyc⟩ := topoAux_none E n _ hl' er
+        exact ⟨S, ne, fun z m => ((mem_rm v z _).mp (sub z m)).1, cyc⟩
+
+/-- **Failure means a cycle.** -/
+theorem topo_none (E : Edges) (V : List Nat) (h : topo E V = none) : Stuck E V unfolding topo :=
+  topoAux_none E V.length V (Nat.le_refl _) h
+
+end Topo
+end Leecs

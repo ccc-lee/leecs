@@ -345,7 +345,7 @@ Ackermann 編碼的 HF 模型（`x ∈ y` ⟺ `y` 的第 `x` 位元為 1）：**
 
 ## 驗證過的編譯器（v0.26 已完成）
 
-`Compiler.Stack`：運算式（數、變數、加減乘、`let`）、求值器 `eval`、堆疊機（`push`/`load`/算術/`bind`/`unbind`）、
+`Compiler.StackVM`：運算式（數、變數、加減乘、`let`）、求值器 `eval`、堆疊機（`push`/`load`/算術/`bind`/`unbind`）、
 編譯器 `compile`。**`compile_correct`**（編譯碼接任意後續碼＝推入值再執行後續碼，儲存不變）、`run_compile`；
 常數折疊 `fold`（含 `0+e`、`e*1`、`e-0` 等律）與 **`fold_correct`**、`run_compile_fold`。
 待做：含 `while` 的 IMP 編譯到含跳躍的機器。

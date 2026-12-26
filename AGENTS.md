@@ -63,3 +63,5 @@ before writing `.lee` files: Lee looks like Lean 4 but is not Lean. Never edit t
 - `omega` does not see through an `abbrev` Prop (`Same u x y`): `show` the unfolded statement first.
 - A proof by recursion on a tree that needs the same tree at another level (the parenthesized case) must prove that level inside the arm as a `have` from the IHs of the children, not by recursion.
 - A closure `fun s => … g x s …` re-evaluates `g x` on every call: pass the computed table as an argument of a helper (`negS K (sat K a)`) so the VM evaluates it once; state the unfolded equation as a lemma with `unfolding … := rfl`.
+- A new namespace must not reuse a module's name (`Leecs.Stack` exists): `push` then resolved to the old one. Check `lee check` on the main file, not only the new file, before committing.
+- `Option`/`Nat` patterns in a def by arms (`some 0`, `none, none`): `show` may not reduce the `none` arms; add `unfolding f` to the theorem or state `f_nn … unfolding f := rfl`.

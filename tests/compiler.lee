@@ -1,7 +1,7 @@
 -- Verified compiler: expressions to a stack machine, with constant folding.
-import Leecs.Compiler.Stack
+import Leecs.Compiler.StackVM
 
-open Leecs Leecs.Stack Leecs.Stack.Ex
+open Leecs Leecs.StackVM Leecs.StackVM.Ex
 
 def showIns : Ins → String
   | .push n => s!"push {n}"

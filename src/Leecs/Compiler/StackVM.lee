@@ -12,7 +12,7 @@ import Std.Arith
 import Std.List
 
 namespace Leecs
-namespace Stack
+namespace StackVM
 
 inductive Ex where
   | num (n : Nat)
@@ -257,5 +257,5 @@ theorem fold_correct : (e : Ex) → (ρ : Env) → eval ρ (fold e) = eval ρ e
 theorem run_compile_fold (e : Ex) (ρ : Env) : exec (compile (fold e)) ρ [] = some (ρ, [eval ρ e]) := by
   rw [run_compile, fold_correct]
 
-end Stack
+end StackVM
 end Leecs

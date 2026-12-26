@@ -47,4 +47,4 @@ import Leecs.Complexity.Tseitin
 import Leecs.Algo.DP
 import Leecs.Logic.SystemF
 import Leecs.Algo.Huffman
-import Leecs.Compiler.Stack
+import Leecs.Compiler.StackVM

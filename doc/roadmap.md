@@ -69,6 +69,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.36 | 字串比對：樸素法證明正確；KMP 與之窮舉對照 | ✅ |
 | v0.37 | Dijkstra：回報的距離皆由某條路徑達成；與 Bellman–Ford 對照 | ✅ |
 | v0.38 | 費馬小定理、兩質數的中國剩餘、RSA 正確性 | ✅ |
+| v0.39 | STLC 正規化（Tait 邏輯關係，環境與閉包的大步語意） | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -471,11 +472,17 @@ DFS、最小生成樹、Dijkstra 留作待做。
 **`fermat`**（`a ^ p ≡ a (mod p)`）、`fermat_pow`（`a ^ (1 + k(p-1)) ≡ a`）、`crt_eq`（兩相異質數的中國剩餘）、
 **`rsa_correct`**（`n = p·q`、`e·d = 1 + k(p-1)(q-1)` 時，對每個 `m < n`，以 `powMod` 解密加密結果得回 `m`）。
 
+## STLC 正規化（v0.39 已完成）
+
+`Logic.Normalize`：以環境與閉包的大步語意 `Eval ρ t v`（不需代換），Tait 的邏輯關係 `W a v`；**`fundamental`**（在好值環境中，型別正確的項求值為好值）、
+**`normalization`**（`Logic.STLC` 中封閉、型別正確的項必定求得值）、`eval_sound`（有燃料的求值器符合 `Eval`）。測試：`twice not tt = tt`，無型別的 ω 耗盡燃料。
+小步語意的強正規化（任何歸約順序）未證。
+
 ## 尚未做的主題（截至 v0.30）
 
 以下主題有價值，但證明量大或已由其他函式庫涵蓋，暫不實作：
 - 演算法：KMP 與 Dijkstra 的最優性證明、DFS、Kruskal 的最優性（交換論證）、Prim。
-- 邏輯：一階 resolution 的完備性（Herbrand 定理、提升引理）、Skolem 化；HOL 本身；STLC／System F 的強正規化與 System F 的保持性。
+- 邏輯：一階 resolution 的完備性（Herbrand 定理、提升引理）、Skolem 化；HOL 本身；STLC 小步語意的強正規化（v0.39 已證環境語意的正規化）、System F 的正規化與保持性。
 - 可計算性：μ-遞迴 ＝ 圖靈機（Ct `MuEqTuring`）；s-m-n 與遞迴定理對圖靈機的構造（v0.21 以公理化系統代替）。
 - 驗證：LTL 與公平性、Büchi 自動機；Hoare 全正確性的完備性。
 - 數論：一般的歐拉定理（v0.38 已證費馬小定理與 RSA 正確性）。

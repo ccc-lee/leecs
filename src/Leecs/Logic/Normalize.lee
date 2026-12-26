@@ -1,0 +1,193 @@
+/-! # Normalization of the simply typed λ-calculus
+
+Big-step evaluation with environments and closures (no substitution):
+`Eval ρ t v`. Tait's method: a logical relation `W a v` ("`v` is a good value
+of type `a`": booleans are `tt`/`ff`, a closure is good at `a ⇒ b` when it maps
+good arguments to good results).
+- **`fundamental`**: a term well typed in `Γ`, run in an environment of good
+  values for `Γ`, evaluates to a good value;
+- **`normalization`**: every closed well-typed term of `Logic.STLC` evaluates
+  to a value (no well-typed program loops);
+- `eval_sound`: the fuelled evaluator `eval` agrees with `Eval`.
+
+So the untyped `ω = (λx. x x)(λx. x x)` has no type (`STLC` cannot type `x x`). -/
+import Std.Arith
+import Leecs.Logic.STLC
+
+namespace Leecs
+namespace Norm
+
+open Leecs.STLC (Ty Tm HasTy lookup lookup_nil lookup_zero lookup_succ)
+
+inductive Val where
+  | clo (body : Tm) (ρ : List Val)
+  | tt
+  | ff
+
+def get : List Val → Nat → Option Val
+  | [], _ => none
+  | v :: _, 0 => some v
+  | _ :: ρ, n + 1 => get ρ n
+
+inductive Eval : List Val → Tm → Val → Prop where
+  | var {ρ : List Val} {n : Nat} {v : Val} : get ρ n = some v → Eval ρ (.var n) v
+  | lam {ρ : List Val} {a : Ty} {t : Tm} : Eval ρ (.lam a t) (.clo t ρ)
+  | app {ρ σ : List Val} {t u b : Tm} {w v : Val} :
+      Eval ρ t (.clo b σ) → Eval ρ u w → Eval (w :: σ) b v → Eval ρ (.app t u) v
+  | tt {ρ : List Val} : Eval ρ .tt .tt
+  | ff {ρ : List Val} : Eval ρ .ff .ff
+  | ifT {ρ : List Val} {c t e : Tm} {v : Val} : Eval ρ c .tt → Eval ρ t v → Eval ρ (.ifte c t e) v
+  | ifF {ρ : List Val} {c t e : Tm} {v : Val} : Eval ρ c .ff → Eval ρ e v → Eval ρ (.ifte c t e) v
+
+/-- Good values of each type. -/
+def W : Ty → Val → Prop
+  | .base _, _ => False
+  | .bool, v => v = .tt ∨ v = .ff
+  | .arr a b, .clo body σ => ∀ w, W a w → ∃ v, Eval (w :: σ) body v ∧ W b v
+  | .arr _ _, .tt => False
+  | .arr _ _, .ff => False
+
+theorem W_bool (v : Val) : W .bool v = (v = .tt ∨ v = .ff) unfolding W := rfl
+theorem W_clo (a b : Ty) (body : Tm) (σ : List Val) :
+    W (.arr a b) (.clo body σ) = ∀ w, W a w → ∃ v, Eval (w :: σ) body v ∧ W b v unfolding W := rfl
+theorem W_arr_tt (a b : Ty) : W (.arr a b) .tt = False unfolding W := rfl
+theorem W_arr_ff (a b : Ty) : W (.arr a b) .ff = False unfolding W := rfl
+
+/-- Environments of good values. -/
+abbrev G (Γ : List Ty) (ρ : List Val) : Prop := ∀ n a, lookup Γ n = some a → ∃ v, get ρ n = some v ∧ W a v
+
+theorem get_zero (v : Val) (ρ : List Val) : get (v :: ρ) 0 = some v := by rw [get]
+theorem get_succ (v : Val) (ρ : List Val) (n : Nat) : get (v :: ρ) (n + 1) = get ρ n := by rw [get]
+
+theorem G_cons (Γ : List Ty) (ρ : List Val) (a : Ty) (w : Val) (g : G Γ ρ) (hw : W a w) : G (a :: Γ) (w :: ρ) := by
+  intro n b h
+  cases n with
+  | zero =>
+    rw [lookup_zero] at h
+    cases h
+    exact ⟨w, get_zero w ρ, hw⟩
+  | succ m =>
+    rw [lookup_succ] at h
+    rw [get_succ]
+    exact g m b h
+
+/-- **The fundamental lemma.** -/
+theorem fundamental {Γ : List Ty} {t : Tm} {a : Ty} (h : HasTy Γ t a) : ∀ ρ, G Γ ρ → ∃ v, Eval ρ t v ∧ W a v := by
+  induction h with
+  | var hl =>
+    intro ρ g
+    obtain ⟨v, hv, w⟩ := g _ _ hl
+    exact ⟨v, Eval.var hv, w⟩
+  | @lam Γ a b t _ ih =>
+    intro ρ g
+    refine ⟨.clo t ρ, Eval.lam, ?_⟩
+    rw [W_clo]
+    intro w hw
+    exact ih (w :: ρ) (G_cons Γ ρ a w g hw)
+  | @app Γ a b t u _ _ ih1 ih2 =>
+    intro ρ g
+    obtain ⟨f, hf, wf⟩ := ih1 ρ g
+    obtain ⟨x, hx, wx⟩ := ih2 ρ g
+    cases f with
+    | clo body σ =>
+      rw [W_clo] at wf
+      obtain ⟨v, hv, wv⟩ := wf x wx
+      exact ⟨v, Eval.app hf hx hv, wv⟩
+    | tt => rw [W_arr_tt] at wf; exact wf.elim
+    | ff => rw [W_arr_ff] at wf; exact wf.elim
+  | tt => exact fun ρ _ => ⟨.tt, Eval.tt, by rw [W_bool]; exact Or.inl rfl⟩
+  | ff => exact fun ρ _ => ⟨.ff, Eval.ff, by rw [W_bool]; exact Or.inr rfl⟩
+  | ifte _ _ _ ih1 ih2 ih3 =>
+    intro ρ g
+    obtain ⟨c, hc, wc⟩ := ih1 ρ g
+    rw [W_bool] at wc
+    cases wc with
+    | inl e =>
+      rw [e] at hc
+      obtain ⟨v, hv, wv⟩ := ih2 ρ g
+      exact ⟨v, Eval.ifT hc hv, wv⟩
+    | inr e =>
+      rw [e] at hc
+      obtain ⟨v, hv, wv⟩ := ih3 ρ g
+      exact ⟨v, Eval.ifF hc hv, wv⟩
+
+/-- **Normalization**: closed well-typed terms evaluate to a value. -/
+theorem normalization {t : Tm} {a : Ty} (h : HasTy [] t a) : ∃ v, Eval [] t v :=
+  match fundamental h [] (fun n b hl => by rw [lookup_nil] at hl; cases hl) with
+  | ⟨v, hv, _⟩ => ⟨v, hv⟩
+
+/-! ## An evaluator -/
+
+def bindV (k : Val → Option Val) : Option Val → Option Val
+  | some v => k v
+  | none => none
+
+def applyV (k : List Val → Tm → Option Val) (w : Val) : Option Val → Option Val
+  | some (.clo b σ) => k (w :: σ) b
+  | _ => none
+
+def branch (k : Tm → Option Val) (t e : Tm) : Option Val → Option Val
+  | some .tt => k t
+  | some .ff => k e
+  | _ => none
+
+def eval : Nat → List Val → Tm → Option Val
+  | 0, _, _ => none
+  | _ + 1, ρ, .var n => get ρ n
+  | _ + 1, ρ, .lam _ t => some (.clo t ρ)
+  | n + 1, ρ, .app t u => bindV (fun w => applyV (eval n) w (eval n ρ t)) (eval n ρ u)
+  | _ + 1, _, .tt => some .tt
+  | _ + 1, _, .ff => some .ff
+  | n + 1, ρ, .ifte c t e => branch (eval n ρ) t e (eval n ρ c)
+
+theorem bindV_some (k : Val → Option Val) (o : Option Val) (v : Val) (h : bindV k o = some v) :
+    ∃ w, o = some w ∧ k w = some v := by
+  cases o with
+  | none => rw [bindV] at h; cases h
+  | some w => rw [bindV] at h; exact ⟨w, rfl, h⟩
+
+theorem applyV_some (k : List Val → Tm → Option Val) (w : Val) (o : Option Val) (v : Val) (h : applyV k w o = some v) :
+    ∃ b σ, o = some (.clo b σ) ∧ k (w :: σ) b = some v := by
+  cases o with
+  | none => rw [applyV] at h; cases h
+  | some f =>
+    cases f with
+    | clo b σ => exact ⟨b, σ, rfl, h⟩
+    | tt => cases h
+    | ff => cases h
+
+theorem branch_some (k : Tm → Option Val) (t e : Tm) (o : Option Val) (v : Val) (h : branch k t e o = some v) :
+    (o = some .tt ∧ k t = some v) ∨ (o = some .ff ∧ k e = some v) := by
+  cases o with
+  | none => rw [branch] at h; cases h
+  | some f =>
+    cases f with
+    | clo b σ => cases h
+    | tt => exact Or.inl ⟨rfl, h⟩
+    | ff => exact Or.inr ⟨rfl, h⟩
+
+theorem eval_app (n : Nat) (ρ : List Val) (t u : Tm) :
+    eval (n + 1) ρ (.app t u) = bindV (fun w => applyV (eval n) w (eval n ρ t)) (eval n ρ u) unfolding eval := rfl
+theorem eval_ifte (n : Nat) (ρ : List Val) (c t e : Tm) :
+    eval (n + 1) ρ (.ifte c t e) = branch (eval n ρ) t e (eval n ρ c) unfolding eval := rfl
+
+/-- **The evaluator is sound.** -/
+theorem eval_sound : (n : Nat) → (ρ : List Val) → (t : Tm) → (v : Val) → eval n ρ t = some v → Eval ρ t v
+  | 0, ρ, t, v, h => by rw [eval] at h; cases h
+  | n + 1, ρ, .var m, v, h => by rw [eval] at h; exact Eval.var h
+  | n + 1, ρ, .lam a t, v, h => by rw [eval] at h; cases h; exact Eval.lam
+  | n + 1, ρ, .app t u, v, h => by
+    rw [eval_app] at h
+    obtain ⟨w, hw, h2⟩ := bindV_some _ _ v h
+    obtain ⟨b, σ, hf, hb⟩ := applyV_some _ w _ v h2
+    exact Eval.app (eval_sound n ρ t _ hf) (eval_sound n ρ u w hw) (eval_sound n _ b v hb)
+  | n + 1, ρ, .tt, v, h => by rw [eval] at h; cases h; exact Eval.tt
+  | n + 1, ρ, .ff, v, h => by rw [eval] at h; cases h; exact Eval.ff
+  | n + 1, ρ, .ifte c t e, v, h => by
+    rw [eval_ifte] at h
+    cases branch_some _ t e _ v h with
+    | inl k => exact Eval.ifT (eval_sound n ρ c _ k.1) (eval_sound n ρ t v k.2)
+    | inr k => exact Eval.ifF (eval_sound n ρ c _ k.1) (eval_sound n ρ e v k.2)
+
+end Norm
+end Leecs

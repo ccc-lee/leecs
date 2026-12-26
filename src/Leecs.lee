@@ -59,3 +59,4 @@ import Leecs.Algo.NumTheory
 import Leecs.Algo.StringMatch
 import Leecs.Algo.Dijkstra
 import Leecs.Algo.Fermat
+import Leecs.Logic.Normalize

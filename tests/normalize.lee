@@ -1,0 +1,34 @@
+-- Normalization: typed terms evaluate (proved); the untyped ω runs out of fuel.
+import Leecs.Logic.Normalize
+
+open Leecs Leecs.Norm Leecs.STLC
+
+def showV (o : Option Val) : String :=
+  match o with
+  | some .tt => "tt"
+  | some .ff => "ff"
+  | some (.clo _ _) => "closure"
+  | none => "no value (out of fuel)"
+
+def B : Ty := .bool
+def notT : Tm := .lam B (.ifte (.var 0) .ff .tt)
+def twice : Tm := .lam (.arr B B) (.lam B (.app (.var 1) (.app (.var 1) (.var 0))))
+def andT : Tm := .lam B (.lam B (.ifte (.var 1) (.var 0) .ff))
+/-- `(λx. x x)(λx. x x)`, with a type annotation that does not make it typable. -/
+def omega : Tm := .app (.lam B (.app (.var 0) (.var 0))) (.lam B (.app (.var 0) (.var 0)))
+
+def lines : List String :=
+  [s!"not tt = {showV (eval 50 [] (.app notT .tt))}",
+   s!"twice not tt = {showV (eval 50 [] (.app (.app twice notT) .tt))}",
+   s!"and tt ff = {showV (eval 50 [] (.app (.app andT .tt) .ff))}",
+   s!"twice not = {showV (eval 50 [] (.app twice notT))}",
+   s!"ω with fuel 2000: {showV (eval 2000 [] omega)}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: not tt = ff
+-- expect: twice not tt = tt
+-- expect: and tt ff = ff
+-- expect: twice not = closure
+-- expect: ω with fuel 2000: no value (out of fuel)

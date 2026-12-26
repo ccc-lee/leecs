@@ -1,0 +1,24 @@
+-- Regular expressions: derivative matcher and the derivative DFA.
+import Leecs.Automata.Regex
+
+open Leecs Leecs.Regex
+
+/-- (a|b)*abb -/
+def abb : Regex Char := seq (star (oneOf ['a', 'b'])) (str "abb".toList)
+
+/-- a*b* : the regular language aⁿbᵐ -/
+def anbm : Regex Char := seq (star (chr 'a')) (star (chr 'b'))
+
+example (w : List Char) : matches abb w = true ↔ Matches abb w := matches_iff abb w
+example (w : List Char) : (toDFA anbm).accepts w = true ↔ Matches anbm w := toDFA_accepts_iff anbm w
+
+def test (name : String) (r : Regex Char) (ws : List String) : String :=
+  name ++ " " ++ " ".intercalate (ws.map (fun w => s!"{w}:{matches r w.toList}"))
+
+def main : IO Unit := do
+  IO.println (test "abb" abb ["abb", "aabb", "babb", "ab", "abba", ""])
+  IO.println (test "anbm" anbm ["", "aab", "abbb", "ba", "aba"])
+  IO.println s!"dfa {(toDFA anbm).accepts "aaabb".toList} {(toDFA anbm).accepts "abab".toList}"
+-- expect: abb abb:true aabb:true babb:true ab:false abba:false :false
+-- expect: anbm :true aab:true abbb:true ba:false aba:false
+-- expect: dfa true false

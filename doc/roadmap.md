@@ -15,7 +15,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | Ct 模組 | leecs 對應 | 版本 |
 |---|---|---|
 | `Fsm`、`Automata` | `Leecs.Automata.DFA`、`NFA` | v0.2 ✅ |
-| `Regex` | `Leecs.Automata.Regex`（加上 derivative 正確性定理） | v0.3 |
+| `Regex` | `Leecs.Automata.Regex`（加上 derivative 正確性定理） | v0.3 ✅ |
 | `Grammar` | `Leecs.Grammar`（加上推導 ↔ 語言定義的定理） | v0.4 |
 | （無） | `Leecs.Automata.PDA`、抽取引理 | v0.5–v0.6 |
 | `Turing` | `Leecs.Turing` | v0.7 |
@@ -32,7 +32,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 |---|---|---|
 | v0.1 | 套件骨架；M1 前半：Stack、Queue、BST | ✅ |
 | v0.2 | M3a 有限自動機：DFA、NFA、子集構造、DFA/NFA 等價 | ✅ |
-| v0.3 | M3b 正規表示式：Thompson 構造、derivative 比對、與 NFA 等價 | ⬜ |
+| v0.3 | M3b 正規表示式：derivative 比對器與正確性、正規表示式 → DFA | ✅ |
 | v0.4 | M3c 文法與喬姆斯基階層：Type 0–3 文法、推導、範例語言 | ⬜ |
 | v0.5 | M3d 堆疊自動機（PDA）：aⁿbⁿ、回文、括號；CFG → PDA | ⬜ |
 | v0.6 | M3e 抽取引理：aⁿbⁿ 非正規（pumping lemma 證明） | ⬜ |
@@ -92,6 +92,10 @@ Mealy／Moore 機與以 `aⁿbᵐ` 為例的 DFA 留到 v0.4 與文法一起做�
 - 語法 `∅ ε a r|s rs r*`，語意 `Matches r w`（歸納定義）。
 - Brzozowski derivative 比對器；**定理**：`matches r w = true ↔ Matches r w`。
 - Thompson 構造 regex → ε-NFA；**定理**：語言相等（若證明過重，先以窮舉測試，列入待證）。
+
+已完成（v0.3）：`nullable_iff`、`deriv_iff`（`deriv a r` 匹配 `w` ↔ `r` 匹配 `a :: w`）、`matches_iff`（比對器正確）、
+`toDFA_accepts_iff`（以正規表示式為狀態的 derivative DFA 接受 `r` 的語言，即「正規表示式 ⊆ DFA 語言」）。
+待做：反方向 DFA → 正規表示式（狀態消去法），以及 derivative DFA 的狀態有限性（相似性商）、Thompson 構造。
 
 ### M3c 文法與喬姆斯基階層（`Leecs.Grammar`）
 - 一般文法 `Grammar`：產生式 `List Sym → List Sym`，一步推導 `Step`，多步 `Derives`（自反遞移閉包）。

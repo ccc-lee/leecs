@@ -26,3 +26,7 @@ before writing `.lee` files: Lee looks like Lean 4 but is not Lean. Never edit t
 - A theorem about a structure value (`compl d`, `prod d₁ d₂ f`) needs `unfolding compl` so its fields reduce.
 - Reference for theory of computation: Ct, `/Users/Shared/ccc/project/muse/lean/leanai/sci/ct/Ct` (Lean 4); port, don't copy blindly.
 - Each version: bump `lee.toml`, tests green, commit, `git push origin main` (user's instruction).
+- `cases h with | seq hu hv` on an inductive predicate: `@c a b …` naming of implicit fields works with
+  `induction`, not with `cases`; pass `_` for the inaccessible words instead.
+- Lee has no `DecidableEq Char`: `import Leecs.Prelude` (lee-requests #1).
+- `open Leecs Regex` opens the root `Regex`, not `Leecs.Regex`: write `open Leecs Leecs.Regex`.

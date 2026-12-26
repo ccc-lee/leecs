@@ -15,6 +15,7 @@ lee test         # run tests/
 | `Leecs.BST` | binary search tree map with `Nat` keys | insert / lookup / erase correct, invariant kept, in-order keys sorted |
 | `Leecs.Automata.DFA` | deterministic finite automata | complement / intersection / union / difference; parity and divisible-by-3 machines correct |
 | `Leecs.Automata.NFA` | nondeterministic finite automata | simulator ↔ path semantics; subset construction accepts the same language; DFA ⊆ NFA |
+| `Leecs.Automata.Regex` | regular expressions, Brzozowski derivatives | matcher ↔ inductive semantics; every regex has a DFA |
 
 Plan: [doc/roadmap.md](doc/roadmap.md) — next come finite automata, regular expressions, grammars of the
 Chomsky hierarchy, pushdown automata, Turing machines, SAT and NP-completeness, then sorting and graph algorithms.

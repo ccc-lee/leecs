@@ -1,0 +1,2 @@
+-- lee 2.12.0: Lee's core has no `DecidableEq Char`.
+example : Decidable ('a' = 'b') := inferInstance

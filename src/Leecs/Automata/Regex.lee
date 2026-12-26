@@ -1,0 +1,308 @@
+/-! # Regular expressions
+
+Syntax `∅ ε a r|s rs r*`, a language given by the inductive relation
+`Matches`, and Brzozowski's derivatives (1964): `deriv a r` matches `w` exactly
+when `r` matches `a :: w`. The matcher reads the word one symbol at a time.
+
+Proved: `nullable_iff` (`nullable r` ↔ `r` matches the empty word),
+`deriv_iff`, `matches_iff` (the matcher is correct), and `toDFA_accepts_iff`:
+the derivative automaton (states are regular expressions) is a DFA accepting
+the language of `r`. Ct (`Ct/Regex.lean`) has the matcher without proofs. -/
+import Leecs.Automata.DFA
+import Leecs.Prelude
+
+namespace Leecs
+
+inductive Regex (σ : Type) where
+  | empty : Regex σ
+  | eps : Regex σ
+  | chr : σ → Regex σ
+  | alt : Regex σ → Regex σ → Regex σ
+  | seq : Regex σ → Regex σ → Regex σ
+  | star : Regex σ → Regex σ
+
+namespace Regex
+
+variable {σ : Type}
+
+/-- The language of a regular expression. -/
+inductive Matches : Regex σ → List σ → Prop where
+  | eps : Matches (eps : Regex σ) []
+  | chr (a : σ) : Matches (chr a) [a]
+  | altL {r s : Regex σ} {w : List σ} : Matches r w → Matches (alt r s) w
+  | altR {r s : Regex σ} {w : List σ} : Matches s w → Matches (alt r s) w
+  | seq {r s : Regex σ} {u v : List σ} : Matches r u → Matches s v → Matches (seq r s) (u ++ v)
+  | starNil {r : Regex σ} : Matches (star r) []
+  | starCons {r : Regex σ} {u v : List σ} : Matches r u → Matches (star r) v → Matches (star r) (u ++ v)
+
+/-- Does `r` match the empty word? -/
+def nullable : Regex σ → Bool
+  | empty => false
+  | eps => true
+  | chr _ => false
+  | alt r s => nullable r || nullable s
+  | seq r s => nullable r && nullable s
+  | star _ => true
+
+/-- The word `w` itself. -/
+def str : List σ → Regex σ
+  | [] => eps
+  | [a] => chr a
+  | a :: w => seq (chr a) (str w)
+
+/-- Any one of the symbols. -/
+def oneOf : List σ → Regex σ
+  | [] => empty
+  | [a] => chr a
+  | a :: w => alt (chr a) (oneOf w)
+
+/-- One or more. -/
+def plus (r : Regex σ) : Regex σ := seq r (star r)
+
+variable [DecidableEq σ]
+
+/-- Brzozowski derivative: what is left of `r` after reading `a`. -/
+def deriv (a : σ) : Regex σ → Regex σ
+  | empty => empty
+  | eps => empty
+  | chr b => if a = b then eps else empty
+  | alt r s => alt (deriv a r) (deriv a s)
+  | seq r s => if nullable r = true then alt (seq (deriv a r) s) (deriv a s) else seq (deriv a r) s
+  | star r => seq (deriv a r) (star r)
+
+/-- The matcher. -/
+def matches : Regex σ → List σ → Bool
+  | r, [] => nullable r
+  | r, a :: w => matches (deriv a r) w
+
+/-- The derivative automaton: states are regular expressions. -/
+def toDFA (r : Regex σ) : DFA σ (Regex σ) := ⟨r, fun s a => deriv a s, nullable⟩
+
+
+/-! ## Equations -/
+
+theorem deriv_empty (a : σ) : deriv a (empty : Regex σ) = empty unfolding deriv := rfl
+theorem deriv_eps (a : σ) : deriv a (eps : Regex σ) = empty unfolding deriv := rfl
+theorem deriv_chr (a b : σ) : deriv a (chr b) = if a = b then eps else empty unfolding deriv := rfl
+theorem deriv_alt (a : σ) (r s : Regex σ) : deriv a (alt r s) = alt (deriv a r) (deriv a s)
+    unfolding deriv := rfl
+theorem deriv_seq (a : σ) (r s : Regex σ) : deriv a (seq r s) =
+    if nullable r = true then alt (seq (deriv a r) s) (deriv a s) else seq (deriv a r) s
+    unfolding deriv := rfl
+theorem deriv_star (a : σ) (r : Regex σ) : deriv a (star r) = seq (deriv a r) (star r)
+    unfolding deriv := rfl
+theorem matches_nil (r : Regex σ) : matches r [] = nullable r unfolding matches := rfl
+theorem matches_cons (r : Regex σ) (a : σ) (w : List σ) : matches r (a :: w) = matches (deriv a r) w
+    unfolding matches := rfl
+
+end Regex
+
+/-! ## Small lemmas -/
+
+theorem Bool.or_true_iff {a b : Bool} : (a || b) = true ↔ a = true ∨ b = true := by
+  cases a <;> cases b
+  · exact ⟨fun h => (Bool.false_ne_true h).elim, fun h => by
+      cases h with
+      | inl h => exact (Bool.false_ne_true h).elim
+      | inr h => exact (Bool.false_ne_true h).elim⟩
+  · exact ⟨fun _ => Or.inr rfl, fun _ => rfl⟩
+  · exact ⟨fun _ => Or.inl rfl, fun _ => rfl⟩
+  · exact ⟨fun _ => Or.inl rfl, fun _ => rfl⟩
+
+theorem Bool.and_true_iff {a b : Bool} : (a && b) = true ↔ a = true ∧ b = true := by
+  cases a <;> cases b
+  · exact ⟨fun h => (Bool.false_ne_true h).elim, fun h => (Bool.false_ne_true h.1).elim⟩
+  · exact ⟨fun h => (Bool.false_ne_true h).elim, fun h => (Bool.false_ne_true h.1).elim⟩
+  · exact ⟨fun h => (Bool.false_ne_true h).elim, fun h => (Bool.false_ne_true h.2).elim⟩
+  · exact ⟨fun _ => ⟨rfl, rfl⟩, fun _ => rfl⟩
+
+theorem List.append_eq_nil' {α : Type} : (u v : List α) → u ++ v = [] → u = [] ∧ v = []
+  | [], v, h => by
+    rw [List.nil_append] at h
+    exact ⟨rfl, h⟩
+  | x :: u, v, h => by
+    rw [List.cons_append] at h
+    exact (List.cons_ne_nil x (u ++ v) h).elim
+
+theorem List.append_eq_cons' {α : Type} : (u v : List α) → (a : α) → (w : List α) → u ++ v = a :: w →
+    (u = [] ∧ v = a :: w) ∨ ∃ u', u = a :: u' ∧ w = u' ++ v
+  | [], v, a, w, h => by
+    rw [List.nil_append] at h
+    exact Or.inl ⟨rfl, h⟩
+  | x :: u, v, a, w, h => by
+    rw [List.cons_append] at h
+    cases h
+    exact Or.inr ⟨u, rfl, rfl⟩
+
+namespace Regex
+
+variable {σ : Type}
+
+/-! ## `nullable` -/
+
+theorem matches_nil_of_nullable : (r : Regex σ) → nullable r = true → Matches r []
+  | empty, h => by
+    rw [nullable] at h
+    exact (Bool.false_ne_true h).elim
+  | eps, _ => Matches.eps
+  | chr _, h => by
+    rw [nullable] at h
+    exact (Bool.false_ne_true h).elim
+  | alt r s, h => by
+    rw [nullable] at h
+    cases Bool.or_true_iff.mp h with
+    | inl h1 => exact Matches.altL (matches_nil_of_nullable r h1)
+    | inr h2 => exact Matches.altR (matches_nil_of_nullable s h2)
+  | seq r s, h => by
+    rw [nullable] at h
+    have k := Bool.and_true_iff.mp h
+    have m := Matches.seq (matches_nil_of_nullable r k.1) (matches_nil_of_nullable s k.2)
+    rw [List.nil_append] at m
+    exact m
+  | star _, _ => Matches.starNil
+
+theorem nullable_of_matches {r : Regex σ} {x : List σ} (h : Matches r x) : x = [] → nullable r = true := by
+  induction h with
+  | eps => intro _; rw [nullable]
+  | chr a => intro e; exact (List.cons_ne_nil a [] e).elim
+  | @altL r s w _ ih => intro e; rw [nullable]; exact Bool.or_true_iff.mpr (Or.inl (ih e))
+  | @altR r s w _ ih => intro e; rw [nullable]; exact Bool.or_true_iff.mpr (Or.inr (ih e))
+  | @seq r s u v _ _ ih1 ih2 =>
+    intro e
+    have k := List.append_eq_nil' u v e
+    rw [nullable]
+    exact Bool.and_true_iff.mpr ⟨ih1 k.1, ih2 k.2⟩
+  | starNil => intro _; rw [nullable]
+  | starCons _ _ _ _ => intro _; rw [nullable]
+
+/-- `nullable` decides whether the empty word is in the language. -/
+theorem nullable_iff (r : Regex σ) : nullable r = true ↔ Matches r [] :=
+  ⟨matches_nil_of_nullable r, fun h => nullable_of_matches h rfl⟩
+
+variable [DecidableEq σ]
+
+/-! ## Derivatives -/
+
+theorem deriv_of_matches {r : Regex σ} {x : List σ} (h : Matches r x) :
+    ∀ (a : σ) (w : List σ), x = a :: w → Matches (deriv a r) w := by
+  induction h with
+  | eps => intro a w e; exact (List.cons_ne_nil a w e.symm).elim
+  | chr b =>
+    intro a w e
+    cases e
+    rw [deriv_chr, if_pos rfl]
+    exact Matches.eps
+  | @altL r s x _ ih => intro a w e; rw [deriv_alt]; exact Matches.altL (ih a w e)
+  | @altR r s x _ ih => intro a w e; rw [deriv_alt]; exact Matches.altR (ih a w e)
+  | @seq r s u v hr hs ih1 ih2 =>
+    intro a w e
+    rw [deriv_seq]
+    cases List.append_eq_cons' u v a w e with
+    | inl k =>
+      obtain ⟨e1, e2⟩ := k
+      rw [e1] at hr
+      rw [if_pos (nullable_of_matches hr rfl)]
+      exact Matches.altR (ih2 a w e2)
+    | inr k =>
+      obtain ⟨u', e1, e2⟩ := k
+      rw [e2]
+      have m := Matches.seq (ih1 a u' e1) hs
+      by_cases hn : nullable r = true
+      · rw [if_pos hn]
+        exact Matches.altL m
+      · rw [if_neg hn]
+        exact m
+  | starNil => intro a w e; exact (List.cons_ne_nil a w e.symm).elim
+  | @starCons r u v hu hv ih1 ih2 =>
+    intro a w e
+    cases List.append_eq_cons' u v a w e with
+    | inl k => exact ih2 a w k.2
+    | inr k =>
+      obtain ⟨u', e1, e2⟩ := k
+      rw [e2, deriv_star]
+      exact Matches.seq (ih1 a u' e1) hv
+
+theorem matches_of_deriv (a : σ) : (r : Regex σ) → (w : List σ) → Matches (deriv a r) w → Matches r (a :: w)
+  | empty, w, h => by
+    rw [deriv_empty] at h
+    cases h
+  | eps, w, h => by
+    rw [deriv_eps] at h
+    cases h
+  | chr b, w, h => by
+    rw [deriv_chr] at h
+    by_cases e : a = b
+    · rw [if_pos e] at h
+      cases h
+      rw [e]
+      exact Matches.chr b
+    · rw [if_neg e] at h
+      cases h
+  | alt r s, w, h => by
+    rw [deriv_alt] at h
+    cases h with
+    | altL h1 => exact Matches.altL (matches_of_deriv a r w h1)
+    | altR h2 => exact Matches.altR (matches_of_deriv a s w h2)
+  | seq r s, w, h => by
+    rw [deriv_seq] at h
+    by_cases hn : nullable r = true
+    · rw [if_pos hn] at h
+      cases h with
+      | altL h1 =>
+        cases h1 with
+        | seq hu hv =>
+          have m := Matches.seq (matches_of_deriv a r _ hu) hv
+          rw [List.cons_append] at m
+          exact m
+      | altR h2 =>
+        have m := Matches.seq ((nullable_iff r).mp hn) (matches_of_deriv a s w h2)
+        rw [List.nil_append] at m
+        exact m
+    · rw [if_neg hn] at h
+      cases h with
+      | seq hu hv =>
+        have m := Matches.seq (matches_of_deriv a r _ hu) hv
+        rw [List.cons_append] at m
+        exact m
+  | star r, w, h => by
+    rw [deriv_star] at h
+    cases h with
+    | seq hu hv =>
+      have m := Matches.starCons (matches_of_deriv a r _ hu) hv
+      rw [List.cons_append] at m
+      exact m
+
+/-- Brzozowski: the derivative by `a` is the language's left quotient by `a`. -/
+theorem deriv_iff (a : σ) (r : Regex σ) (w : List σ) : Matches (deriv a r) w ↔ Matches r (a :: w) :=
+  ⟨matches_of_deriv a r w, fun h => deriv_of_matches h a w rfl⟩
+
+/-- The derivative matcher is correct. -/
+theorem matches_iff : (r : Regex σ) → (w : List σ) → (matches r w = true ↔ Matches r w)
+  | r, [] => by
+    rw [matches_nil]
+    exact nullable_iff r
+  | r, a :: w => by
+    rw [matches_cons]
+    exact Iff.trans (matches_iff (deriv a r) w) (deriv_iff a r w)
+
+/-- Running the derivative automaton is taking successive derivatives. -/
+theorem toDFA_accepts (r : Regex σ) (w : List σ) : (toDFA r).accepts w = matches r w
+    unfolding DFA.accepts toDFA := by
+  show nullable ((toDFA r).run r w) = matches r w
+  have gen : ∀ (w : List σ) (s : Regex σ), nullable ((toDFA r).run s w) = matches s w := by
+    intro w
+    induction w with
+    | nil => intro s; rw [DFA.run_nil, matches_nil]
+    | cons a w ih =>
+      intro s
+      rw [DFA.run_cons, matches_cons]
+      exact ih (deriv a s)
+  exact gen w r
+
+/-- Every regular expression has a DFA (with regular expressions as states). -/
+theorem toDFA_accepts_iff (r : Regex σ) (w : List σ) : (toDFA r).accepts w = true ↔ Matches r w := by
+  rw [toDFA_accepts]
+  exact matches_iff r w
+
+end Regex
+end Leecs

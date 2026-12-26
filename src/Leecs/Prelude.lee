@@ -1,0 +1,16 @@
+/-! # Small additions to Lee's core used across leecs
+
+`DecidableEq Char`: Lee's core has none (doc/lee-requests.md #1). A `Char`
+is a structure around its code point, so equality reduces to `Nat` equality. -/
+
+namespace Leecs
+
+theorem Char.ext' : (a b : Char) → a.val = b.val → a = b
+  | ⟨x⟩, ⟨y⟩, h => by
+    cases h
+    rfl
+
+instance Char.decEq' : DecidableEq Char := fun a b =>
+  if h : a.val = b.val then isTrue (Char.ext' a b h) else isFalse (fun e => h (by rw [e]))
+
+end Leecs

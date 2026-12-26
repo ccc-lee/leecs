@@ -62,6 +62,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.29 | IMP 編譯到含跳躍的機器：條件碼短路、`compile_correct`（含 while）與 `machine_correct` | ✅ |
 | v0.30 | 型別推論：λ 項的限制式產生＋一階合一，`gen_sound`、`infer_sound` | ✅ |
 | v0.31 | 拓撲排序（Kahn）：輸出無逆向邊、每個頂點恰一次；失敗即有環的證據 | ✅ |
+| v0.32 | Kruskal：選出的邊是輸入邊、成森林、連通每條輸入邊的兩端 | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -423,10 +424,16 @@ DFS、最小生成樹、Dijkstra 留作待做。
 `Algo.Topo`：Kahn 演算法（反覆輸出在剩餘頂點中沒有前驅的頂點）。**`topo_ordered`**（輸出中沒有邊指向前面）、
 **`topo_distinct`**、**`topo_mem`**（每個頂點恰出現一次）、**`topo_none`**（失敗時給出非空集合，其中每個頂點都在集合內有前驅，即有環）。
 
+## Kruskal（v0.32 已完成）
+
+`Algo.Kruskal`：依權重排序後掃描，以 union-find 判斷兩端是否已連通。不變式「union-find 的同類 ⟺ 已選邊連通」（`inv_add`）；
+**`kruskal_sub`**、**`kruskal_forest`**（每條邊加入時連接兩個分開的分量）、**`kruskal_span`**（每條輸入邊的兩端由選出的邊連通）。
+總權重最小（交換論證）未證，測試以暴力法對照（CLRS 範例權重 37）。
+
 ## 尚未做的主題（截至 v0.30）
 
 以下主題有價值，但證明量大或已由其他函式庫涵蓋，暫不實作：
-- 演算法：DFS、Dijkstra、Kruskal／Prim 的最優性（交換論證）、KMP 字串比對。
+- 演算法：DFS、Dijkstra、Kruskal 的最優性（交換論證）、Prim、KMP 字串比對。
 - 邏輯：一階 resolution、Skolem 化、Herbrand 定理；HOL 本身；STLC／System F 的強正規化與 System F 的保持性。
 - 可計算性：μ-遞迴 ＝ 圖靈機（Ct `MuEqTuring`）；s-m-n 與遞迴定理對圖靈機的構造（v0.21 以公理化系統代替）。
 - 驗證：LTL 與公平性、Büchi 自動機；Hoare 全正確性。

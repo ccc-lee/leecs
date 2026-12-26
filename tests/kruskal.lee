@@ -1,0 +1,35 @@
+-- Kruskal: minimum spanning tree, compared with brute force over edge subsets.
+import Leecs.Algo.Kruskal
+
+open Leecs Leecs.Kruskal Leecs.UnionFind
+
+def es : List WE :=
+  [⟨4, 0, 1⟩, ⟨8, 0, 7⟩, ⟨11, 1, 7⟩, ⟨8, 1, 2⟩, ⟨7, 7, 8⟩, ⟨1, 7, 6⟩, ⟨2, 2, 8⟩, ⟨6, 8, 6⟩,
+   ⟨4, 2, 5⟩, ⟨7, 2, 3⟩, ⟨2, 6, 5⟩, ⟨14, 3, 5⟩, ⟨9, 3, 4⟩, ⟨10, 5, 4⟩]
+
+def subsets : List WE → List (List WE)
+  | [] => [[]]
+  | e :: r => let s := subsets r; s ++ s.map (e :: ·)
+
+/-- A small graph for brute force. -/
+def small : List WE := [⟨3, 0, 1⟩, ⟨1, 1, 2⟩, ⟨4, 0, 2⟩, ⟨2, 2, 3⟩, ⟨5, 1, 3⟩, ⟨7, 3, 4⟩, ⟨6, 2, 4⟩, ⟨2, 0, 4⟩]
+
+def spans (S : List WE) : Bool :=
+  let u := ofEdges empty (S.map (fun e => (e.u, e.v)))
+  small.all (fun e => u.rep e.u == u.rep e.v)
+
+def mn (a b : Nat) : Nat := if a ≤ b then a else b
+
+def brute : Nat := ((subsets small).filter spans).foldl (fun m S => mn m (weight S)) 1000
+
+def lines : List String :=
+  [s!"chosen: {(kruskal es).reverse.map (fun e => (e.u, e.v, e.w))}",
+   s!"weight {weight (kruskal es)}, edges {(kruskal es).length}",
+   s!"small graph: kruskal {weight (kruskal small)}, brute force minimum {brute}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: chosen: [(7, 6, 1), (2, 8, 2), (6, 5, 2), (0, 1, 4), (2, 5, 4), (2, 3, 7), (0, 7, 8), (3, 4, 9)]
+-- expect: weight 37, edges 8
+-- expect: small graph: kruskal 8, brute force minimum 8

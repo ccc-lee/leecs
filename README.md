@@ -54,6 +54,7 @@ lee test         # run tests/
 | `Leecs.Compiler.Jump` | IMP to a jump machine | short-circuit conditions; `compile_correct` with `while`; `machine_correct` |
 | `Leecs.Logic.TypeInfer` | type inference | constraints + unification for λ-terms; `infer_sound` |
 | `Leecs.Algo.Topo` | topological sort | Kahn: no backward edge, each vertex once; failure gives a cycle witness |
+| `Leecs.Algo.Kruskal` | Kruskal | chosen edges are input edges, form a forest, connect every input edge's ends |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

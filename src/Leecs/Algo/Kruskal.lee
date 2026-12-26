@@ -1,0 +1,209 @@
+/-! # Kruskal's algorithm
+
+Scan the edges by increasing weight and keep an edge when its ends are not yet
+connected (tested with `Algo.UnionFind`).
+- **`kruskal_sub`**: every chosen edge is an input edge;
+- **`kruskal_forest`**: the chosen edges form a forest (each edge joined two
+  components that were apart when it was added);
+- **`kruskal_span`**: the ends of every input edge are connected by chosen
+  edges, so the forest spans every connected component.
+
+Minimality of the total weight (the cut/exchange argument) is not proved; the
+test compares with brute force. -/
+import Std.Arith
+import Leecs.Algo.UnionFind
+
+namespace Leecs
+namespace Kruskal
+
+open Leecs.UnionFind (UF Same union union_spec union_joins union_keeps)
+
+structure WE where
+  w : Nat
+  u : Nat
+  v : Nat
+
+/-- Connected using the edges of `T` (in either direction). -/
+inductive Conn (T : List WE) : Nat → Nat → Prop where
+  | refl (x : Nat) : Conn T x x
+  | edge {e : WE} : e ∈ T → Conn T e.u e.v
+  | symm {x y : Nat} : Conn T x y → Conn T y x
+  | trans {x y z : Nat} : Conn T x y → Conn T y z → Conn T x z
+
+theorem conn_mono (T T' : List WE) (h : ∀ e, e ∈ T → e ∈ T') (x y : Nat) (c : Conn T x y) : Conn T' x y := by
+  induction c with
+  | refl x => exact Conn.refl x
+  | edge m => exact Conn.edge (h _ m)
+  | symm _ ih => exact Conn.symm ih
+  | trans _ _ ih1 ih2 => exact Conn.trans ih1 ih2
+
+/-- Each edge joined two components that were apart. -/
+inductive Forest : List WE → Prop where
+  | nil : Forest []
+  | cons {T : List WE} {e : WE} : Forest T → ¬ Conn T e.u e.v → Forest (e :: T)
+
+abbrev Inv (u : UF) (T : List WE) : Prop := ∀ x y, Same u x y ↔ Conn T x y
+
+theorem inv_add (u : UF) (T : List WE) (e : WE) (I : Inv u T) : Inv (union u e.u e.v) (e :: T) := by
+  intro x y
+  constructor
+  · intro h
+    have sub : ∀ d, d ∈ T → d ∈ e :: T := fun d m => List.mem_cons_of_mem e m
+    have ce : Conn (e :: T) e.u e.v := Conn.edge (List.mem_cons_self e T)
+    cases (union_spec u e.u e.v x y).mp h with
+    | inl k => exact conn_mono T _ sub x y ((I x y).mp k)
+    | inr k =>
+      cases k with
+      | inl k2 =>
+        exact Conn.trans (conn_mono T _ sub _ _ ((I x e.u).mp k2.1))
+          (Conn.trans ce (Conn.symm (conn_mono T _ sub _ _ ((I y e.v).mp k2.2))))
+      | inr k2 =>
+        exact Conn.trans (conn_mono T _ sub _ _ ((I x e.v).mp k2.1))
+          (Conn.trans (Conn.symm ce) (Conn.symm (conn_mono T _ sub _ _ ((I y e.u).mp k2.2))))
+  · intro c
+    induction c with
+    | refl x => rfl
+    | edge m =>
+      cases List.mem_cons.mp m with
+      | inl k => rw [k]; exact union_joins u e.u e.v
+      | inr k => exact union_keeps u _ _ _ _ ((I _ _).mpr (Conn.edge k))
+    | symm _ ih => exact ih.symm
+    | trans _ _ ih1 ih2 => exact ih1.trans ih2
+
+/-- The scan. -/
+def go : UF → List WE → List WE → List WE
+  | _, [], acc => acc
+  | u, e :: es, acc => if u.rep e.u = u.rep e.v then go u es acc else go (union u e.u e.v) es (e :: acc)
+
+theorem go_nil (u : UF) (acc : List WE) : go u [] acc = acc := by rw [go]
+theorem go_cons (u : UF) (e : WE) (es acc : List WE) :
+    go u (e :: es) acc = if u.rep e.u = u.rep e.v then go u es acc else go (union u e.u e.v) es (e :: acc) := by
+  rw [go]
+
+abbrev Spec (es acc r : List WE) : Prop :=
+  Forest r ∧ (∀ d, d ∈ r → d ∈ es ∨ d ∈ acc) ∧ (∀ d, d ∈ acc → d ∈ r) ∧ ∀ d, d ∈ es → Conn r d.u d.v
+
+theorem go_spec : (es : List WE) → (u : UF) → (acc : List WE) → Inv u acc → Forest acc → Spec es acc (go u es acc)
+  | [], u, acc, _, F => by
+    rw [go_nil]
+    exact ⟨F, fun d m => Or.inr m, fun d m => m, fun d m => by cases m⟩
+  | e :: es, u, acc, I, F => by
+    rw [go_cons]
+    by_cases s : u.rep e.u = u.rep e.v
+    · rw [if_pos s]
+      obtain ⟨F', sub, keep, span⟩ := go_spec es u acc I F
+      refine ⟨F', fun d m => ?_, keep, fun d m => ?_⟩
+      · cases sub d m with
+        | inl k => exact Or.inl (List.mem_cons_of_mem e k)
+        | inr k => exact Or.inr k
+      · cases List.mem_cons.mp m with
+        | inl k => rw [k]; exact conn_mono acc _ keep _ _ ((I _ _).mp s)
+        | inr k => exact span d k
+    · rw [if_neg s]
+      have F2 : Forest (e :: acc) := Forest.cons F (fun c => s ((I _ _).mpr c))
+      obtain ⟨F', sub, keep, span⟩ := go_spec es _ (e :: acc) (inv_add u acc e I) F2
+      refine ⟨F', fun d m => ?_, fun d m => keep d (List.mem_cons_of_mem e m), fun d m => ?_⟩
+      · cases sub d m with
+        | inl k => exact Or.inl (List.mem_cons_of_mem e k)
+        | inr k =>
+          cases List.mem_cons.mp k with
+          | inl k2 => rw [k2]; exact Or.inl (List.mem_cons_self e es)
+          | inr k2 => exact Or.inr k2
+      · cases List.mem_cons.mp m with
+        | inl k => rw [k]; exact Conn.edge (keep e (List.mem_cons_self e acc))
+        | inr k => exact span d k
+
+/-! ## Sorting by weight, and the algorithm -/
+
+def insW (e : WE) : List WE → List WE
+  | [] => [e]
+  | d :: es => if e.w ≤ d.w then e :: d :: es else d :: insW e es
+
+def sortW : List WE → List WE
+  | [] => []
+  | e :: es => insW e (sortW es)
+
+theorem mem_insW (e x : WE) : (es : List WE) → (x ∈ insW e es ↔ x = e ∨ x ∈ es)
+  | [] => by
+    rw [insW]
+    constructor
+    · intro m
+      cases List.mem_cons.mp m with
+      | inl k => exact Or.inl k
+      | inr k => cases k
+    · intro h
+      cases h with
+      | inl k => rw [k]; exact List.mem_cons_self e []
+      | inr k => cases k
+  | d :: es => by
+    rw [insW]
+    by_cases c : e.w ≤ d.w
+    · rw [if_pos c]; exact List.mem_cons
+    · rw [if_neg c]
+      have ih := mem_insW e x es
+      constructor
+      · intro m
+        cases List.mem_cons.mp m with
+        | inl k => exact Or.inr (by rw [k]; exact List.mem_cons_self d es)
+        | inr k =>
+          cases ih.mp k with
+          | inl k2 => exact Or.inl k2
+          | inr k2 => exact Or.inr (List.mem_cons_of_mem d k2)
+      · intro h
+        cases h with
+        | inl k => exact List.mem_cons_of_mem d (ih.mpr (Or.inl k))
+        | inr k =>
+          cases List.mem_cons.mp k with
+          | inl k2 => rw [k2]; exact List.mem_cons_self d _
+          | inr k2 => exact List.mem_cons_of_mem d (ih.mpr (Or.inr k2))
+
+theorem mem_sortW (x : WE) : (es : List WE) → (x ∈ sortW es ↔ x ∈ es)
+  | [] => by rw [sortW]
+  | e :: es => by
+    rw [sortW]
+    refine (mem_insW e x _).trans ?_
+    constructor
+    · intro h
+      cases h with
+      | inl k => rw [k]; exact List.mem_cons_self e es
+      | inr k => exact List.mem_cons_of_mem e ((mem_sortW x es).mp k)
+    · intro h
+      cases List.mem_cons.mp h with
+      | inl k => exact Or.inl k
+      | inr k => exact Or.inr ((mem_sortW x es).mpr k)
+
+/-- **Kruskal's algorithm.** -/
+def kruskal (es : List WE) : List WE := go UnionFind.empty (sortW es) []
+
+theorem inv_empty : Inv UnionFind.empty [] unfolding UnionFind.empty := by
+  intro x y
+  constructor
+  · intro h
+    have e : x = y := by show UnionFind.empty.rep x = UnionFind.empty.rep y; exact h
+    rw [e]; exact Conn.refl y
+  · intro c
+    induction c with
+    | refl x => rfl
+    | edge m => cases m
+    | symm _ ih => exact ih.symm
+    | trans _ _ ih1 ih2 => exact ih1.trans ih2
+
+theorem kruskal_spec (es : List WE) : Spec (sortW es) [] (kruskal es) unfolding kruskal :=
+  go_spec (sortW es) _ [] inv_empty Forest.nil
+
+theorem kruskal_forest (es : List WE) : Forest (kruskal es) := (kruskal_spec es).1
+
+theorem kruskal_sub (es : List WE) (d : WE) (m : d ∈ kruskal es) : d ∈ es := by
+  cases (kruskal_spec es).2.1 d m with
+  | inl k => exact (mem_sortW d es).mp k
+  | inr k => cases k
+
+theorem kruskal_span (es : List WE) (d : WE) (m : d ∈ es) : Conn (kruskal es) d.u d.v :=
+  (kruskal_spec es).2.2.2 d ((mem_sortW d es).mpr m)
+
+def weight : List WE → Nat
+  | [] => 0
+  | e :: es => e.w + weight es
+
+end Kruskal
+end Leecs

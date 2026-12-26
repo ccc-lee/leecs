@@ -17,3 +17,6 @@ import Leecs.Automata.PDA
 import Leecs.Automata.Pumping
 import Leecs.Turing.Machine
 import Leecs.Turing.Universal
+import Leecs.Computability.Halting
+import Leecs.Computability.Lambda
+import Leecs.Computability.Mu

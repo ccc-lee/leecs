@@ -38,7 +38,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.5 | M3d 堆疊自動機（PDA）：aⁿbⁿ、回文、括號；CFG → PDA | ✅ |
 | v0.6 | M3e 抽取引理：aⁿbⁿ 非正規（pumping lemma 證明） | ✅ |
 | v0.7 | M3f 圖靈機與 LBA：單帶 TM 模擬器、aⁿbⁿcⁿ／ww 判定器、二進位加一、忙碌海狸；**通用圖靈機（UTM）** | ✅ |
-| v0.8 | M3g 可計算性：停機問題不可判定（對角化證明）、λ 演算、Church 1936（λ-可定義、正規形問題不可判定、Church 論題）、μ-遞迴 | ⬜ |
+| v0.8 | M3g 可計算性：停機問題不可判定（對角化證明）、λ 演算、Church 1936（λ-可定義、正規形問題不可判定、Church 論題）、μ-遞迴 | ✅ |
 | v0.9 | M3h 複雜度類別 P、NP、coNP、P vs NP；SAT 與 NP-complete：CNF、DPLL（可靠＋完備）、證書驗證器、歸約 3-SAT／團／獨立集／頂點覆蓋／子集和、Cook–Levin 陳述 | ⬜ |
 | v0.10 | M4a 命題（布林）邏輯：語法、真值表語意、Hilbert 系統、自然演繹、Gentzen 相繼式（LK），可靠性與完備性 | ⬜ |
 | v0.11 | M4b 自動證明（命題）：NNF/CNF/Tseitin、resolution＋反證法（可靠＋完備）、DPLL、tableau | ⬜ |
@@ -176,6 +176,19 @@ Gödel 編號 `encode`／`decode`（**`decode_encode`**）、一元位元編碼�
   λ 演算與 v0.7 的圖靈機三者互相模擬的構造展示；可證的方向（例如 μ-遞迴 → λ、λ 的求值器 → 圖靈機）盡量證明。
 
 ### M3g 可計算性與 λ 演算（`Leecs.Computability`, `Leecs.Lambda`）
+
+已完成（v0.8）：
+- `Computability.Halting`：**`cantor`**；抽象程式系統的 **`halting_undecidable`**（Turing 1936）與
+  **`church_undecidable`**（Church 1936：「有正規形」不是 λ-可定義的），共用 `diag_contra`；
+  具體圖靈機的 **`halts_semidecidable`**（停機可半判定）與 `haltsWithin_mono`。
+  說明：抽象版把「能造出對角反例程式」列為系統的假設（`System.diag`）；對具體 TM 造出這支程式需要把 `U` 寫成
+  TM 狀態表，留作展示。
+- `Computability.Lambda`：de Bruijn λ 項、代換、最左最外化簡、**`church_normal`**、Gödel 編號往返
+  **`parse_enc`**、**`succ_church`**（`SUCC ⌜n⌝ →β* ⌜n+1⌝`，後繼 λ-可定義）、**`omega_diverges`**（Ω 無正規形）；
+  範例：加、乘、冪、Kleene 前驅、以 Y 寫階乘。
+- `Computability.Mu`：μ-遞迴碼、帶燃料求值、原始遞迴的全函數求值器；**`add_correct`**、**`mul_correct`**、
+  **`pred_correct`**；範例：減法、以 μ 求整數平方根。
+- Church 論題（範例）：λ、μ 與 Lee 的 `+`、`*` 在小輸入上一致（tests/computability.lee）。
 - 以 Lee 函式為「程式」的停機問題對角化論證：不存在 `halts : Prog → Input → Bool` 的抽象版本。
 - 無型別 λ 演算（de Bruijn）：代換、β 化簡、正規序求值；Church 數；SKI 組合子。
 - 簡單型別 λ 演算：型別保持（subject reduction）、進展（progress）。

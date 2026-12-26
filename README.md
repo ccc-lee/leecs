@@ -20,6 +20,9 @@ lee test         # run tests/
 | `Leecs.Automata.Pumping` | pigeonhole, pumping lemma | pumping lemma for DFAs; aⁿbⁿ is not regular |
 | `Leecs.Turing.Machine` | Turing machines, binary increment | the increment machine is correct |
 | `Leecs.Turing.Universal` | Gödel numbering, universal program | encode/decode round trip; `U ⌜M⌝ w` = `M w` |
+| `Leecs.Computability.Halting` | Cantor, halting, Church's theorem | diagonal arguments; TM halting is semi-decidable |
+| `Leecs.Computability.Lambda` | untyped λ-calculus, Church numerals | numerals are normal; Gödel numbering round trip; `SUCC` λ-definable; Ω diverges |
+| `Leecs.Computability.Mu` | μ-recursive functions | `add`, `mul`, `pred` correct |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

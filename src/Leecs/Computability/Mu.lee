@@ -1,0 +1,147 @@
+/-! # μ-recursive functions (Gödel–Herbrand–Kleene)
+
+Codes for functions from vectors of numbers to vectors of numbers: zero,
+successor, projections, pairing, composition, primitive recursion and the
+μ-operator (least search). `eval` runs a code with fuel (μ may search
+forever); `evalPR` is the total evaluator of the primitive recursive part.
+
+Proved: the codes `add` and `mul` compute `+` and `*` (`add_correct`,
+`mul_correct`), and `pred` computes `n - 1` (`pred_correct`).
+Examples (tests/computability.lee): subtraction, integer square root by μ, and
+agreement with the λ-calculus (Church's thesis, by example). -/
+import Std.Arith
+import Std.ListLemmas
+
+namespace Leecs
+namespace Mu
+
+inductive Code where
+  | zero
+  | succ
+  | proj (i : Nat)
+  | pair (f g : Code)
+  | comp (f g : Code)
+  | prec (f g : Code)
+  | muFrom (m : Nat) (f : Code)
+
+open Code
+
+def hd : List Nat → Nat
+  | [] => 0
+  | a :: _ => a
+
+def nth : List Nat → Nat → Nat
+  | [], _ => 0
+  | a :: _, 0 => a
+  | _ :: l, i + 1 => nth l i
+
+/-- `μ f`: the least `n` with `f (n :: x) = 0`. -/
+def mu (f : Code) : Code := muFrom 0 f
+
+/-- Evaluation with fuel; `none` when the fuel runs out. -/
+def eval : Nat → Code → List Nat → Option (List Nat)
+  | 0, _, _ => none
+  | _ + 1, zero, _ => some [0]
+  | _ + 1, succ, x => some [hd x + 1]
+  | _ + 1, proj i, x => some [nth x i]
+  | k + 1, pair f g, x => match eval k f x with
+    | none => none
+    | some a => match eval k g x with
+      | none => none
+      | some b => some (a ++ b)
+  | k + 1, comp f g, x => match eval k g x with
+    | none => none
+    | some y => eval k f y
+  | k + 1, prec f _, [] => eval k f []
+  | k + 1, prec f _, 0 :: x => eval k f x
+  | k + 1, prec f g, (n + 1) :: x => match eval k (prec f g) (n :: x) with
+    | none => none
+    | some r => eval k g (n :: r ++ x)
+  | k + 1, muFrom m f, x => match eval k f (m :: x) with
+    | none => none
+    | some r => if hd r = 0 then some [m] else eval k (muFrom (m + 1) f) x
+
+/-- Primitive recursion as a loop. -/
+def precLoop (F G : List Nat → List Nat) : Nat → List Nat → List Nat
+  | 0, x => F x
+  | n + 1, x => G (n :: precLoop F G n x ++ x)
+
+/-- The total evaluator of the primitive recursive codes (`μ` gives `[]`). -/
+def evalPR : Code → List Nat → List Nat
+  | zero, _ => [0]
+  | succ, x => [hd x + 1]
+  | proj i, x => [nth x i]
+  | pair f g, x => evalPR f x ++ evalPR g x
+  | comp f g, x => evalPR f (evalPR g x)
+  | prec f g, x => match x with
+    | [] => evalPR f []
+    | n :: x => precLoop (evalPR f) (evalPR g) n x
+  | muFrom _ _, _ => []
+
+/-! ## Arithmetic -/
+
+/-- `add [a, b] = [b + a]` by recursion on `a`. -/
+def add : Code := prec (proj 0) (comp succ (proj 1))
+/-- `mul [a, b] = [a * b]`. -/
+def mul : Code := prec zero (comp add (pair (proj 1) (proj 2)))
+/-- `pred [n] = [n - 1]`. -/
+def pred : Code := prec zero (proj 0)
+/-- `monus [b, a] = [a - b]`. -/
+def monus : Code := prec (proj 0) (comp pred (proj 1))
+/-- `isqrt [x]`: the least `n` with `(n+1)² > x`. -/
+def isqrt : Code :=
+  mu (comp monus (pair (comp mul (pair (comp succ (proj 0)) (comp succ (proj 0)))) (comp succ (proj 1))))
+
+theorem hd_cons (a : Nat) (l : List Nat) : hd (a :: l) = a := by rw [hd]
+theorem nth_zero (a : Nat) (l : List Nat) : nth (a :: l) 0 = a := by rw [nth]
+theorem nth_succ (a : Nat) (l : List Nat) (i : Nat) : nth (a :: l) (i + 1) = nth l i := by rw [nth]
+
+theorem evalPR_prec (f g : Code) (n : Nat) (x : List Nat) :
+    evalPR (prec f g) (n :: x) = precLoop (evalPR f) (evalPR g) n x unfolding evalPR := rfl
+theorem evalPR_comp (f g : Code) (x : List Nat) : evalPR (comp f g) x = evalPR f (evalPR g x) unfolding evalPR := rfl
+theorem evalPR_pair (f g : Code) (x : List Nat) : evalPR (pair f g) x = evalPR f x ++ evalPR g x
+  unfolding evalPR := rfl
+theorem evalPR_succ (x : List Nat) : evalPR succ x = [hd x + 1] unfolding evalPR := rfl
+theorem evalPR_proj (i : Nat) (x : List Nat) : evalPR (proj i) x = [nth x i] unfolding evalPR := rfl
+theorem evalPR_zero (x : List Nat) : evalPR zero x = [0] unfolding evalPR := rfl
+theorem precLoop_zero (F G : List Nat → List Nat) (x : List Nat) : precLoop F G 0 x = F x unfolding precLoop := rfl
+theorem precLoop_succ (F G : List Nat → List Nat) (n : Nat) (x : List Nat) :
+    precLoop F G (n + 1) x = G (n :: precLoop F G n x ++ x) unfolding precLoop := rfl
+
+theorem add_loop (b : Nat) (r : List Nat) : (a : Nat) →
+    precLoop (evalPR (proj 0)) (evalPR (comp succ (proj 1))) a (b :: r) = [b + a]
+  | 0 => by rw [precLoop_zero, evalPR_proj, nth_zero, Nat.add_zero]
+  | a + 1 => by
+    rw [precLoop_succ, add_loop b r a, evalPR_comp, evalPR_proj, List.cons_append, List.cons_append,
+      List.nil_append, nth_succ, nth_zero, evalPR_succ, hd_cons, Nat.add_assoc]
+
+/-- **`add` computes addition.** -/
+theorem add_correct (a b : Nat) (r : List Nat) : evalPR add (a :: b :: r) = [a + b] unfolding add := by
+  rw [evalPR_prec, add_loop, Nat.add_comm]
+
+theorem mul_loop (b : Nat) (r : List Nat) : (a : Nat) →
+    precLoop (evalPR zero) (evalPR (comp add (pair (proj 1) (proj 2)))) a (b :: r) = [a * b]
+  | 0 => by rw [precLoop_zero, evalPR_zero, Nat.zero_mul]
+  | a + 1 => by
+    rw [precLoop_succ, mul_loop b r a, List.cons_append, List.cons_append, List.nil_append,
+      evalPR_comp, evalPR_pair, evalPR_proj, evalPR_proj]
+    have n1 : nth (a :: a * b :: b :: r) 1 = a * b := by rw [nth_succ, nth_zero]
+    have n2 : nth (a :: a * b :: b :: r) 2 = b := by rw [nth_succ, nth_succ, nth_zero]
+    rw [n1, n2, List.cons_append, List.nil_append, add_correct, Nat.succ_mul]
+
+/-- **`mul` computes multiplication.** -/
+theorem mul_correct (a b : Nat) (r : List Nat) : evalPR mul (a :: b :: r) = [a * b] unfolding mul := by
+  rw [evalPR_prec, mul_loop]
+
+/-- **`pred` computes `n - 1`.** -/
+theorem pred_correct (n : Nat) (r : List Nat) : evalPR pred (n :: r) = [n - 1] unfolding pred := by
+  rw [evalPR_prec]
+  cases n with
+  | zero => rw [precLoop_zero, evalPR_zero]; rfl
+  | succ n =>
+    rw [precLoop_succ, evalPR_proj, List.cons_append, nth_zero]
+    show [n] = [n + 1 - 1]
+    rw [Nat.add_sub_cancel]
+
+end Mu
+end Leecs

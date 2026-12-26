@@ -1,0 +1,57 @@
+-- Computability: λ-calculus arithmetic, μ-recursive functions, Church's thesis by example.
+import Leecs.Computability.Halting
+import Leecs.Computability.Lambda
+import Leecs.Computability.Mu
+
+open Leecs Leecs.Lambda Leecs.Lambda.Term
+
+/-- Read back a Church numeral. -/
+def countIter : Term → Option Nat
+  | var 0 => some 0
+  | app (var 1) t => (countIter t).map (· + 1)
+  | _ => none
+
+def toNat? (t : Term) : Option Nat :=
+  match t with
+  | lam (lam b) => countIter b
+  | _ => none
+
+def ev (t : Term) : Option Nat :=
+  match normalize 5000 t with
+  | none => none
+  | some r => toNat? r
+
+def lam2 (F : Term) (a b : Nat) : Option Nat := ev (app (app F (church a)) (church b))
+
+def muAdd (a b : Nat) : Nat := Mu.hd (Mu.evalPR Mu.add [a, b])
+def muMul (a b : Nat) : Nat := Mu.hd (Mu.evalPR Mu.mul [a, b])
+
+/-- λ, μ and Lee agree on + and * for all a, b < 4. -/
+def thesis : Bool :=
+  (List.range 4).all (fun a => (List.range 4).all (fun b =>
+    lam2 ADD a b == some (a + b) && muAdd a b == a + b &&
+    lam2 MUL a b == some (a * b) && muMul a b == a * b))
+
+example (n : Nat) : Steps (app SUCC (church n)) (church (n + 1)) := succ_church n
+example (a b : Nat) : Mu.evalPR Mu.mul [a, b] = [a * b] := Mu.mul_correct a b []
+
+def roundTrip (t : Term) : Bool :=
+  match parse (size t) (enc t) with
+  | some (u, []) => decide (u = t)
+  | _ => false
+
+def lines : List String :=
+  [s!"succ {ev (app SUCC (church 4))} add {lam2 ADD 2 3} mul {lam2 MUL 2 3} pow {lam2 POW 2 3}",
+   s!"pred {ev (app PRED (church 5))} fact {ev (app FACT (church 3))} omega {(normalize 1000 OMEGA).isNone}",
+   s!"godel {roundTrip FACT} length={(enc FACT).length}",
+   s!"mu add={Mu.eval 100 Mu.add [3, 4]} monus={Mu.eval 100 Mu.monus [3, 10]} isqrt={(List.range 11).map (fun x => Mu.hd ((Mu.eval 2000 Mu.isqrt [x]).getD []))}",
+   s!"thesis {thesis}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: succ (some 5) add (some 5) mul (some 6) pow (some 8)
+-- expect: pred (some 4) fact (some 6) omega true
+-- expect: godel true length=94
+-- expect: mu add=(some [7]) monus=(some [7]) isqrt=[0, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3]
+-- expect: thesis true

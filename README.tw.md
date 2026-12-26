@@ -20,6 +20,9 @@ lee test         # 執行 tests/
 | `Leecs.Automata.Pumping` | 鴿籠原理、抽取引理 | DFA 的抽取引理；aⁿbⁿ 不是正規語言 |
 | `Leecs.Turing.Machine` | 圖靈機、二進位加一 | 加一機正確 |
 | `Leecs.Turing.Universal` | Gödel 編號、通用程式 | 編碼／解碼往返；`U ⌜M⌝ w` = `M w` |
+| `Leecs.Computability.Halting` | Cantor、停機問題、Church 定理 | 對角化論證；TM 停機可半判定 |
+| `Leecs.Computability.Lambda` | 無型別 λ 演算、Church 數 | 數是正規形；Gödel 編號往返；`SUCC` λ-可定義；Ω 發散 |
+| `Leecs.Computability.Mu` | μ-遞迴函數 | `add`、`mul`、`pred` 正確 |
 | `Leecs.Grammar.CFG` | 上下文無關文法、推導樹語意 | `S → aSb \| ε` 恰好產生 aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | 無限制文法、喬姆斯基層級、BFS 產生器 | 算出的改寫都是推導步；產生的字都在語言中 |
 | `Leecs.Grammar.Examples` | aⁿbᵐ、aⁿbⁿ、回文、括號、aⁿbⁿcⁿ、a^(2^k) | 短字上文法 = 辨識器（測試） |

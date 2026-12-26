@@ -1,0 +1,290 @@
+/-! # The untyped λ-calculus (Church 1936)
+
+Terms in de Bruijn notation, capture-free substitution, normal-order
+reduction with fuel, Church numerals and their arithmetic, booleans, pairs,
+Kleene's predecessor, and the fixed-point combinator `Y`.
+
+Proved:
+- `church_normal`: every Church numeral is in normal form;
+- `parse_enc`: Gödel numbering of terms (`enc`) is decoded back by `parse`;
+- `succ_church`: `SUCC ⌜n⌝ →β* ⌜n+1⌝` for every `n` (λ-definability of the
+  successor, by a reduction proof).
+Examples (tests/lambda.lee): addition, multiplication, power, predecessor,
+factorial by `Y`, all checked by running the reducer. -/
+import Std.Arith
+import Std.ListLemmas
+
+namespace Leecs
+namespace Lambda
+
+inductive Term where
+  | var (n : Nat)
+  | app (f a : Term)
+  | lam (b : Term)
+deriving DecidableEq
+
+open Term
+
+/-- Increment the variables ≥ `k`. -/
+def lift (k : Nat) : Term → Term
+  | var n => if n < k then var n else var (n + 1)
+  | app f a => app (lift k f) (lift k a)
+  | lam b => lam (lift (k + 1) b)
+
+/-- Replace variable `k` by `s` and close the gap. -/
+def inst (k : Nat) (s : Term) : Term → Term
+  | var n => if n < k then var n else if n = k then s else var (n - 1)
+  | app f a => app (inst k s f) (inst k s a)
+  | lam b => lam (inst (k + 1) (lift 0 s) b)
+
+/-- One normal-order (leftmost-outermost) β-step. -/
+def step : Term → Option Term
+  | var _ => none
+  | lam b => match step b with
+    | none => none
+    | some b' => some (lam b')
+  | app f a => match f with
+    | lam b => some (inst 0 a b)
+    | _ => match step f with
+      | some f' => some (app f' a)
+      | none => match step a with
+        | none => none
+        | some a' => some (app f a')
+
+/-- Reduce until normal, with fuel. -/
+def normalize : Nat → Term → Option Term
+  | 0, _ => none
+  | n + 1, t => match step t with
+    | none => some t
+    | some t' => normalize n t'
+
+/-- Reflexive-transitive closure of `step`. -/
+inductive Steps : Term → Term → Prop where
+  | refl (t : Term) : Steps t t
+  | step {a b c : Term} : Lambda.step a = some b → Steps b c → Steps a c
+
+theorem step_var (n : Nat) : step (var n) = none unfolding step := rfl
+theorem step_lam (b : Term) : step (lam b) = (match step b with
+    | none => none
+    | some b' => some (lam b')) unfolding step := rfl
+theorem step_beta (b a : Term) : step (app (lam b) a) = some (inst 0 a b) unfolding step := rfl
+theorem step_app_var (n : Nat) (a : Term) : step (app (var n) a) = (match step a with
+    | none => none
+    | some a' => some (app (var n) a')) unfolding step := rfl
+
+/-! ## Church numerals -/
+
+/-- `f (f (… (f x)))` with `f = var 1`, `x = var 0`. -/
+def iter : Nat → Term
+  | 0 => var 0
+  | n + 1 => app (var 1) (iter n)
+
+def church (n : Nat) : Term := lam (lam (iter n))
+
+theorem iter_zero : iter 0 = var 0 := by rw [iter]
+theorem iter_succ (n : Nat) : iter (n + 1) = app (var 1) (iter n) := by rw [iter]
+
+theorem step_iter : (n : Nat) → step (iter n) = none
+  | 0 => by rw [iter_zero, step_var]
+  | n + 1 => by rw [iter_succ, step_app_var, step_iter n]
+
+/-- **Church numerals are normal forms.** -/
+theorem church_normal (n : Nat) : step (church n) = none unfolding church := by
+  rw [step_lam, step_lam, step_iter]
+
+/-! ## Gödel numbering of terms -/
+
+def enc : Term → List Nat
+  | var n => [0, n]
+  | app f a => 1 :: (enc f ++ enc a)
+  | lam b => 2 :: enc b
+
+def size : Term → Nat
+  | var _ => 1
+  | app f a => size f + size a + 1
+  | lam b => size b + 1
+
+/-- Parse one term off the front, with fuel. -/
+def parse : Nat → List Nat → Option (Term × List Nat)
+  | 0, _ => none
+  | _ + 1, 0 :: n :: r => some (var n, r)
+  | k + 1, 1 :: r => match parse k r with
+    | none => none
+    | some (f, r') => match parse k r' with
+      | none => none
+      | some (a, r'') => some (app f a, r'')
+  | k + 1, 2 :: r => match parse k r with
+    | none => none
+    | some (b, r') => some (lam b, r')
+  | _ + 1, _ => none
+
+theorem parse_var (k n : Nat) (r : List Nat) : parse (k + 1) (0 :: n :: r) = some (var n, r)
+  unfolding parse := rfl
+theorem parse_app (k : Nat) (r : List Nat) : parse (k + 1) (1 :: r) = (match parse k r with
+    | none => none
+    | some (f, r') => match parse k r' with
+      | none => none
+      | some (a, r'') => some (app f a, r'')) unfolding parse := rfl
+theorem parse_lam (k : Nat) (r : List Nat) : parse (k + 1) (2 :: r) = (match parse k r with
+    | none => none
+    | some (b, r') => some (lam b, r')) unfolding parse := rfl
+
+def bindApp (k : Nat) (f : Term) : Option (Term × List Nat) → Option (Term × List Nat)
+  | none => none
+  | some (a, r'') => some (app f a, r'')
+
+theorem enc_var (n : Nat) : enc (var n) = [0, n] := by rw [enc]
+theorem enc_app (f a : Term) : enc (app f a) = 1 :: (enc f ++ enc a) := by rw [enc]
+theorem enc_lam (b : Term) : enc (lam b) = 2 :: enc b := by rw [enc]
+theorem size_app (f a : Term) : size (app f a) = size f + size a + 1 := by rw [size]
+theorem size_lam (b : Term) : size (lam b) = size b + 1 := by rw [size]
+theorem size_var (n : Nat) : size (var n) = 1 := by rw [size]
+
+/-- **Decoding inverts the Gödel numbering**, given enough fuel. -/
+theorem parse_enc : (t : Term) → (k : Nat) → size t ≤ k → (r : List Nat) → parse k (enc t ++ r) = some (t, r)
+  | var n, k, h, r => by
+    rw [size_var] at h
+    obtain ⟨j, hj⟩ : ∃ j, k = j + 1 := ⟨k - 1, by omega⟩
+    rw [hj, enc_var, List.cons_append, List.cons_append, List.nil_append, parse_var]
+  | app f a, k, h, r => by
+    rw [size_app] at h
+    obtain ⟨j, hj⟩ : ∃ j, k = j + 1 := ⟨k - 1, by omega⟩
+    rw [hj, enc_app, List.cons_append, parse_app, List.append_assoc, parse_enc f j (by omega) (enc a ++ r)]
+    show (match parse j (enc a ++ r) with
+      | none => none
+      | some (a', r'') => some (app f a', r'')) = some (app f a, r)
+    rw [parse_enc a j (by omega) r]
+  | lam b, k, h, r => by
+    rw [size_lam] at h
+    obtain ⟨j, hj⟩ : ∃ j, k = j + 1 := ⟨k - 1, by omega⟩
+    rw [hj, enc_lam, List.cons_append, parse_lam, parse_enc b j (by omega) r]
+
+theorem decode_enc (t : Term) : parse (size t) (enc t) = some (t, []) := by
+  have := parse_enc t (size t) (Nat.le_refl _) []
+  rw [List.append_nil] at this
+  exact this
+
+/-! ## Combinators -/
+
+/-- `λn f x. f (n f x)` -/
+def SUCC : Term := lam (lam (lam (app (var 1) (app (app (var 2) (var 1)) (var 0)))))
+/-- `λm n f x. m f (n f x)` -/
+def ADD : Term := lam (lam (lam (lam (app (app (var 3) (var 1)) (app (app (var 2) (var 1)) (var 0))))))
+/-- `λm n f. m (n f)` -/
+def MUL : Term := lam (lam (lam (app (var 2) (app (var 1) (var 0)))))
+/-- `λm n. n m` -/
+def POW : Term := lam (lam (app (var 0) (var 1)))
+def TRUE : Term := lam (lam (var 1))
+def FALSE : Term := lam (lam (var 0))
+/-- `λn. n (λ_. FALSE) TRUE` -/
+def ISZERO : Term := lam (app (app (var 0) (lam FALSE)) TRUE)
+/-- Kleene: `λn f x. n (λg h. h (g f)) (λu. x) (λu. u)` -/
+def PRED : Term :=
+  lam (lam (lam (app (app (app (var 2) (lam (lam (app (var 0) (app (var 1) (var 3))))))
+    (lam (var 1))) (lam (var 0)))))
+/-- `λf. (λx. f (x x)) (λx. f (x x))` -/
+def Y : Term := lam (app (lam (app (var 1) (app (var 0) (var 0)))) (lam (app (var 1) (app (var 0) (var 0)))))
+/-- `Ω = (λx. x x)(λx. x x)` has no normal form. -/
+def OMEGA : Term := app (lam (app (var 0) (var 0))) (lam (app (var 0) (var 0)))
+
+/-- Factorial by the fixed point: `Y (λr n. ISZERO n 1 (MUL n (r (PRED n))))`. -/
+def FACT : Term :=
+  app Y (lam (lam (app (app (app ISZERO (var 0)) (church 1))
+    (app (app MUL (var 0)) (app (var 1) (app PRED (var 0)))))))
+
+theorem inst_self (k : Nat) (s : Term) : inst k s (var k) = s := by
+  rw [inst, if_neg (Nat.lt_irrefl k), if_pos rfl]
+
+theorem inst_app (k : Nat) (s f a : Term) : inst k s (app f a) = app (inst k s f) (inst k s a) := by
+  rw [inst]
+
+theorem omega_eq : OMEGA = app (lam (app (var 0) (var 0))) (lam (app (var 0) (var 0))) unfolding OMEGA := rfl
+
+theorem omega_step : step OMEGA = some OMEGA := by
+  rw [omega_eq, step_beta, inst_app, inst_self]
+
+/-- `Ω` never reaches a normal form: every amount of fuel runs out. -/
+theorem omega_diverges : (n : Nat) → normalize n OMEGA = none
+  | 0 => by rw [normalize]
+  | n + 1 => by
+    rw [normalize, omega_step]
+    exact omega_diverges n
+
+/-! ## The successor is λ-definable -/
+
+theorem inst_lt {k n : Nat} (s : Term) (h : n < k) : inst k s (var n) = var n := by
+  rw [inst, if_pos h]
+
+theorem inst_gt {k n : Nat} (s : Term) (h : k < n) : inst k s (var n) = var (n - 1) := by
+  rw [inst, if_neg (by omega), if_neg (by omega)]
+
+theorem inst_lam (k : Nat) (s b : Term) : inst k s (lam b) = lam (inst (k + 1) (lift 0 s) b) := by
+  rw [inst]
+
+theorem lift_lt {k n : Nat} (h : n < k) : lift k (var n) = var n := by
+  rw [lift, if_pos h]
+
+theorem lift_app (k : Nat) (f a : Term) : lift k (app f a) = app (lift k f) (lift k a) := by rw [lift]
+theorem lift_lam (k : Nat) (b : Term) : lift k (lam b) = lam (lift (k + 1) b) := by rw [lift]
+
+/-- `iter` with the function variable `f`. -/
+def iterF (f : Nat) : Nat → Term
+  | 0 => var 0
+  | n + 1 => app (var f) (iterF f n)
+
+theorem iterF_zero (f : Nat) : iterF f 0 = var 0 := by rw [iterF]
+theorem iterF_succ (f n : Nat) : iterF f (n + 1) = app (var f) (iterF f n) := by rw [iterF]
+
+theorem iter_eq : (n : Nat) → iter n = iterF 1 n
+  | 0 => by rw [iter_zero, iterF_zero]
+  | n + 1 => by rw [iter_succ, iterF_succ, iter_eq n]
+
+theorem lift_iterF {k : Nat} (hk : 2 ≤ k) : (n : Nat) → lift k (iterF 1 n) = iterF 1 n
+  | 0 => by rw [iterF_zero, lift_lt (by omega)]
+  | n + 1 => by rw [iterF_succ, lift_app, lift_lt (by omega), lift_iterF hk n]
+
+theorem church_eq (n : Nat) : church n = lam (lam (iterF 1 n)) unfolding church := by
+  show lam (lam (iter n)) = lam (lam (iterF 1 n))
+  rw [iter_eq]
+
+theorem lift_church (k : Nat) (n : Nat) : lift k (church n) = church n := by
+  rw [church_eq, lift_lam, lift_lam, lift_iterF (by omega)]
+
+theorem inst_iterF12 : (n : Nat) → inst 1 (var 2) (iterF 1 n) = iterF 2 n
+  | 0 => by rw [iterF_zero, iterF_zero, inst_lt _ (by omega)]
+  | n + 1 => by rw [iterF_succ, iterF_succ, inst_app, inst_self, inst_iterF12 n]
+
+theorem inst_iterF20 : (n : Nat) → inst 0 (var 0) (iterF 2 n) = iterF 1 n
+  | 0 => by rw [iterF_zero, iterF_zero, inst_self]
+  | n + 1 => by
+    rw [iterF_succ, iterF_succ, inst_app, inst_gt _ (by omega), inst_iterF20 n]
+    rfl
+
+theorem step_app_app (g b a : Term) : step (app (app g b) a) = (match step (app g b) with
+    | some f' => some (app f' a)
+    | none => match step a with
+      | none => none
+      | some a' => some (app (app g b) a')) unfolding step := rfl
+
+theorem succ_eq : SUCC = lam (lam (lam (app (var 1) (app (app (var 2) (var 1)) (var 0))))) unfolding SUCC := rfl
+
+/-- **The successor is λ-definable**: `SUCC ⌜n⌝` reduces to `⌜n+1⌝` (three β-steps). -/
+theorem succ_church (n : Nat) : Steps (app SUCC (church n)) (church (n + 1)) := by
+  have l2 : lift 0 (lift 0 (church n)) = church n := by rw [lift_church, lift_church]
+  have s1 : step (app SUCC (church n)) =
+      some (lam (lam (app (var 1) (app (app (church n) (var 1)) (var 0))))) := by
+    have k2 : (0 : Nat) + 1 + 1 = 2 := rfl
+    rw [succ_eq, step_beta, inst_lam, inst_lam, inst_app, inst_app, inst_app, l2, k2,
+      inst_lt (k := 2) (n := 1) _ (by omega), inst_lt (k := 2) (n := 0) _ (by omega), inst_self]
+  have s2 : step (lam (lam (app (var 1) (app (app (church n) (var 1)) (var 0))))) =
+      some (lam (lam (app (var 1) (app (lam (iterF 2 n)) (var 0))))) := by
+    have l1 : lift 0 (var 1) = var 2 := by rw [lift, if_neg (by omega)]
+    have k1 : (0 : Nat) + 1 = 1 := rfl
+    rw [step_lam, step_lam, step_app_var, step_app_app, church_eq, step_beta, inst_lam, l1, k1,
+      inst_iterF12]
+  have s3 : step (lam (lam (app (var 1) (app (lam (iterF 2 n)) (var 0))))) = some (church (n + 1)) := by
+    rw [step_lam, step_lam, step_app_var, step_beta, inst_iterF20, church_eq, iterF_succ]
+  exact Steps.step s1 (Steps.step s2 (Steps.step s3 (Steps.refl _)))
+
+end Lambda
+end Leecs

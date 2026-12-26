@@ -1,0 +1,129 @@
+/-! # Undecidability by diagonalization
+
+Cantor's argument and its two famous consequences (Turing 1936, Church 1936)
+share one skeleton: a decider `h` for a self-applicable property could be fed
+to a "contrary" program `e` that does the opposite of what `h` predicts about
+`e` on itself.
+
+- `cantor`: no list `f 0, f 1, …` contains every predicate on `Nat`.
+- `halting_undecidable`: in any programming system that can build the contrary
+  program of a computable decider (`System.diag`), no computable decider
+  decides halting.
+- `church_undecidable`: the same skeleton for "the λ-term has a normal form"
+  (Church): no λ-definable decider decides it.
+- `Leecs.Turing.halts_semidecidable`: halting of a Turing machine is
+  semi-decidable: a fuel search finds every halting run.
+
+The abstract systems name the one property of real programming languages the
+proofs need; `Leecs.Turing` and `Leecs.Lambda` are concrete models of them. -/
+import Leecs.Turing.Machine
+
+namespace Leecs
+
+/-- **Cantor**: every enumeration of predicates on `Nat` misses one. -/
+theorem cantor (f : Nat → Nat → Bool) : ∃ g : Nat → Bool, ∀ n, f n ≠ g :=
+  ⟨fun n => !f n n, fun n e => by
+    have h := congrFun e n
+    cases hf : f n n with
+    | false =>
+      rw [hf] at h
+      exact Bool.false_ne_true h
+    | true =>
+      rw [hf] at h
+      exact Bool.false_ne_true h.symm⟩
+
+/-- A programming system, as far as diagonalization needs it. -/
+structure System where
+  /-- Program `e` halts on input `x`. -/
+  Halts : Nat → Nat → Prop
+  /-- Total functions the system can compute. -/
+  Computable : (Nat → Nat → Bool) → Prop
+  /-- For a computable `h` there is a program that halts on `x` exactly when `h x x = false`. -/
+  diag : ∀ h, Computable h → ∃ e, ∀ x, Halts e x ↔ h x x = false
+
+/-- The contradiction at the heart of every diagonal argument. -/
+theorem diag_contra {P : Nat → Nat → Prop} (h : Nat → Nat → Bool) (e : Nat)
+    (he : ∀ x, P e x ↔ h x x = false) (hd : ∀ x y, h x y = true ↔ P x y) : False := by
+  cases hb : h e e with
+  | true =>
+    have h2 : h e e = false := (he e).mp ((hd e e).mp hb)
+    rw [hb] at h2
+    exact Bool.false_ne_true h2.symm
+  | false =>
+    have := (hd e e).mpr ((he e).mpr hb)
+    rw [hb] at this
+    exact Bool.false_ne_true this
+
+/-- **Turing 1936**: no computable function decides halting. -/
+theorem halting_undecidable (S : System) (h : Nat → Nat → Bool) (hc : S.Computable h) :
+    ¬ (∀ e x, h e x = true ↔ S.Halts e x) := by
+  intro hd
+  obtain ⟨e, he⟩ := S.diag h hc
+  exact diag_contra h e he hd
+
+/-- Church's setting: terms coded by numbers, `HasNF e x` says the term coded
+by `e` applied to the numeral of `x` has a normal form. -/
+structure LambdaSystem where
+  HasNF : Nat → Nat → Prop
+  Definable : (Nat → Nat → Bool) → Prop
+  /-- Given a λ-definable `h`, the term `λx. if h x x then Ω else 0` exists. -/
+  contrary : ∀ h, Definable h → ∃ e, ∀ x, HasNF e x ↔ h x x = false
+
+/-- **Church 1936**: having a normal form is not λ-definable. -/
+theorem church_undecidable (S : LambdaSystem) (h : Nat → Nat → Bool) (hc : S.Definable h) :
+    ¬ (∀ e x, h e x = true ↔ S.HasNF e x) := by
+  intro hd
+  obtain ⟨e, he⟩ := S.contrary h hc
+  exact diag_contra h e he hd
+
+namespace Turing
+
+variable {Q Γ : Type}
+
+/-- `M` halts on `w`. -/
+def TM.Halts (M : TM Q Γ) (w : List Γ) : Prop := ∃ n c, M.run n (M.init w) = some c
+
+/-- The semi-decider: try fuel `n`. -/
+def TM.haltsWithin (M : TM Q Γ) (n : Nat) (w : List Γ) : Bool :=
+  match M.run n (M.init w) with
+  | none => false
+  | some _ => true
+
+/-- **Halting is semi-decidable**: `M` halts on `w` iff some fuel shows it. -/
+theorem halts_semidecidable (M : TM Q Γ) (w : List Γ) : M.Halts w ↔ ∃ n, M.haltsWithin n w = true
+    unfolding TM.Halts TM.haltsWithin := by
+  constructor
+  · intro ⟨n, c, h⟩
+    refine ⟨n, ?_⟩
+    show (match M.run n (M.init w) with
+      | none => false
+      | some _ => true) = true
+    rw [h]
+  · intro ⟨n, h⟩
+    have h' : (match M.run n (M.init w) with
+      | none => false
+      | some _ => true) = true := h
+    cases hr : M.run n (M.init w) with
+    | none =>
+      rw [hr] at h'
+      exact (Bool.false_ne_true h').elim
+    | some c => exact ⟨n, c, hr⟩
+
+/-- Once halted, more fuel still halts with the same result. -/
+theorem haltsWithin_mono (M : TM Q Γ) (n : Nat) (w : List Γ) (h : M.haltsWithin n w = true) :
+    M.haltsWithin (n + 1) w = true unfolding TM.haltsWithin := by
+  cases hr : M.run n (M.init w) with
+  | none =>
+    have h' : (match M.run n (M.init w) with
+      | none => false
+      | some _ => true) = true := h
+    rw [hr] at h'
+    exact (Bool.false_ne_true h').elim
+  | some c =>
+    show (match M.run (n + 1) (M.init w) with
+      | none => false
+      | some _ => true) = true
+    rw [TM.run_mono M n _ c hr]
+
+end Turing
+end Leecs

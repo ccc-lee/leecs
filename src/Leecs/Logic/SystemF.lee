@@ -1,0 +1,435 @@
+/-! # System F (polymorphic λ-calculus)
+
+Girard–Reynolds System F with `unit`, in de Bruijn form for both type and
+term variables (ported from Ct's `SystemF`). Typing judgement `HasTy Δ Γ t A`
+(`Δ` type variables in scope, `Γ` the term context).
+
+Proved:
+- **`progress`**: a closed well-typed term is a value or steps;
+- **`infer_sound`**, **`infer_complete`**: the checker `infer` finds exactly
+  the type of a term (so typing is decidable, `typable_iff`, and types are
+  unique, `type_unique`);
+- `step?_sound`: the executable stepper follows `Step`.
+
+Examples in the test: polymorphic identity, Church numerals of type
+`∀X. (X → X) → X → X`, and self-application `λx:∀X.X→X. x [∀X.X→X] x`,
+which no simple type allows. -/
+import Std.Arith
+
+namespace Leecs
+namespace SystemF
+
+inductive Ty where
+  | var (n : Nat)
+  | unit
+  | arr (A B : Ty)
+  | all (A : Ty)
+deriving DecidableEq
+
+inductive Tm where
+  | var (i : Nat)
+  | unit
+  | lam (A : Ty) (t : Tm)
+  | app (t u : Tm)
+  | tlam (t : Tm)
+  | tapp (t : Tm) (A : Ty)
+
+/-! ## Shifting and substitution -/
+
+def shiftTy (c : Nat) : Ty → Ty
+  | .var n => if n < c then .var n else .var (n + 1)
+  | .unit => .unit
+  | .arr A B => .arr (shiftTy c A) (shiftTy c B)
+  | .all A => .all (shiftTy (c + 1) A)
+
+/-- Replace type variable `k` by `B`; higher variables drop by one. -/
+def substTy (k : Nat) (B : Ty) : Ty → Ty
+  | .var n => if n = k then B else if n < k then .var n else .var (n - 1)
+  | .unit => .unit
+  | .arr A C => .arr (substTy k B A) (substTy k B C)
+  | .all A => .all (substTy (k + 1) (shiftTy 0 B) A)
+
+def substTyTm (k : Nat) (B : Ty) : Tm → Tm
+  | .var i => .var i
+  | .unit => .unit
+  | .lam A t => .lam (substTy k B A) (substTyTm k B t)
+  | .app t u => .app (substTyTm k B t) (substTyTm k B u)
+  | .tlam t => .tlam (substTyTm (k + 1) (shiftTy 0 B) t)
+  | .tapp t A => .tapp (substTyTm k B t) (substTy k B A)
+
+def shift (c : Nat) : Tm → Tm
+  | .var i => if i < c then .var i else .var (i + 1)
+  | .unit => .unit
+  | .lam A t => .lam A (shift (c + 1) t)
+  | .app t u => .app (shift c t) (shift c u)
+  | .tlam t => .tlam (shift c t)
+  | .tapp t A => .tapp (shift c t) A
+
+def subst (k : Nat) (s : Tm) : Tm → Tm
+  | .var i => if i = k then s else if i < k then .var i else .var (i - 1)
+  | .unit => .unit
+  | .lam A t => .lam A (subst (k + 1) (shift 0 s) t)
+  | .app t u => .app (subst k s t) (subst k s u)
+  | .tlam t => .tlam (subst k s t)
+  | .tapp t A => .tapp (subst k s t) A
+
+/-! ## Reduction -/
+
+inductive Value : Tm → Prop where
+  | unit : Value .unit
+  | lam (A : Ty) (t : Tm) : Value (.lam A t)
+  | tlam (t : Tm) : Value (.tlam t)
+
+/-- Call-by-value; type abstractions are values. -/
+inductive Step : Tm → Tm → Prop where
+  | beta (A : Ty) (t v : Tm) : Value v → Step (.app (.lam A t) v) (subst 0 v t)
+  | appL {t t' : Tm} (u : Tm) : Step t t' → Step (.app t u) (.app t' u)
+  | appR {t u u' : Tm} : Value t → Step u u' → Step (.app t u) (.app t u')
+  | tbeta (t : Tm) (B : Ty) : Step (.tapp (.tlam t) B) (substTyTm 0 B t)
+  | tappL {t t' : Tm} (B : Ty) : Step t t' → Step (.tapp t B) (.tapp t' B)
+
+/-! ## Typing -/
+
+def lookup : List Ty → Nat → Option Ty
+  | [], _ => none
+  | a :: _, 0 => some a
+  | _ :: Γ, n + 1 => lookup Γ n
+
+def shiftCtx : List Ty → List Ty
+  | [] => []
+  | A :: Γ => shiftTy 0 A :: shiftCtx Γ
+
+inductive HasTy : Nat → List Ty → Tm → Ty → Prop where
+  | var {Δ : Nat} {Γ : List Ty} {i : Nat} {A : Ty} : lookup Γ i = some A → HasTy Δ Γ (.var i) A
+  | unit {Δ : Nat} {Γ : List Ty} : HasTy Δ Γ .unit .unit
+  | lam {Δ : Nat} {Γ : List Ty} {A B : Ty} {t : Tm} : HasTy Δ (A :: Γ) t B → HasTy Δ Γ (.lam A t) (.arr A B)
+  | app {Δ : Nat} {Γ : List Ty} {t u : Tm} {A B : Ty} :
+      HasTy Δ Γ t (.arr A B) → HasTy Δ Γ u A → HasTy Δ Γ (.app t u) B
+  | tlam {Δ : Nat} {Γ : List Ty} {t : Tm} {A : Ty} : HasTy (Δ + 1) (shiftCtx Γ) t A → HasTy Δ Γ (.tlam t) (.all A)
+  | tapp {Δ : Nat} {Γ : List Ty} {t : Tm} {A : Ty} (B : Ty) :
+      HasTy Δ Γ t (.all A) → HasTy Δ Γ (.tapp t B) (substTy 0 B A)
+
+theorem lookup_nil (n : Nat) : lookup [] n = none := by rw [lookup]
+
+/-! ## Progress -/
+
+theorem ty_unit {Δ : Nat} {Γ : List Ty} {T : Ty} (d : HasTy Δ Γ .unit T) : T = .unit := by
+  cases d
+  rfl
+
+theorem ty_lam {Δ : Nat} {Γ : List Ty} {A : Ty} {b : Tm} {T : Ty} (d : HasTy Δ Γ (.lam A b) T) : ∃ B, T = .arr A B := by
+  cases d with
+  | lam _ => exact ⟨_, rfl⟩
+
+theorem ty_tlam {Δ : Nat} {Γ : List Ty} {b : Tm} {T : Ty} (d : HasTy Δ Γ (.tlam b) T) : ∃ A, T = .all A := by
+  cases d with
+  | tlam _ => exact ⟨_, rfl⟩
+
+theorem canonical_arr {Δ : Nat} {t : Tm} {A B : Ty} (hv : Value t) (d : HasTy Δ [] t (.arr A B)) :
+    ∃ A0 b, t = .lam A0 b := by
+  cases hv with
+  | unit => cases ty_unit d
+  | lam A0 b => exact ⟨A0, b, rfl⟩
+  | tlam _ =>
+    obtain ⟨_, e⟩ := ty_tlam d
+    cases e
+
+theorem canonical_all {Δ : Nat} {t : Tm} {A : Ty} (hv : Value t) (d : HasTy Δ [] t (.all A)) :
+    ∃ b, t = .tlam b := by
+  cases hv with
+  | unit => cases ty_unit d
+  | lam _ _ =>
+    obtain ⟨_, e⟩ := ty_lam d
+    cases e
+  | tlam b => exact ⟨b, rfl⟩
+
+theorem progress' (Δ : Nat) (Γ : List Ty) (t : Tm) (A : Ty) (d : HasTy Δ Γ t A) :
+    Γ = [] → Value t ∨ ∃ t', Step t t' := by
+  induction d with
+  | var h =>
+    intro hΓ
+    rw [hΓ, lookup_nil] at h
+    cases h
+  | unit => intro _; exact Or.inl Value.unit
+  | lam _ _ => intro _; exact Or.inl (Value.lam _ _)
+  | app d e ih1 ih2 =>
+    intro hΓ
+    cases ih1 hΓ with
+    | inl hv1 =>
+      cases ih2 hΓ with
+      | inl hv2 =>
+        rw [hΓ] at d
+        obtain ⟨A', b, et⟩ := canonical_arr hv1 d
+        rw [et]
+        exact Or.inr ⟨_, Step.beta A' b _ hv2⟩
+      | inr h2 =>
+        obtain ⟨u', s⟩ := h2
+        exact Or.inr ⟨_, Step.appR hv1 s⟩
+    | inr h1 =>
+      obtain ⟨t', s⟩ := h1
+      exact Or.inr ⟨_, Step.appL _ s⟩
+  | tlam _ _ => intro _; exact Or.inl (Value.tlam _)
+  | tapp B d ih =>
+    intro hΓ
+    cases ih hΓ with
+    | inl hv =>
+      rw [hΓ] at d
+      obtain ⟨b, et⟩ := canonical_all hv d
+      rw [et]
+      exact Or.inr ⟨_, Step.tbeta b B⟩
+    | inr h1 =>
+      obtain ⟨t', s⟩ := h1
+      exact Or.inr ⟨_, Step.tappL B s⟩
+
+/-- **Progress.** -/
+theorem progress (t : Tm) (A : Ty) (d : HasTy 0 [] t A) : Value t ∨ ∃ t', Step t t' :=
+  progress' 0 [] t A d rfl
+
+/-! ## Type checking -/
+
+def mapArr (A : Ty) : Option Ty → Option Ty
+  | some B => some (.arr A B)
+  | none => none
+
+def mapAll : Option Ty → Option Ty
+  | some A => some (.all A)
+  | none => none
+
+def appTy1 : Ty → Ty → Option Ty
+  | .var _, _ => none
+  | .unit, _ => none
+  | .arr A B, A' => if A = A' then some B else none
+  | .all _, _ => none
+
+def appTy : Option Ty → Option Ty → Option Ty
+  | some T, some A' => appTy1 T A'
+  | some _, none => none
+  | none, _ => none
+
+def tappTy1 : Ty → Ty → Option Ty
+  | .var _, _ => none
+  | .unit, _ => none
+  | .arr _ _, _ => none
+  | .all A, B => some (substTy 0 B A)
+
+def tappTy : Option Ty → Ty → Option Ty
+  | some T, B => tappTy1 T B
+  | none, _ => none
+
+/-- **The type checker.** -/
+def infer : Nat → List Ty → Tm → Option Ty
+  | _, Γ, .var i => lookup Γ i
+  | _, _, .unit => some .unit
+  | Δ, Γ, .lam A t => mapArr A (infer Δ (A :: Γ) t)
+  | Δ, Γ, .app t u => appTy (infer Δ Γ t) (infer Δ Γ u)
+  | Δ, Γ, .tlam t => mapAll (infer (Δ + 1) (shiftCtx Γ) t)
+  | Δ, Γ, .tapp t B => tappTy (infer Δ Γ t) B
+
+theorem infer_var (Δ : Nat) (Γ : List Ty) (i : Nat) : infer Δ Γ (.var i) = lookup Γ i := by rw [infer]
+theorem infer_unit (Δ : Nat) (Γ : List Ty) : infer Δ Γ .unit = some .unit := by rw [infer]
+theorem infer_lam (Δ : Nat) (Γ : List Ty) (A : Ty) (t : Tm) : infer Δ Γ (.lam A t) = mapArr A (infer Δ (A :: Γ) t) := by
+  rw [infer]
+theorem infer_app (Δ : Nat) (Γ : List Ty) (t u : Tm) : infer Δ Γ (.app t u) = appTy (infer Δ Γ t) (infer Δ Γ u) := by
+  rw [infer]
+theorem infer_tlam (Δ : Nat) (Γ : List Ty) (t : Tm) : infer Δ Γ (.tlam t) = mapAll (infer (Δ + 1) (shiftCtx Γ) t) := by
+  rw [infer]
+theorem infer_tapp (Δ : Nat) (Γ : List Ty) (t : Tm) (B : Ty) : infer Δ Γ (.tapp t B) = tappTy (infer Δ Γ t) B := by
+  rw [infer]
+
+theorem mapArr_inv (A T : Ty) : (o : Option Ty) → mapArr A o = some T → ∃ B, o = some B ∧ T = .arr A B
+  | some B, h => by rw [mapArr] at h; cases h; exact ⟨B, rfl, rfl⟩
+  | none, h => by rw [mapArr] at h; cases h
+
+theorem mapAll_inv (T : Ty) : (o : Option Ty) → mapAll o = some T → ∃ A, o = some A ∧ T = .all A
+  | some A, h => by rw [mapAll] at h; cases h; exact ⟨A, rfl, rfl⟩
+  | none, h => by rw [mapAll] at h; cases h
+
+theorem appTy_inv (B : Ty) : (o1 o2 : Option Ty) → appTy o1 o2 = some B → ∃ A, o1 = some (.arr A B) ∧ o2 = some A
+  | none, _, h => by rw [appTy] at h; cases h
+  | some _, none, h => by rw [appTy] at h; cases h
+  | some T, some A', h => by
+    rw [appTy] at h
+    cases T with
+    | var _ => rw [appTy1] at h; cases h
+    | unit => rw [appTy1] at h; cases h
+    | all _ => rw [appTy1] at h; cases h
+    | arr A C =>
+      rw [appTy1] at h
+      by_cases e : A = A'
+      · rw [if_pos e] at h
+        cases h
+        rw [e]
+        exact ⟨A', rfl, rfl⟩
+      · rw [if_neg e] at h; cases h
+
+theorem tappTy_inv (B T : Ty) : (o : Option Ty) → tappTy o B = some T → ∃ A, o = some (.all A) ∧ T = substTy 0 B A
+  | none, h => by rw [tappTy] at h; cases h
+  | some U, h => by
+    rw [tappTy] at h
+    cases U with
+    | var _ => rw [tappTy1] at h; cases h
+    | unit => rw [tappTy1] at h; cases h
+    | arr _ _ => rw [tappTy1] at h; cases h
+    | all A => rw [tappTy1] at h; cases h; exact ⟨A, rfl, rfl⟩
+
+/-- **Soundness of the checker.** -/
+theorem infer_sound : (t : Tm) → (Δ : Nat) → (Γ : List Ty) → (T : Ty) → infer Δ Γ t = some T → HasTy Δ Γ t T
+  | .var i, Δ, Γ, T, h => by rw [infer_var] at h; exact HasTy.var h
+  | .unit, Δ, Γ, T, h => by rw [infer_unit] at h; cases h; exact HasTy.unit
+  | .lam A t, Δ, Γ, T, h => by
+    rw [infer_lam] at h
+    obtain ⟨B, hb, e⟩ := mapArr_inv A T _ h
+    rw [e]
+    exact HasTy.lam (infer_sound t Δ (A :: Γ) B hb)
+  | .app t u, Δ, Γ, T, h => by
+    rw [infer_app] at h
+    obtain ⟨A, h1, h2⟩ := appTy_inv T _ _ h
+    exact HasTy.app (infer_sound t Δ Γ _ h1) (infer_sound u Δ Γ A h2)
+  | .tlam t, Δ, Γ, T, h => by
+    rw [infer_tlam] at h
+    obtain ⟨A, hA, e⟩ := mapAll_inv T _ h
+    rw [e]
+    exact HasTy.tlam (infer_sound t (Δ + 1) (shiftCtx Γ) A hA)
+  | .tapp t B, Δ, Γ, T, h => by
+    rw [infer_tapp] at h
+    obtain ⟨A, hA, e⟩ := tappTy_inv B T _ h
+    rw [e]
+    exact HasTy.tapp B (infer_sound t Δ Γ _ hA)
+
+/-- **Completeness of the checker.** -/
+theorem infer_complete (Δ : Nat) (Γ : List Ty) (t : Tm) (T : Ty) (d : HasTy Δ Γ t T) : infer Δ Γ t = some T := by
+  induction d with
+  | var h => rw [infer_var]; exact h
+  | unit => rw [infer_unit]
+  | lam _ ih => rw [infer_lam, ih, mapArr]
+  | app _ _ ih1 ih2 => rw [infer_app, ih1, ih2, appTy, appTy1, if_pos rfl]
+  | tlam _ ih => rw [infer_tlam, ih, mapAll]
+  | tapp B _ ih => rw [infer_tapp, ih, tappTy, tappTy1]
+
+/-- Typing is decided by `infer`. -/
+theorem typable_iff (Δ : Nat) (Γ : List Ty) (t : Tm) (T : Ty) : HasTy Δ Γ t T ↔ infer Δ Γ t = some T :=
+  ⟨infer_complete Δ Γ t T, infer_sound t Δ Γ T⟩
+
+/-- **Types are unique.** -/
+theorem type_unique (Δ : Nat) (Γ : List Ty) (t : Tm) (A B : Ty) (ha : HasTy Δ Γ t A) (hb : HasTy Δ Γ t B) : A = B := by
+  have e := (infer_complete Δ Γ t A ha).symm.trans (infer_complete Δ Γ t B hb)
+  cases e
+  rfl
+
+/-! ## An executable stepper -/
+
+def isValue : Tm → Bool
+  | .var _ => false
+  | .unit => true
+  | .lam _ _ => true
+  | .app _ _ => false
+  | .tlam _ => true
+  | .tapp _ _ => false
+
+theorem value_of : (t : Tm) → isValue t = true → Value t
+  | .var _, h => by rw [isValue] at h; cases h
+  | .unit, _ => Value.unit
+  | .lam A b, _ => Value.lam A b
+  | .app _ _, h => by rw [isValue] at h; cases h
+  | .tlam b, _ => Value.tlam b
+  | .tapp _ _, h => by rw [isValue] at h; cases h
+
+def betaOf : Tm → Tm → Option Tm
+  | .var _, _ => none
+  | .unit, _ => none
+  | .lam _ b, v => some (subst 0 v b)
+  | .app _ _, _ => none
+  | .tlam _, _ => none
+  | .tapp _ _, _ => none
+
+def tbetaOf : Tm → Ty → Option Tm
+  | .var _, _ => none
+  | .unit, _ => none
+  | .lam _ _, _ => none
+  | .app _ _, _ => none
+  | .tlam b, B => some (substTyTm 0 B b)
+  | .tapp _ _, _ => none
+
+def mapL : Option Tm → Tm → Option Tm
+  | some t', u => some (.app t' u)
+  | none, _ => none
+
+def mapR (t : Tm) : Option Tm → Option Tm
+  | some u' => some (.app t u')
+  | none => none
+
+def mapT : Option Tm → Ty → Option Tm
+  | some t', B => some (.tapp t' B)
+  | none, _ => none
+
+def stepApp (t u : Tm) (st su : Option Tm) : Option Tm :=
+  if isValue t = true then (if isValue u = true then betaOf t u else mapR t su) else mapL st u
+
+def stepTapp (t : Tm) (B : Ty) (st : Option Tm) : Option Tm :=
+  if isValue t = true then tbetaOf t B else mapT st B
+
+def step? : Tm → Option Tm
+  | .var _ => none
+  | .unit => none
+  | .lam _ _ => none
+  | .app t u => stepApp t u (step? t) (step? u)
+  | .tlam _ => none
+  | .tapp t B => stepTapp t B (step? t)
+
+def run : Nat → Tm → Tm
+  | 0, t => t
+  | n + 1, t => match step? t with
+    | none => t
+    | some t' => run n t'
+
+theorem stepApp_eq (t u : Tm) (st su : Option Tm) :
+    stepApp t u st su = if isValue t = true then (if isValue u = true then betaOf t u else mapR t su) else mapL st u
+    unfolding stepApp := rfl
+theorem stepTapp_eq (t : Tm) (B : Ty) (st : Option Tm) :
+    stepTapp t B st = if isValue t = true then tbetaOf t B else mapT st B unfolding stepTapp := rfl
+
+/-- **The stepper follows `Step`.** -/
+theorem step?_sound : (t r : Tm) → step? t = some r → Step t r
+  | .var _, _, h => by rw [step?] at h; cases h
+  | .unit, _, h => by rw [step?] at h; cases h
+  | .lam _ _, _, h => by rw [step?] at h; cases h
+  | .tlam _, _, h => by rw [step?] at h; cases h
+  | .app t u, r, h => by
+    rw [step?, stepApp_eq] at h
+    by_cases hv : isValue t = true
+    · rw [if_pos hv] at h
+      by_cases hu : isValue u = true
+      · rw [if_pos hu] at h
+        cases t with
+        | lam A b => rw [betaOf] at h; cases h; exact Step.beta A b u (value_of u hu)
+        | var _ => rw [betaOf] at h; cases h
+        | unit => rw [betaOf] at h; cases h
+        | app _ _ => rw [betaOf] at h; cases h
+        | tlam _ => rw [betaOf] at h; cases h
+        | tapp _ _ => rw [betaOf] at h; cases h
+      · rw [if_neg hu] at h
+        cases e : step? u with
+        | none => rw [e, mapR] at h; cases h
+        | some u' => rw [e, mapR] at h; cases h; exact Step.appR (value_of t hv) (step?_sound u u' e)
+    · rw [if_neg hv] at h
+      cases e : step? t with
+      | none => rw [e, mapL] at h; cases h
+      | some t' => rw [e, mapL] at h; cases h; exact Step.appL u (step?_sound t t' e)
+  | .tapp t B, r, h => by
+    rw [step?, stepTapp_eq] at h
+    by_cases hv : isValue t = true
+    · rw [if_pos hv] at h
+      cases t with
+      | tlam b => rw [tbetaOf] at h; cases h; exact Step.tbeta b B
+      | var _ => rw [tbetaOf] at h; cases h
+      | unit => rw [tbetaOf] at h; cases h
+      | lam _ _ => rw [tbetaOf] at h; cases h
+      | app _ _ => rw [tbetaOf] at h; cases h
+      | tapp _ _ => rw [tbetaOf] at h; cases h
+    · rw [if_neg hv] at h
+      cases e : step? t with
+      | none => rw [e, mapT] at h; cases h
+      | some t' => rw [e, mapT] at h; cases h; exact Step.tappL B (step?_sound t t' e)
+
+end SystemF
+end Leecs

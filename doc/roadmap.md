@@ -54,6 +54,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.21 | 可計算性補充：Kleene 第二遞迴定理（可接受編號系統）、quine、Rice 定理及其推論 | ✅ |
 | v0.22 | Tseitin 轉換：線性大小 CNF 與可滿足性等價 `equisat` | ✅ |
 | v0.23 | 動態規劃：0/1 背包與 LCS，遞迴規格的最優性與可達性，表格版與規格相等 | ✅ |
+| v0.24 | System F（移植 Ct）：進展性、型別檢查器健全且完備（型別可判定、唯一）、可執行步進器 | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -287,7 +288,7 @@ Skolem 化、一階 resolution 與 Herbrand 定理留作待做（一階完備性
 
 已完成（v0.13，`Logic.STLC`）：簡單型別 λ 演算（bool、`ifte`）、de Bruijn 提升與代換；**`weaken`**、
 **`subst_typed`**、**`preservation`**、**`progress`**、**`type_safety`**；**`curry_howard`**（型別可居 ⟺ 蘊涵式自然演繹可證）；
-CBV 求值器 `run`。待做：HOL 本身（以 STLC 為項語言的高階邏輯）、強正規化、System F。
+CBV 求值器 `run`。**v0.24 已完成** `Logic.SystemF`：型別與項皆為 de Bruijn；`progress`、型別檢查器 `infer` 的 `infer_sound`／`infer_complete`（`typable_iff`、`type_unique`）、`step?_sound`；測試含 Church 數 `∀X.(X→X)→X→X` 與 STLC 無法定型的自我套用。System F 的保持性（需型別層替換引理）與強正規化留作待做；HOL 本身亦同。
 
 - 以簡單型別 λ 演算為基礎的 HOL（Church 的簡單型別論）：型別 `o`（命題）、`ι`、函數型別；β 化簡。
 - Curry–Howard：命題即型別、證明即程式（移植 Ct 的 `CurryHoward`）。

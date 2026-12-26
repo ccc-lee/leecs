@@ -1,0 +1,58 @@
+-- System F: type checking and evaluation.
+import Leecs.Logic.SystemF
+
+open Leecs Leecs.SystemF
+
+def showTy : Ty → String
+  | .var n => s!"X{n}"
+  | .unit => "1"
+  | .arr A B => s!"({showTy A} → {showTy B})"
+  | .all A => s!"(∀ {showTy A})"
+
+def showTm : Tm → String
+  | .var i => s!"#{i}"
+  | .unit => "()"
+  | .lam A t => s!"(λ:{showTy A}. {showTm t})"
+  | .app t u => s!"({showTm t} {showTm u})"
+  | .tlam t => s!"(Λ. {showTm t})"
+  | .tapp t A => s!"{showTm t} [{showTy A}]"
+
+def showInf (t : Tm) : String :=
+  match infer 0 [] t with
+  | some A => showTy A
+  | none => "ill-typed"
+
+/-- `Λ. λx:X. x` -/
+def idF : Tm := .tlam (.lam (.var 0) (.var 0))
+def idT : Ty := .all (.arr (.var 0) (.var 0))
+/-- Church numerals `∀X. (X → X) → X → X` -/
+def N : Ty := .all (.arr (.arr (.var 0) (.var 0)) (.arr (.var 0) (.var 0)))
+def zero : Tm := .tlam (.lam (.arr (.var 0) (.var 0)) (.lam (.var 0) (.var 0)))
+def succ : Tm := .lam N (.tlam (.lam (.arr (.var 0) (.var 0)) (.lam (.var 0)
+  (.app (.var 1) (.app (.app (.tapp (.var 2) (.var 0)) (.var 1)) (.var 0))))))
+def two : Tm := .app succ (.app succ zero)
+/-- Self-application, impossible with simple types. -/
+def selfApp : Tm := .lam idT (.app (.tapp (.var 0) idT) (.var 0))
+def bad : Tm := .lam .unit (.app (.var 0) (.var 0))
+
+def lines : List String :=
+  [s!"id : {showInf idF}",
+   s!"id [1] () : {showInf (.app (.tapp idF .unit) .unit)} ⇒ {showTm (run 10 (.app (.tapp idF .unit) .unit))}",
+   s!"zero : {showInf zero}",
+   s!"succ : {showInf succ}",
+   s!"two : {showInf two}",
+   s!"selfApp : {showInf selfApp}",
+   s!"selfApp id [1] () ⇒ {showTm (run 20 (.app (.tapp (.app selfApp idF) .unit) .unit))}",
+   s!"λx:1. x x : {showInf bad}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: id : (∀ (X0 → X0))
+-- expect: id [1] () : 1 ⇒ ()
+-- expect: zero : (∀ ((X0 → X0) → (X0 → X0)))
+-- expect: succ : ((∀ ((X0 → X0) → (X0 → X0))) → (∀ ((X0 → X0) → (X0 → X0))))
+-- expect: two : (∀ ((X0 → X0) → (X0 → X0)))
+-- expect: selfApp : ((∀ (X0 → X0)) → (∀ (X0 → X0)))
+-- expect: selfApp id [1] () ⇒ ()
+-- expect: λx:1. x x : ill-typed

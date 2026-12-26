@@ -1,0 +1,30 @@
+-- Number theory: extended Euclid, fast modular exponentiation, RSA with small primes.
+import Leecs.Algo.NumTheory
+
+open Leecs Leecs.NumTheory
+
+def p : Nat := 61
+def q : Nat := 53
+def n : Nat := p * q
+def phi : Nat := (p - 1) * (q - 1)
+def e : Nat := 17
+def d : Nat := inverse e phi
+
+def enc (msg : Nat) : Nat := powMod msg e n
+def dec (c : Nat) : Nat := powMod c d n
+
+def lines : List String :=
+  [s!"egcd 240 46: g = {(egcd 240 46).g}, x = {(egcd 240 46).x}, y = {(egcd 240 46).y}",
+   s!"2^100 mod 1000000007: fast {powMod 2 100 1000000007}, naive {2 ^ 100 % 1000000007}",
+   s!"RSA n = {n}, phi = {phi}, e = {e}, d = {d}, e·d mod phi = {e * d % phi}",
+   s!"encrypt 65 = {enc 65}, decrypt = {dec (enc 65)}",
+   s!"round trip of 0..3232 ok: {(List.range n).all (fun m => dec (enc m) == m)}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: egcd 240 46: g = 2, x = -9, y = 47
+-- expect: 2^100 mod 1000000007: fast 976371285, naive 976371285
+-- expect: RSA n = 3233, phi = 3120, e = 17, d = 2753, e·d mod phi = 1
+-- expect: encrypt 65 = 2790, decrypt = 65
+-- expect: round trip of 0..3232 ok: true

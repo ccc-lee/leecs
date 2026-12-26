@@ -1,0 +1,159 @@
+/-! # Number theory for cryptography
+
+- `mul_mod`, `pow_mod`: arithmetic modulo `m` may reduce at every step;
+- **`powMod_spec`**: fast (square-and-multiply) modular exponentiation computes
+  `a ^ n % m`, with recursion depth the number of bits of `n`;
+- **`egcd_bezout`**, **`egcd_gcd`**: the extended Euclidean algorithm returns
+  `g = gcd a b` with Bézout coefficients `a·x + b·y = g` (over `Int`);
+- `inverse`: a modular inverse from the Bézout coefficients.
+
+The test runs RSA with small primes (key generation, encryption, decryption);
+the RSA correctness theorem (Fermat/Euler) is not proved. -/
+import Std.Arith
+import Std.Nat
+import Std.Int
+import Std.Gcd
+
+namespace Leecs
+namespace NumTheory
+
+/-! ## Modular arithmetic -/
+
+theorem key (m q1 r1 q2 r2 : Nat) :
+    (m * q1 + r1) * (m * q2 + r2) = m * (q1 * (m * q2 + r2) + r1 * q2) + r1 * r2 := by ring
+
+theorem mul_mod (a b m : Nat) (hm : 1 ≤ m) : a * b % m = (a % m) * (b % m) % m := by
+  have ha := Nat.div_add_mod a m
+  have hb := Nat.div_add_mod b m
+  have e : (m * (a / m) + a % m) * (m * (b / m) + b % m) % m = (a % m) * (b % m) % m := by
+    rw [key, Nat.mod_add_mul_left _ _ m hm]
+  rw [ha, hb] at e
+  exact e
+
+theorem mod_mod (a m : Nat) (hm : 1 ≤ m) : a % m % m = a % m :=
+  Nat.mod_eq_of_lt _ _ (Nat.mod_lt a m hm)
+
+theorem pow_mod (a m : Nat) (hm : 1 ≤ m) : (n : Nat) → (a % m) ^ n % m = a ^ n % m
+  | 0 => by rw [Nat.pow_zero_eq, Nat.pow_zero_eq]
+  | n + 1 => by
+    rw [Nat.pow_succ_eq, Nat.pow_succ_eq, mul_mod _ _ m hm, mul_mod (a ^ n) a m hm, pow_mod a m hm n, mod_mod a m hm]
+
+theorem mul_mod_right (a x m : Nat) (hm : 1 ≤ m) : a * (x % m) % m = a * x % m := by
+  rw [mul_mod a (x % m) m hm, mod_mod x m hm, ← mul_mod a x m hm]
+
+/-! ## Fast exponentiation -/
+
+/-- `pm m k a n = a ^ n % m` when `n < 2 ^ k`; one squaring per bit. -/
+def pm (m : Nat) : Nat → Nat → Nat → Nat
+  | _, _, 0 => 1 % m
+  | 0, _, _ + 1 => 1 % m
+  | k + 1, a, n + 1 =>
+    if (n + 1) % 2 = 0 then pm m k (a * a % m) ((n + 1) / 2) else a * pm m k (a * a % m) ((n + 1) / 2) % m
+
+theorem pm_zero (m k a : Nat) : pm m k a 0 = 1 % m unfolding pm := by cases k <;> rfl
+theorem pm_succ (m k a n : Nat) :
+    pm m (k + 1) a (n + 1) = (if (n + 1) % 2 = 0 then pm m k (a * a % m) ((n + 1) / 2) else a * pm m k (a * a % m) ((n + 1) / 2) % m)
+    unfolding pm := rfl
+
+theorem sq_pow (a q : Nat) : (a * a) ^ q = a ^ (2 * q) := by
+  rw [Nat.pow_mul, Nat.pow_succ_eq, Nat.pow_succ_eq, Nat.pow_zero_eq, Nat.one_mul]
+
+theorem pm_spec (m : Nat) (hm : 1 ≤ m) : (k a n : Nat) → n < 2 ^ k → pm m k a n = a ^ n % m
+  | k, a, 0, _ => by rw [pm_zero, Nat.pow_zero_eq]
+  | 0, a, n + 1, h => by rw [Nat.pow_zero_eq] at h; omega
+  | k + 1, a, n + 1, h => by
+    rw [pm_succ]
+    have d := Nat.div_add_mod (n + 1) 2
+    have r := Nat.mod_lt (n + 1) 2 (by omega)
+    rw [Nat.pow_succ_eq] at h
+    have hq : (n + 1) / 2 < 2 ^ k := by omega
+    have ih := pm_spec m hm k (a * a % m) ((n + 1) / 2) hq
+    by_cases c : (n + 1) % 2 = 0
+    · rw [if_pos c, ih, pow_mod (a * a) m hm, sq_pow]
+      have e : 2 * ((n + 1) / 2) = n + 1 := by omega
+      rw [e]
+    · rw [if_neg c, ih, pow_mod (a * a) m hm, sq_pow, mul_mod_right a _ m hm]
+      rw [Nat.pow_succ_eq, Nat.mul_comm a]
+      have e : 2 * ((n + 1) / 2) = n := by omega
+      rw [e]
+
+theorem lt_two_pow : (n : Nat) → n < 2 ^ n
+  | 0 => by rw [Nat.pow_zero_eq]; omega
+  | n + 1 => by rw [Nat.pow_succ_eq]; have := lt_two_pow n; omega
+
+/-- **Fast modular exponentiation.** -/
+def powMod (a n m : Nat) : Nat := pm m n a n
+
+theorem powMod_spec (a n m : Nat) (hm : 1 ≤ m) : powMod a n m = a ^ n % m unfolding powMod :=
+  pm_spec m hm n a n (lt_two_pow n)
+
+/-! ## Extended Euclid -/
+
+structure EG where
+  g : Nat
+  x : Int
+  y : Int
+
+def back (a b : Nat) (r : EG) : EG := ⟨r.g, r.y - ((b / a : Nat) : Int) * r.x, r.x⟩
+
+def egcdF : Nat → Nat → Nat → EG
+  | _, 0, b => ⟨b, 0, 1⟩
+  | 0, _ + 1, b => ⟨b, 0, 1⟩
+  | k + 1, a + 1, b => back (a + 1) b (egcdF k (b % (a + 1)) (a + 1))
+
+/-- **Extended Euclid**: `gcd a b` with Bézout coefficients. -/
+def egcd (a b : Nat) : EG := egcdF (a + 1) a b
+
+theorem egcdF_zero (k b : Nat) : egcdF k 0 b = ⟨b, 0, 1⟩ unfolding egcdF := by cases k <;> rfl
+theorem egcdF_succ (k a b : Nat) : egcdF (k + 1) (a + 1) b = back (a + 1) b (egcdF k (b % (a + 1)) (a + 1))
+    unfolding egcdF := rfl
+theorem egcdF_out (a b : Nat) : egcdF 0 (a + 1) b = ⟨b, 0, 1⟩ unfolding egcdF := rfl
+theorem back_eq (a b : Nat) (r : EG) : back a b r = ⟨r.g, r.y - ((b / a : Nat) : Int) * r.x, r.x⟩ unfolding back := rfl
+
+abbrev Bez (a b : Nat) (r : EG) : Prop := (a : Int) * r.x + (b : Int) * r.y = (r.g : Int)
+
+theorem bez_back (a b : Nat) (r : EG) (h : Bez (b % a) a r) : Bez a b (back a b r) := by
+  rw [back_eq]
+  show (a : Int) * (r.y - ((b / a : Nat) : Int) * r.x) + (b : Int) * r.x = (r.g : Int)
+  have d : ((a * (b / a) + b % a : Nat) : Int) = (b : Int) := by rw [Nat.div_add_mod]
+  rw [Int.natCast_add, Int.natCast_mul] at d
+  have h' : ((b % a : Nat) : Int) * r.x + (a : Int) * r.y = (r.g : Int) := h
+  rw [← d]
+  rw [← h']
+  ring
+
+/-- **Bézout**: whatever the fuel, `a·x + b·y = g`. -/
+theorem egcdF_bezout : (k a b : Nat) → Bez a b (egcdF k a b)
+  | k, 0, b => by
+    rw [egcdF_zero]
+    show ((0 : Nat) : Int) * 0 + (b : Int) * 1 = (b : Int)
+    ring
+  | 0, a + 1, b => by
+    rw [egcdF_out]
+    show ((a + 1 : Nat) : Int) * 0 + (b : Int) * 1 = (b : Int)
+    ring
+  | k + 1, a + 1, b => by
+    rw [egcdF_succ]
+    exact bez_back _ _ _ (egcdF_bezout k _ _)
+
+theorem back_g (a b : Nat) (r : EG) : (back a b r).g = r.g := by rw [back_eq]
+
+/-- With enough fuel, `g` is the gcd. -/
+theorem egcdF_gcd : (k a b : Nat) → a < k → (egcdF k a b).g = Nat.gcd a b
+  | k, 0, b, _ => by rw [egcdF_zero, Nat.gcd_zero_left]
+  | 0, a + 1, b, h => by omega
+  | k + 1, a + 1, b, h => by
+    rw [egcdF_succ, back_g, Nat.gcd_succ]
+    have := Nat.mod_lt b (a + 1) (by omega)
+    exact egcdF_gcd k _ _ (by omega)
+
+theorem egcd_bezout (a b : Nat) : (a : Int) * (egcd a b).x + (b : Int) * (egcd a b).y = ((egcd a b).g : Int)
+    unfolding egcd := egcdF_bezout (a + 1) a b
+
+theorem egcd_gcd (a b : Nat) : (egcd a b).g = Nat.gcd a b unfolding egcd := egcdF_gcd (a + 1) a b (by omega)
+
+/-- `x` with `a·x ≡ 1 (mod m)` when `gcd a m = 1`. -/
+def inverse (a m : Nat) : Nat := ((egcd a m).x % (m : Int)).toNat
+
+end NumTheory
+end Leecs

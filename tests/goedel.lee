@@ -1,0 +1,36 @@
+-- Gödel numbering and the sentence that says "I am not provable".
+import Leecs.Logic.Goedel
+
+open Leecs Leecs.Goedel Leecs.Goedel.Tm Leecs.Goedel.Fm
+
+def showT : Tm → String
+  | var => "x"
+  | num n => if n < 100000 then s!"{n}" else s!"⌜…{(toString n).length} digits⌝"
+  | dg t => s!"dg({showT t})"
+
+def showF : Fm → String
+  | prov t => s!"Prov({showT t})"
+  | neg a => s!"¬{showF a}"
+  | imp a b => s!"({showF a} → {showF b})"
+
+def ok : Option Fm → Bool
+  | some _ => true
+  | none => false
+
+def lines : List String :=
+  [showF F0,
+   s!"⌜F0⌝ = {code F0}",
+   showF G,
+   s!"⌜G⌝ has {(toString (code G)).length} digits",
+   s!"{decide (evalT (dg (num (code F0))) = code G)}",
+   s!"{ok (decode (code G))} {ok (decode 5)}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: ¬Prov(dg(x))
+-- expect: ⌜F0⌝ = 153
+-- expect: ¬Prov(dg(153))
+-- expect: ⌜G⌝ has 49 digits
+-- expect: true
+-- expect: true false

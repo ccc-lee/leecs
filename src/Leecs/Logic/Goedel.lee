@@ -1,0 +1,400 @@
+/-! # Gödel's theorems
+
+**Concrete self-reference.** A small language whose formulas speak about
+numbers through terms `num n` and the *diagonal function* `dg t`, and one
+predicate `prov t` ("the formula with code `t` is provable"). Formulas get
+Gödel numbers by an injective coding (`decode_code`). The
+**diagonal lemma** `diagonal` says `dg ⌜F⌝` evaluates to the code of `F` with
+its own code plugged in, so the sentence `G = ¬prov(dg ⌜¬prov(dg x)⌝)`
+literally denotes its own code (`G_self`). Hence:
+- **`goedel_first`**: for any provability predicate that only proves true
+  sentences, `G` is true and not provable;
+- **`tarski`**: no predicate on codes is a truth predicate for this language.
+
+**Abstract provability logic** (Hilbert–Bernays–Löb conditions over any
+theory with modus ponens, the axioms K, S, and a diagonal lemma):
+- **`loeb`**: if `⊢ □P → P` then `⊢ P`;
+- **`goedel_second`**: a consistent theory does not prove `¬□⊥`;
+- **`goedel_first_syntactic`**: a consistent theory does not prove its Gödel sentence.
+
+**Through the halting problem**: `incomplete_of_halting`: a sound theory whose
+provability of halting sentences a program can decide cannot settle every
+halting sentence.
+
+**Completeness**: for propositional logic `completeness` restates
+`Leecs.Logic.valid_iff_lk`; the first-order theorem is in the roadmap's notes. -/
+import Std.Arith
+import Leecs.Turing.Universal
+import Leecs.Computability.Halting
+import Leecs.Logic.LK
+import Leecs.SetTheory.HF
+
+namespace Leecs
+namespace Goedel
+
+/-! ## Numbers ↔ bit strings -/
+
+def bv : Bool → Nat
+  | false => 0
+  | true => 1
+
+theorem bv_false : bv false = 0 := by rw [bv]
+theorem bv_true : bv true = 1 := by rw [bv]
+theorem bv_le (b : Bool) : bv b ≤ 1 := by cases b <;> (first | rw [bv_false]; omega | rw [bv_true]; omega)
+
+/-- A bit string as a number with a leading `1`. -/
+def nb : List Bool → Nat
+  | [] => 1
+  | b :: r => 2 * nb r + bv b
+
+/-- The bits of a number, low first, without the leading `1`. -/
+def bn : Nat → Nat → List Bool
+  | 0, _ => []
+  | f + 1, n => if n ≤ 1 then [] else decide (n % 2 = 1) :: bn f (n / 2)
+
+theorem nb_nil : nb [] = 1 := by rw [nb]
+theorem nb_cons (b : Bool) (r : List Bool) : nb (b :: r) = 2 * nb r + bv b := by rw [nb]
+theorem bn_zero (n : Nat) : bn 0 n = [] := by rw [bn]
+theorem bn_succ (f n : Nat) : bn (f + 1) n = if n ≤ 1 then [] else decide (n % 2 = 1) :: bn f (n / 2) := by rw [bn]
+
+theorem nb_big : (l : List Bool) → l.length + 1 ≤ nb l
+  | [] => by rw [nb_nil, List.length_nil]; omega
+  | b :: r => by
+    rw [nb_cons, List.length_cons]
+    have := nb_big r
+    omega
+
+theorem decide_bv (b : Bool) (x : Nat) : decide ((2 * x + bv b) % 2 = 1) = b := by
+  cases b with
+  | false =>
+    rw [bv_false]
+    have : ¬ (2 * x + 0) % 2 = 1 := by omega
+    exact Leecs.SetTheory.decide_false this
+  | true =>
+    rw [bv_true]
+    have : (2 * x + 1) % 2 = 1 := by omega
+    exact Leecs.SetTheory.decide_of this
+
+theorem bn_nb : (l : List Bool) → (f : Nat) → l.length ≤ f → bn f (nb l) = l
+  | [], 0, _ => by rw [bn_zero]
+  | [], f + 1, _ => by
+    rw [bn_succ, nb_nil, if_pos (Nat.le_refl 1)]
+  | b :: r, 0, h => by rw [List.length_cons] at h; omega
+  | b :: r, f + 1, h => by
+    rw [List.length_cons] at h
+    rw [bn_succ, nb_cons]
+    have k := nb_big r
+    have lb := bv_le b
+    rw [if_neg (by omega), decide_bv b (nb r)]
+    have e : (2 * nb r + bv b) / 2 = nb r := by omega
+    rw [e, bn_nb r f (by omega)]
+
+/-! ## The language -/
+
+inductive Tm where
+  | var
+  | num (n : Nat)
+  | dg (t : Tm)
+
+inductive Fm where
+  | prov (t : Tm)
+  | neg (f : Fm)
+  | imp (f g : Fm)
+
+open Tm Fm
+
+def encT : Tm → List Nat
+  | var => [0]
+  | num n => [1, n]
+  | dg t => 2 :: encT t
+
+def enc : Fm → List Nat
+  | prov t => 0 :: encT t
+  | neg f => 1 :: enc f
+  | imp f g => 2 :: (enc f ++ enc g)
+
+def mapDg : Option (Tm × List Nat) → Option (Tm × List Nat)
+  | none => none
+  | some (t, r) => some (dg t, r)
+
+def numOf : List Nat → Option (Tm × List Nat)
+  | [] => none
+  | n :: r => some (num n, r)
+
+/-- Parse a term, with fuel. -/
+def parseT : Nat → List Nat → Option (Tm × List Nat)
+  | 0, _ => none
+  | _ + 1, [] => none
+  | f + 1, k :: r => if k = 0 then some (var, r) else if k = 1 then numOf r else mapDg (parseT f r)
+
+def mapProv : Option (Tm × List Nat) → Option (Fm × List Nat)
+  | none => none
+  | some (t, r) => some (prov t, r)
+
+def mapNeg : Option (Fm × List Nat) → Option (Fm × List Nat)
+  | none => none
+  | some (a, r) => some (neg a, r)
+
+def mapImp (a : Fm) : Option (Fm × List Nat) → Option (Fm × List Nat)
+  | none => none
+  | some (b, r) => some (imp a b, r)
+
+def impK (p : List Nat → Option (Fm × List Nat)) : Option (Fm × List Nat) → Option (Fm × List Nat)
+  | none => none
+  | some (a, r) => mapImp a (p r)
+
+/-- Parse a formula, with fuel. -/
+def parseF : Nat → List Nat → Option (Fm × List Nat)
+  | 0, _ => none
+  | _ + 1, [] => none
+  | f + 1, k :: r =>
+    if k = 0 then mapProv (parseT f r) else if k = 1 then mapNeg (parseF f r) else impK (parseF f) (parseF f r)
+
+theorem parseT_succ (f k : Nat) (r : List Nat) : parseT (f + 1) (k :: r) =
+    (if k = 0 then some (var, r) else if k = 1 then numOf r else mapDg (parseT f r)) unfolding parseT := rfl
+theorem parseF_succ (f k : Nat) (r : List Nat) : parseF (f + 1) (k :: r) =
+    (if k = 0 then mapProv (parseT f r) else if k = 1 then mapNeg (parseF f r) else impK (parseF f) (parseF f r))
+    unfolding parseF := rfl
+
+theorem encT_var : encT var = [0] := by rw [encT]
+theorem encT_num (n : Nat) : encT (num n) = [1, n] := by rw [encT]
+theorem encT_dg (t : Tm) : encT (dg t) = 2 :: encT t := by rw [encT]
+theorem enc_prov (t : Tm) : enc (prov t) = 0 :: encT t := by rw [enc]
+theorem enc_neg (a : Fm) : enc (neg a) = 1 :: enc a := by rw [enc]
+theorem enc_imp (a b : Fm) : enc (imp a b) = 2 :: (enc a ++ enc b) := by rw [enc]
+
+theorem ne10 : ¬ (1 : Nat) = 0 := by omega
+theorem ne20 : ¬ (2 : Nat) = 0 := by omega
+theorem ne21 : ¬ (2 : Nat) = 1 := by omega
+
+theorem parseT_enc : (t : Tm) → (f : Nat) → (encT t).length ≤ f → (r : List Nat) →
+    parseT f (encT t ++ r) = some (t, r)
+  | var, 0, h, r => by rw [encT_var] at h; rw [List.length_cons] at h; omega
+  | var, f + 1, _, r => by
+    rw [encT_var, List.cons_append, List.nil_append, parseT_succ, if_pos rfl]
+  | num n, 0, h, r => by rw [encT_num, List.length_cons] at h; omega
+  | num n, f + 1, _, r => by
+    rw [encT_num, List.cons_append, List.cons_append, List.nil_append, parseT_succ, if_neg ne10, if_pos rfl, numOf]
+  | dg t, 0, h, r => by rw [encT_dg, List.length_cons] at h; omega
+  | dg t, f + 1, h, r => by
+    rw [encT_dg, List.length_cons] at h
+    rw [encT_dg, List.cons_append, parseT_succ, if_neg ne20, if_neg ne21, parseT_enc t f (by omega) r, mapDg]
+
+theorem parseF_enc : (a : Fm) → (f : Nat) → (enc a).length ≤ f → (r : List Nat) →
+    parseF f (enc a ++ r) = some (a, r)
+  | prov t, 0, h, r => by rw [enc_prov, List.length_cons] at h; omega
+  | prov t, f + 1, h, r => by
+    rw [enc_prov, List.length_cons] at h
+    rw [enc_prov, List.cons_append, parseF_succ, if_pos rfl, parseT_enc t f (by omega) r, mapProv]
+  | neg a, 0, h, r => by rw [enc_neg, List.length_cons] at h; omega
+  | neg a, f + 1, h, r => by
+    rw [enc_neg, List.length_cons] at h
+    rw [enc_neg, List.cons_append, parseF_succ, if_neg ne10, if_pos rfl, parseF_enc a f (by omega) r, mapNeg]
+  | imp a b, 0, h, r => by rw [enc_imp, List.length_cons] at h; omega
+  | imp a b, f + 1, h, r => by
+    rw [enc_imp, List.length_cons, List.length_append] at h
+    rw [enc_imp, List.cons_append, parseF_succ, if_neg ne20, if_neg ne21, List.append_assoc,
+      parseF_enc a f (by omega) (enc b ++ r), impK, parseF_enc b f (by omega) r, mapImp]
+
+def finish : Option (Fm × List Nat) → Option Fm
+  | some (a, []) => some a
+  | _ => none
+
+theorem finish_some (a : Fm) : finish (some (a, [])) = some a unfolding finish := rfl
+
+/-! ## Gödel numbers -/
+
+/-- The Gödel number `⌜a⌝`. -/
+def code (a : Fm) : Nat := nb (Turing.toBits (enc a))
+
+/-- Decode a Gödel number. -/
+def decode (n : Nat) : Option Fm :=
+  let l := Turing.ofBits (bn n n)
+  finish (parseF l.length l)
+
+/-- **Gödel numbering is injective**: decoding inverts coding. -/
+theorem decode_eq (n : Nat) : decode n = finish (parseF (Turing.ofBits (bn n n)).length (Turing.ofBits (bn n n)))
+    unfolding decode := rfl
+theorem code_eq (a : Fm) : code a = nb (Turing.toBits (enc a)) unfolding code := rfl
+
+theorem decode_code (a : Fm) : decode (code a) = some a := by
+  have big := nb_big (Turing.toBits (enc a))
+  rw [decode_eq, code_eq, bn_nb _ _ (by omega), Turing.ofBits_toBits]
+  have e := parseF_enc a (enc a).length (Nat.le_refl _) []
+  rw [List.append_nil] at e
+  rw [e, finish_some]
+
+/-! ## Substitution, meaning, the diagonal lemma -/
+
+/-- Put the numeral `n` for the variable. -/
+def substT (n : Nat) : Tm → Tm
+  | var => num n
+  | num m => num m
+  | dg t => dg (substT n t)
+
+def substF (n : Nat) : Fm → Fm
+  | prov t => prov (substT n t)
+  | neg a => neg (substF n a)
+  | imp a b => imp (substF n a) (substF n b)
+
+def diagOpt (n : Nat) : Option Fm → Nat
+  | none => 0
+  | some a => code (substF n a)
+
+/-- The diagonal function: `d(⌜A(x)⌝) = ⌜A(⌜A(x)⌝)⌝`. -/
+def diagN (n : Nat) : Nat := diagOpt n (decode n)
+
+def evalT : Tm → Nat
+  | var => 0
+  | num n => n
+  | dg t => diagN (evalT t)
+
+/-- Truth, given what `prov` means. -/
+def Sat (P : Nat → Prop) : Fm → Prop
+  | prov t => P (evalT t)
+  | neg a => ¬ Sat P a
+  | imp a b => Sat P a → Sat P b
+
+theorem evalT_num (n : Nat) : evalT (num n) = n := by rw [evalT]
+theorem evalT_dg (t : Tm) : evalT (dg t) = diagN (evalT t) unfolding evalT := rfl
+theorem sat_prov (P : Nat → Prop) (t : Tm) : Sat P (prov t) = P (evalT t) := by rw [Sat]
+theorem sat_neg (P : Nat → Prop) (a : Fm) : Sat P (neg a) = ¬ Sat P a := by rw [Sat]
+
+/-- **Diagonal lemma**: `dg ⌜A⌝` denotes the code of `A(⌜A⌝)`. -/
+theorem diagonal (a : Fm) : evalT (dg (num (code a))) = code (substF (code a) a) unfolding diagN := by
+  rw [evalT_dg, evalT_num]
+  show diagOpt (code a) (decode (code a)) = _
+  rw [decode_code, diagOpt]
+
+/-- `¬prov(dg x)`: "the diagonal of `x` is not provable". -/
+def F0 : Fm := neg (prov (dg var))
+
+/-- The Gödel sentence `¬prov(dg ⌜F0⌝)`. -/
+def G : Fm := substF (code F0) F0
+
+theorem G_def : G = substF (code F0) F0 unfolding G := rfl
+theorem F0_def : F0 = neg (prov (dg var)) unfolding F0 := rfl
+
+theorem substF_F0 (n : Nat) : substF n F0 = neg (prov (dg (num n))) := by
+  rw [F0_def, substF, substF, substT, substT]
+
+theorem G_eq : G = neg (prov (dg (num (code F0)))) := by
+  rw [G_def, substF_F0]
+
+/-- **`G` speaks about itself**: its term denotes its own code. -/
+theorem G_self : evalT (dg (num (code F0))) = code G unfolding G := diagonal F0
+
+/-- `G` is true iff `G` is not provable. -/
+theorem G_iff (P : Nat → Prop) : Sat P G ↔ ¬ P (code G) := by
+  have e : Sat P G = ¬ P (code G) := by
+    rw [G_eq, sat_neg, sat_prov, ← G_eq, G_self]
+  rw [e]
+
+/-- **Gödel's first incompleteness theorem** (semantic form): if everything
+provable is true, then `G` is true and not provable. -/
+theorem goedel_first (P : Nat → Prop) (sound : ∀ a, P (code a) → Sat P a) : Sat P G ∧ ¬ P (code G) := by
+  have n : ¬ P (code G) := fun p => (G_iff P).mp (sound G p) p
+  exact ⟨(G_iff P).mpr n, n⟩
+
+/-- **Tarski**: truth is not definable: no predicate on codes, read as `prov`,
+holds exactly of the codes of true sentences. -/
+theorem tarski : ¬ ∃ T : Nat → Prop, ∀ a, T (code a) ↔ Sat T a := by
+  intro ⟨T, h⟩
+  have k := G_iff T
+  have n : ¬ T (code G) := fun t => k.mp ((h G).mp t) t
+  exact n ((h G).mpr (k.mpr n))
+
+/-! ## Abstract provability logic -/
+
+/-- A theory with modus ponens, the Hilbert axioms K and S, double negation,
+the derivability conditions D1–D3 and a diagonal lemma. -/
+structure Theory where
+  Sen : Type
+  imp : Sen → Sen → Sen
+  bot : Sen
+  box : Sen → Sen
+  Prov : Sen → Prop
+  mp : ∀ {a b}, Prov (imp a b) → Prov a → Prov b
+  K : ∀ a b, Prov (imp a (imp b a))
+  S : ∀ a b c, Prov (imp (imp a (imp b c)) (imp (imp a b) (imp a c)))
+  dne : ∀ a, Prov (imp (imp (imp a bot) bot) a)
+  D1 : ∀ {a}, Prov a → Prov (box a)
+  D2 : ∀ a b, Prov (imp (box (imp a b)) (imp (box a) (box b)))
+  D3 : ∀ a, Prov (imp (box a) (box (box a)))
+  diag : ∀ p, ∃ l, Prov (imp l (imp (box l) p)) ∧ Prov (imp (imp (box l) p) l)
+
+namespace Theory
+
+variable (T : Theory)
+
+theorem compose {a b c : T.Sen} (h1 : T.Prov (T.imp a b)) (h2 : T.Prov (T.imp b c)) : T.Prov (T.imp a c) :=
+  T.mp (T.mp (T.S a b c) (T.mp (T.K _ a) h2)) h1
+
+theorem sRule {a b c : T.Sen} (h1 : T.Prov (T.imp a (T.imp b c))) (h2 : T.Prov (T.imp a b)) : T.Prov (T.imp a c) :=
+  T.mp (T.mp (T.S a b c) h1) h2
+
+theorem boxMp {a b : T.Sen} (h : T.Prov (T.imp a b)) : T.Prov (T.imp (T.box a) (T.box b)) :=
+  T.mp (T.D2 a b) (T.D1 h)
+
+/-- **Löb's theorem**: if `⊢ □P → P` then `⊢ P`. -/
+theorem loeb (p : T.Sen) (h : T.Prov (T.imp (T.box p) p)) : T.Prov p := by
+  obtain ⟨l, h1, h2⟩ := T.diag p
+  have s3 : T.Prov (T.imp (T.box l) (T.box (T.imp (T.box l) p))) := T.boxMp h1
+  have s5 : T.Prov (T.imp (T.box l) (T.imp (T.box (T.box l)) (T.box p))) := T.compose s3 (T.D2 _ _)
+  have s7 : T.Prov (T.imp (T.box l) (T.box p)) := T.sRule s5 (T.D3 l)
+  have s8 : T.Prov (T.imp (T.box l) p) := T.compose s7 h
+  have s9 : T.Prov l := T.mp h2 s8
+  exact T.mp s8 (T.D1 s9)
+
+/-- **Gödel's second incompleteness theorem**: a consistent theory does not
+prove its own consistency `¬□⊥`. -/
+theorem goedel_second (c : ¬ T.Prov T.bot) : ¬ T.Prov (T.imp (T.box T.bot) T.bot) :=
+  fun h => c (T.loeb T.bot h)
+
+/-- **First incompleteness, syntactic form**: the fixed point of `¬□x` is not
+provable in a consistent theory; if `□` is sound for it, neither is its negation. -/
+theorem goedel_first_syntactic (c : ¬ T.Prov T.bot) :
+    ∃ g, ¬ T.Prov g ∧ ((T.Prov (T.box g) → T.Prov g) → ¬ T.Prov (T.imp g T.bot)) := by
+  obtain ⟨g, h1, h2⟩ := T.diag T.bot
+  refine ⟨g, fun pg => c (T.mp (T.mp h1 pg) (T.D1 pg)), fun refl ng => ?_⟩
+  have nn : T.Prov (T.imp (T.imp (T.box g) T.bot) T.bot) := T.compose h2 ng
+  have bg : T.Prov (T.box g) := T.mp (T.dne _) nn
+  exact c (T.mp ng (refl bg))
+
+end Theory
+
+/-! ## Incompleteness through the halting problem -/
+
+/-- A theory with sentences "program `e` halts on `x`" and their negations. -/
+structure HaltTheory (S : System) where
+  Prov : Nat → Prop
+  halts : Nat → Nat → Nat
+  notHalts : Nat → Nat → Nat
+  sound1 : ∀ e x, Prov (halts e x) → S.Halts e x
+  sound2 : ∀ e x, Prov (notHalts e x) → ¬ S.Halts e x
+
+/-- **Incompleteness from undecidability**: if a program can decide which
+halting sentences are provable, some halting sentence is neither provable nor
+refutable. -/
+theorem incomplete_of_halting (S : System) (T : HaltTheory S) (h : Nat → Nat → Bool) (hc : S.Computable h)
+    (hp : ∀ e x, h e x = true ↔ T.Prov (T.halts e x)) :
+    ¬ ∀ e x, T.Prov (T.halts e x) ∨ T.Prov (T.notHalts e x) := by
+  intro comp
+  apply halting_undecidable S h hc
+  intro e x
+  constructor
+  · intro t
+    exact T.sound1 e x ((hp e x).mp t)
+  · intro hx
+    cases comp e x with
+    | inl p => exact (hp e x).mpr p
+    | inr q => exact ((T.sound2 e x q) hx).elim
+
+/-! ## Completeness -/
+
+/-- **Gödel's completeness theorem, propositional case**: a formula true under
+every assignment has a cut-free sequent proof (and conversely). -/
+theorem completeness (a : Logic.Form) : Logic.Valid a ↔ Logic.LK [] [a] := Logic.valid_iff_lk a
+
+end Goedel
+end Leecs

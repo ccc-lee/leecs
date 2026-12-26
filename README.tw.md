@@ -31,6 +31,7 @@ lee test         # 執行 tests/
 | `Leecs.Logic.Resolution` | 子句形式、resolution、反證證明器 | resolution 可靠且反證完備；有效 ⟺ 可反駁；證明器可靠 |
 | `Leecs.Logic.FOL` | 一階邏輯、結構、自然演繹 | 代換引理；一階自然演繹在每個結構中可靠 |
 | `Leecs.Logic.Unify` | Robinson 合一 | 回傳的代換是合一子 |
+| `Leecs.Logic.STLC` | 簡單型別 λ 演算 | progress、preservation、型別安全；Curry–Howard |
 | `Leecs.Grammar.CFG` | 上下文無關文法、推導樹語意 | `S → aSb \| ε` 恰好產生 aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | 無限制文法、喬姆斯基層級、BFS 產生器 | 算出的改寫都是推導步；產生的字都在語言中 |
 | `Leecs.Grammar.Examples` | aⁿbᵐ、aⁿbⁿ、回文、括號、aⁿbⁿcⁿ、a^(2^k) | 短字上文法 = 辨識器（測試） |

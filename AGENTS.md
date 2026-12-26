@@ -50,3 +50,6 @@ before writing `.lee` files: Lee looks like Lean 4 but is not Lean. Never edit t
 - `open Leecs.SAT` brings in `cond`, which clashes with the root `cond`: write `SAT.cond`, and rewrite with
   `cond_nil`/`cond_cons` rather than `rw [SAT.cond]`.
 - Small Bool identities: `cases x <;> cases y <;> decide` works where `rw` with arm equations gets stuck.
+- `ite` as a constructor name clashes with the root `ite`: use `ifte`.
+- Implicit binders in a theorem statement (`∀ {a}, …`) are introduced before `induction`, so the IH is not
+  general in them: state `∀ (a : Ty), …` explicitly and wrap it.

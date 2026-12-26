@@ -28,3 +28,4 @@ import Leecs.Logic.LK
 import Leecs.Logic.Resolution
 import Leecs.Logic.FOL
 import Leecs.Logic.Unify
+import Leecs.Logic.STLC

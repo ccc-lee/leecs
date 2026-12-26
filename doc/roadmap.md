@@ -43,7 +43,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.10 | M4a 命題（布林）邏輯：語法、真值表語意、Hilbert 系統、自然演繹、Gentzen 相繼式（LK），可靠性與完備性 | ✅ |
 | v0.11 | M4b 自動證明（命題）：NNF/CNF/Tseitin、resolution＋反證法（可靠＋完備）、DPLL、tableau | ✅ |
 | v0.12 | M4c 一階邏輯：項、公式、結構與語意、代換、Hilbert／自然演繹／LK、可靠性；Skolem 化、合一（unification）、一階 resolution、Herbrand | ✅ |
-| v0.13 | M4d 高階邏輯與型別論：簡單型別 λ 演算為基礎的 HOL、Curry–Howard、STLC 型別安全（移植 Ct） | ⬜ |
+| v0.13 | M4d 高階邏輯與型別論：簡單型別 λ 演算為基礎的 HOL、Curry–Howard、STLC 型別安全（移植 Ct） | ✅ |
 | v0.14 | M4e 集合論：ZFC 公理（以一階理論表述）、在 Lee 中的模型（遺傳有限集合 HF）、Russell 悖論、Cantor 定理、序數入門 | ⬜ |
 | v0.15 | M4f 哥德爾：完備定理（命題完整證明、一階以 Henkin／可數模型）、不完備定理（Gödel 編號、對角化引理、第一／第二不完備定理） | ⬜ |
 | v0.16 | M1 後半：堆積、雜湊表、Trie、Union-Find、圖 | ⬜ |
@@ -281,6 +281,11 @@ Skolem 化、一階 resolution 與 Herbrand 定理留作待做（一階完備性
   一階 resolution 與反證法、Herbrand 定理（有限例子）。範例：三段論、群論小定理、「每個人都有父親」。
 
 ### M4d 高階邏輯（`Leecs.Logic.HOL`）
+
+已完成（v0.13，`Logic.STLC`）：簡單型別 λ 演算（bool、`ifte`）、de Bruijn 提升與代換；**`weaken`**、
+**`subst_typed`**、**`preservation`**、**`progress`**、**`type_safety`**；**`curry_howard`**（型別可居 ⟺ 蘊涵式自然演繹可證）；
+CBV 求值器 `run`。待做：HOL 本身（以 STLC 為項語言的高階邏輯）、強正規化、System F。
+
 - 以簡單型別 λ 演算為基礎的 HOL（Church 的簡單型別論）：型別 `o`（命題）、`ι`、函數型別；β 化簡。
 - Curry–Howard：命題即型別、證明即程式（移植 Ct 的 `CurryHoward`）。
 - STLC 的 progress、preservation（移植 Ct 的 `Stlc`、`StlcData`、`StlcFix`），System F 的 progress。

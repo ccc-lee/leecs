@@ -1,0 +1,354 @@
+/-! # Simply typed λ-calculus and the Curry–Howard correspondence
+
+Types `base n | A ⇒ B | bool`; terms in de Bruijn form with booleans and
+`ifte` (if-then-else); call-by-value small-step reduction.
+
+Proved:
+- `weaken`, `subst_typed`: typing survives weakening and substitution;
+- **`preservation`**, **`progress`**: well-typed closed terms never get stuck
+  (`type_safety` for any number of steps);
+- **`curry_howard`**: a type is inhabited in context `Γ` iff it is provable
+  in implicational natural deduction from `Γ` (with `bool` read as `⊤`). -/
+import Std.Arith
+import Std.ListLemmas
+
+namespace Leecs
+namespace STLC
+
+inductive Ty where
+  | base (n : Nat)
+  | arr (a b : Ty)
+  | bool
+deriving DecidableEq
+
+inductive Tm where
+  | var (n : Nat)
+  | lam (a : Ty) (t : Tm)
+  | app (t u : Tm)
+  | tt
+  | ff
+  | ifte (c t e : Tm)
+
+open Ty Tm
+
+def lookup : List Ty → Nat → Option Ty
+  | [], _ => none
+  | a :: _, 0 => some a
+  | _ :: Γ, n + 1 => lookup Γ n
+
+inductive HasTy : List Ty → Tm → Ty → Prop where
+  | var {Γ : List Ty} {n : Nat} {a : Ty} : lookup Γ n = some a → HasTy Γ (var n) a
+  | lam {Γ : List Ty} {a b : Ty} {t : Tm} : HasTy (a :: Γ) t b → HasTy Γ (lam a t) (arr a b)
+  | app {Γ : List Ty} {a b : Ty} {t u : Tm} : HasTy Γ t (arr a b) → HasTy Γ u a → HasTy Γ (app t u) b
+  | tt {Γ : List Ty} : HasTy Γ tt bool
+  | ff {Γ : List Ty} : HasTy Γ ff bool
+  | ifte {Γ : List Ty} {a : Ty} {c t e : Tm} : HasTy Γ c bool → HasTy Γ t a → HasTy Γ e a → HasTy Γ (ifte c t e) a
+
+/-! ## Lifting and substitution -/
+
+def lift (k : Nat) : Tm → Tm
+  | var n => if n < k then var n else var (n + 1)
+  | lam a t => lam a (lift (k + 1) t)
+  | app t u => app (lift k t) (lift k u)
+  | tt => tt
+  | ff => ff
+  | ifte c t e => ifte (lift k c) (lift k t) (lift k e)
+
+def inst (k : Nat) (s : Tm) : Tm → Tm
+  | var n => if n < k then var n else if n = k then s else var (n - 1)
+  | lam a t => lam a (inst (k + 1) (lift 0 s) t)
+  | app t u => app (inst k s t) (inst k s u)
+  | tt => tt
+  | ff => ff
+  | ifte c t e => ifte (inst k s c) (inst k s t) (inst k s e)
+
+def insertAt : Nat → Ty → List Ty → List Ty
+  | 0, b, Γ => b :: Γ
+  | _ + 1, b, [] => [b]
+  | k + 1, b, a :: Γ => a :: insertAt k b Γ
+
+theorem lookup_nil (n : Nat) : lookup [] n = none := by rw [lookup]
+theorem lookup_zero (a : Ty) (Γ : List Ty) : lookup (a :: Γ) 0 = some a := by rw [lookup]
+theorem lookup_succ (a : Ty) (Γ : List Ty) (n : Nat) : lookup (a :: Γ) (n + 1) = lookup Γ n := by rw [lookup]
+
+theorem insertAt_zero (b : Ty) (Γ : List Ty) : insertAt 0 b Γ = b :: Γ unfolding insertAt := rfl
+theorem insertAt_succ (k : Nat) (b a : Ty) (Γ : List Ty) : insertAt (k + 1) b (a :: Γ) = a :: insertAt k b Γ
+  unfolding insertAt := rfl
+
+theorem lookup_insert_lt : (k : Nat) → (b : Ty) → (Γ : List Ty) → k ≤ Γ.length → (n : Nat) → n < k →
+    lookup (insertAt k b Γ) n = lookup Γ n
+  | 0, _, _, _, n, h => by omega
+  | k + 1, b, [], hk, n, h => by rw [List.length_nil] at hk; omega
+  | k + 1, b, a :: Γ, _, 0, _ => by rw [insertAt_succ, lookup_zero, lookup_zero]
+  | k + 1, b, a :: Γ, hk, n + 1, h => by
+    rw [List.length_cons] at hk
+    rw [insertAt_succ, lookup_succ, lookup_succ, lookup_insert_lt k b Γ (by omega) n (by omega)]
+
+theorem lookup_insert_ge : (k : Nat) → (b : Ty) → (Γ : List Ty) → k ≤ Γ.length → (n : Nat) → k ≤ n →
+    lookup (insertAt k b Γ) (n + 1) = lookup Γ n
+  | 0, b, Γ, _, n, _ => by rw [insertAt_zero, lookup_succ]
+  | k + 1, b, [], h, n, _ => by rw [List.length_nil] at h; omega
+  | k + 1, b, a :: Γ, h, n + 1, hn => by
+    rw [List.length_cons] at h
+    rw [insertAt_succ, lookup_succ, lookup_succ, lookup_insert_ge k b Γ (by omega) n (by omega)]
+  | k + 1, b, a :: Γ, _, 0, hn => by omega
+
+theorem lookup_insert_eq : (k : Nat) → (b : Ty) → (Γ : List Ty) → k ≤ Γ.length → lookup (insertAt k b Γ) k = some b
+  | 0, b, Γ, _ => by rw [insertAt_zero, lookup_zero]
+  | k + 1, b, [], h => by rw [List.length_nil] at h; omega
+  | k + 1, b, a :: Γ, h => by
+    rw [List.length_cons] at h
+    rw [insertAt_succ, lookup_succ, lookup_insert_eq k b Γ (by omega)]
+
+/-- **Weakening**: insert an unused variable. -/
+theorem weaken {Γ : List Ty} {t : Tm} {a : Ty} (h : HasTy Γ t a) :
+    ∀ k b, k ≤ Γ.length → HasTy (insertAt k b Γ) (lift k t) a := by
+  induction h with
+  | @var Γ n a hl =>
+    intro k b hk
+    rw [lift]
+    by_cases e : n < k
+    · rw [if_pos e]
+      exact HasTy.var (by rw [lookup_insert_lt k b Γ hk n e]; exact hl)
+    · rw [if_neg e]
+      exact HasTy.var (by rw [lookup_insert_ge k b Γ hk n (by omega)]; exact hl)
+  | @lam Γ a c t _ ih =>
+    intro k b hk
+    rw [lift]
+    have k1 := ih (k + 1) b (by rw [List.length_cons]; omega)
+    rw [insertAt_succ] at k1
+    exact HasTy.lam k1
+  | app _ _ ih1 ih2 => intro k b hk; rw [lift]; exact HasTy.app (ih1 k b hk) (ih2 k b hk)
+  | tt => intro k b _; rw [lift]; exact HasTy.tt
+  | ff => intro k b _; rw [lift]; exact HasTy.ff
+  | ifte _ _ _ ih1 ih2 ih3 => intro k b hk; rw [lift]; exact HasTy.ifte (ih1 k b hk) (ih2 k b hk) (ih3 k b hk)
+
+/-- **Substitution preserves typing.** -/
+theorem subst_typed {Δ : List Ty} {t : Tm} {a : Ty} (h : HasTy Δ t a) :
+    ∀ k b Γ s, Δ = insertAt k b Γ → k ≤ Γ.length → HasTy Γ s b → HasTy Γ (inst k s t) a := by
+  induction h with
+  | @var Δ n a hl =>
+    intro k b Γ s e hk hs
+    rw [inst]
+    rw [e] at hl
+    by_cases h1 : n < k
+    · rw [if_pos h1]
+      rw [lookup_insert_lt k b Γ hk n h1] at hl
+      exact HasTy.var hl
+    · rw [if_neg h1]
+      by_cases h2 : n = k
+      · rw [if_pos h2]
+        rw [h2, lookup_insert_eq k b Γ hk] at hl
+        cases hl
+        exact hs
+      · rw [if_neg h2]
+        obtain ⟨m, hm⟩ : ∃ m, n = m + 1 := ⟨n - 1, by omega⟩
+        rw [hm, lookup_insert_ge k b Γ hk m (by omega)] at hl
+        have e2 : m + 1 - 1 = m := by omega
+        rw [hm, e2]
+        exact HasTy.var hl
+  | @lam Δ a c t _ ih =>
+    intro k b Γ s e hk hs
+    rw [inst]
+    refine HasTy.lam (ih (k + 1) b (a :: Γ) (lift 0 s) (by rw [e, insertAt_succ]) (by rw [List.length_cons]; omega) ?_)
+    have w := weaken hs 0 a (Nat.zero_le _)
+    rw [insertAt_zero] at w
+    exact w
+  | app _ _ ih1 ih2 =>
+    intro k b Γ s e hk hs
+    rw [inst]
+    exact HasTy.app (ih1 k b Γ s e hk hs) (ih2 k b Γ s e hk hs)
+  | tt => intro k b Γ s _ _ _; rw [inst]; exact HasTy.tt
+  | ff => intro k b Γ s _ _ _; rw [inst]; exact HasTy.ff
+  | ifte _ _ _ ih1 ih2 ih3 =>
+    intro k b Γ s e hk hs
+    rw [inst]
+    exact HasTy.ifte (ih1 k b Γ s e hk hs) (ih2 k b Γ s e hk hs) (ih3 k b Γ s e hk hs)
+
+/-! ## Reduction -/
+
+inductive Value : Tm → Prop where
+  | lam (a : Ty) (t : Tm) : Value (lam a t)
+  | tt : Value tt
+  | ff : Value ff
+
+inductive Step : Tm → Tm → Prop where
+  | beta {a : Ty} {t v : Tm} : Value v → Step (app (lam a t) v) (inst 0 v t)
+  | app1 {t t' u : Tm} : Step t t' → Step (app t u) (app t' u)
+  | app2 {v u u' : Tm} : Value v → Step u u' → Step (app v u) (app v u')
+  | iteT {t e : Tm} : Step (ifte tt t e) t
+  | iteF {t e : Tm} : Step (ifte ff t e) e
+  | ite1 {c c' t e : Tm} : Step c c' → Step (ifte c t e) (ifte c' t e)
+
+/-- **Preservation**: a step keeps the type. -/
+theorem preservation' {t t' : Tm} (s : Step t t') : ∀ (a : Ty), HasTy [] t a → HasTy [] t' a := by
+  induction s with
+  | @beta b t v _ =>
+    intro a h
+    cases h with
+    | app ht hv =>
+      cases ht with
+      | lam hb => exact subst_typed hb 0 _ [] v (by rw [insertAt_zero]) (Nat.zero_le _) hv
+  | app1 _ ih =>
+    intro a h
+    cases h with
+    | app ht hu => exact HasTy.app (ih _ ht) hu
+  | app2 _ _ ih =>
+    intro a h
+    cases h with
+    | app ht hu => exact HasTy.app ht (ih _ hu)
+  | iteT =>
+    intro a h
+    cases h with
+    | ifte _ h2 _ => exact h2
+  | iteF =>
+    intro a h
+    cases h with
+    | ifte _ _ h3 => exact h3
+  | ite1 _ ih =>
+    intro a h
+    cases h with
+    | ifte h1 h2 h3 => exact HasTy.ifte (ih _ h1) h2 h3
+
+theorem preservation {t t' : Tm} {a : Ty} (s : Step t t') (h : HasTy [] t a) : HasTy [] t' a :=
+  preservation' s a h
+
+theorem canonical_arr {v : Tm} {a b : Ty} (hv : Value v) (h : HasTy [] v (arr a b)) : ∃ t, v = lam a t := by
+  cases hv with
+  | lam c t =>
+    cases h with
+    | lam _ => exact ⟨t, rfl⟩
+  | tt => cases h
+  | ff => cases h
+
+theorem canonical_bool {v : Tm} (hv : Value v) (h : HasTy [] v bool) : v = tt ∨ v = ff := by
+  cases hv with
+  | lam c t => cases h
+  | tt => exact Or.inl rfl
+  | ff => exact Or.inr rfl
+
+/-- **Progress**: a closed well-typed term is a value or can step. -/
+theorem progress {t : Tm} {a : Ty} (h : HasTy [] t a) : Value t ∨ ∃ t', Step t t' := by
+  generalize e : ([] : List Ty) = Γ at h
+  induction h with
+  | var hl =>
+    rw [← e, lookup_nil] at hl
+    cases hl
+  | lam _ _ => exact Or.inl (Value.lam _ _)
+  | @app _ _ _ t u ht hu ih1 ih2 =>
+    cases ih1 e with
+    | inr k =>
+      obtain ⟨t', s⟩ := k
+      exact Or.inr ⟨_, Step.app1 s⟩
+    | inl vt =>
+      cases ih2 e with
+      | inr k =>
+        obtain ⟨u', s⟩ := k
+        exact Or.inr ⟨_, Step.app2 vt s⟩
+      | inl vu =>
+        rw [← e] at ht
+        obtain ⟨b, hb⟩ := canonical_arr vt ht
+        rw [hb]
+        exact Or.inr ⟨_, Step.beta vu⟩
+  | tt => exact Or.inl Value.tt
+  | ff => exact Or.inl Value.ff
+  | @ifte _ _ c t1 t2 hc _ _ ih _ _ =>
+    cases ih e with
+    | inr k =>
+      obtain ⟨c', s⟩ := k
+      exact Or.inr ⟨_, Step.ite1 s⟩
+    | inl vc =>
+      rw [← e] at hc
+      cases canonical_bool vc hc with
+      | inl x => rw [x]; exact Or.inr ⟨_, Step.iteT⟩
+      | inr x => rw [x]; exact Or.inr ⟨_, Step.iteF⟩
+
+inductive Steps : Tm → Tm → Prop where
+  | refl (t : Tm) : Steps t t
+  | step {a b c : Tm} : Step a b → Steps b c → Steps a c
+
+/-- **Type safety**: whatever a well-typed closed term reduces to is a value or steps again. -/
+theorem type_safety {t t' : Tm} {a : Ty} (h : HasTy [] t a) (s : Steps t t') :
+    HasTy [] t' a ∧ (Value t' ∨ ∃ t'', Step t' t'') := by
+  induction s with
+  | refl _ => exact ⟨h, progress h⟩
+  | step s1 _ ih => exact ih (preservation s1 h)
+
+/-! ## Curry–Howard -/
+
+/-- Implicational natural deduction, with `bool` as a true proposition. -/
+inductive NDI : List Ty → Ty → Prop where
+  | hyp {Γ : List Ty} {a : Ty} : a ∈ Γ → NDI Γ a
+  | impI {Γ : List Ty} {a b : Ty} : NDI (a :: Γ) b → NDI Γ (arr a b)
+  | impE {Γ : List Ty} {a b : Ty} : NDI Γ (arr a b) → NDI Γ a → NDI Γ b
+  | top {Γ : List Ty} : NDI Γ bool
+
+theorem mem_of_lookup : (Γ : List Ty) → (n : Nat) → (a : Ty) → lookup Γ n = some a → a ∈ Γ
+  | [], n, a, h => by rw [lookup_nil] at h; cases h
+  | b :: Γ, 0, a, h => by rw [lookup_zero] at h; cases h; exact List.mem_cons_self _ _
+  | b :: Γ, n + 1, a, h => by rw [lookup_succ] at h; exact List.mem_cons_of_mem _ (mem_of_lookup Γ n a h)
+
+theorem lookup_of_mem : (Γ : List Ty) → (a : Ty) → a ∈ Γ → ∃ n, lookup Γ n = some a
+  | [], a, m => False.elim ((List.mem_nil_iff a).mp m)
+  | b :: Γ, a, m => by
+    cases List.mem_cons.mp m with
+    | inl e => exact ⟨0, by rw [lookup_zero, e]⟩
+    | inr k =>
+      obtain ⟨n, hn⟩ := lookup_of_mem Γ a k
+      exact ⟨n + 1, by rw [lookup_succ]; exact hn⟩
+
+/-- **Curry–Howard**: an inhabited type is a provable formula and back. -/
+theorem curry_howard (Γ : List Ty) (a : Ty) : (∃ t, HasTy Γ t a) ↔ NDI Γ a := by
+  constructor
+  · intro ⟨t, h⟩
+    induction h with
+    | @var Γ n a hl => exact NDI.hyp (mem_of_lookup Γ n a hl)
+    | lam _ ih => exact NDI.impI ih
+    | app _ _ ih1 ih2 => exact NDI.impE ih1 ih2
+    | tt => exact NDI.top
+    | ff => exact NDI.top
+    | ifte _ _ _ _ ih2 _ => exact ih2
+  · intro h
+    induction h with
+    | @hyp Γ a m =>
+      obtain ⟨n, hn⟩ := lookup_of_mem Γ a m
+      exact ⟨var n, HasTy.var hn⟩
+    | @impI Γ a b _ ih =>
+      obtain ⟨t, ht⟩ := ih
+      exact ⟨lam a t, HasTy.lam ht⟩
+    | impE _ _ ih1 ih2 =>
+      obtain ⟨t, ht⟩ := ih1
+      obtain ⟨u, hu⟩ := ih2
+      exact ⟨app t u, HasTy.app ht hu⟩
+    | top => exact ⟨tt, HasTy.tt⟩
+
+/-! ## An evaluator -/
+
+def isValue : Tm → Bool
+  | lam _ _ => true
+  | tt => true
+  | ff => true
+  | _ => false
+
+def step? : Tm → Option Tm
+  | app t u =>
+    match t with
+    | lam _ b => if isValue u = true then some (inst 0 u b) else (step? u).map (app t)
+    | _ => match step? t with
+      | some t' => some (app t' u)
+      | none => if isValue t = true then (step? u).map (app t) else none
+  | ifte c t e =>
+    match c with
+    | tt => some t
+    | ff => some e
+    | _ => (step? c).map (fun c' => ifte c' t e)
+  | _ => none
+
+def run : Nat → Tm → Tm
+  | 0, t => t
+  | n + 1, t => match step? t with
+    | none => t
+    | some t' => run n t'
+
+end STLC
+end Leecs

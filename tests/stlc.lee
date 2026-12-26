@@ -1,0 +1,38 @@
+-- Simply typed λ-calculus: evaluation, type safety, Curry–Howard.
+import Leecs.Logic.STLC
+
+open Leecs Leecs.STLC Leecs.STLC.Tm Leecs.STLC.Ty
+
+def showTm : Tm → String
+  | var n => s!"#{n}"
+  | lam _ t => s!"(λ.{showTm t})"
+  | app t u => s!"({showTm t} {showTm u})"
+  | tt => "tt"
+  | ff => "ff"
+  | ifte c t e => s!"(if {showTm c} then {showTm t} else {showTm e})"
+
+/-- `not = λx:bool. if x then ff else tt` -/
+def notT : Tm := lam bool (ifte (var 0) ff tt)
+/-- `K = λx:A. λy:B. x` proves `A ⇒ B ⇒ A`. -/
+def K : Tm := lam (base 0) (lam (base 1) (var 1))
+
+theorem not_typed : HasTy [] notT (arr bool bool) unfolding notT :=
+  HasTy.lam (HasTy.ifte (HasTy.var (by rw [lookup_zero])) HasTy.ff HasTy.tt)
+
+example : NDI [] (arr (base 0) (arr (base 1) (base 0))) :=
+  (curry_howard [] _).mp ⟨K, by unfold K; exact HasTy.lam (HasTy.lam (HasTy.var (by rw [lookup_succ, lookup_zero])))⟩
+
+example (t' : Tm) (s : Steps (app notT tt) t') : HasTy [] t' bool ∧ (Value t' ∨ ∃ t'', Step t' t'') :=
+  type_safety (HasTy.app not_typed HasTy.tt) s
+
+def lines : List String :=
+  [showTm (run 10 (app notT tt)),
+   showTm (run 10 (app notT (app notT ff))),
+   showTm (run 10 (app (app K tt) ff))]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: ff
+-- expect: ff
+-- expect: tt

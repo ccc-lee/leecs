@@ -60,6 +60,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.27 | IMP 與 Hoare 邏輯：大步語意、確定性、直譯器健全、Hoare 規則健全、乘法迴圈的推導 | ✅ |
 | v0.28 | Hoare 邏輯的相對完備性：最弱前置條件 `wp` 可推導，`der_iff_valid` | ✅ |
 | v0.29 | IMP 編譯到含跳躍的機器：條件碼短路、`compile_correct`（含 while）與 `machine_correct` | ✅ |
+| v0.30 | 型別推論：λ 項的限制式產生＋一階合一，`gen_sound`、`infer_sound` | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -293,7 +294,7 @@ Skolem 化、一階 resolution 與 Herbrand 定理留作待做（一階完備性
 
 已完成（v0.13，`Logic.STLC`）：簡單型別 λ 演算（bool、`ifte`）、de Bruijn 提升與代換；**`weaken`**、
 **`subst_typed`**、**`preservation`**、**`progress`**、**`type_safety`**；**`curry_howard`**（型別可居 ⟺ 蘊涵式自然演繹可證）；
-CBV 求值器 `run`。**v0.24 已完成** `Logic.SystemF`：型別與項皆為 de Bruijn；`progress`、型別檢查器 `infer` 的 `infer_sound`／`infer_complete`（`typable_iff`、`type_unique`）、`step?_sound`；測試含 Church 數 `∀X.(X→X)→X→X` 與 STLC 無法定型的自我套用。System F 的保持性（需型別層替換引理）與強正規化留作待做；HOL 本身亦同。
+CBV 求值器 `run`。**v0.30** `Logic.TypeInfer`：無型別 λ 項（de Bruijn）的 Curry 式簡單型別，限制式產生 `gen` 加上 v0.12 的合一演算法；**`gen_sound`**（限制式的任一解都給出型別）、**`infer_sound`**；測試推出 I、K、S、S K K、Church 數、合成的型別，並拒絕 `λx. x x`（出現檢查失敗；System F 可定型）。主型別性（principality）未證。**v0.24 已完成** `Logic.SystemF`：型別與項皆為 de Bruijn；`progress`、型別檢查器 `infer` 的 `infer_sound`／`infer_complete`（`typable_iff`、`type_unique`）、`step?_sound`；測試含 Church 數 `∀X.(X→X)→X→X` 與 STLC 無法定型的自我套用。System F 的保持性（需型別層替換引理）與強正規化留作待做；HOL 本身亦同。
 
 - 以簡單型別 λ 演算為基礎的 HOL（Church 的簡單型別論）：型別 `o`（命題）、`ι`、函數型別；β 化簡。
 - Curry–Howard：命題即型別、證明即程式（移植 Ct 的 `CurryHoward`）。

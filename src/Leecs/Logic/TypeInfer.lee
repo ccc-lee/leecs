@@ -1,0 +1,161 @@
+/-! # Type inference for the λ-calculus
+
+Curry-style simple types for untyped λ-terms (de Bruijn): constraint
+generation, then first-order unification (`Leecs.FOL.unifyAux`, proved sound
+in `Logic.Unify`). Types are first-order terms: a type variable is `var n`,
+`A → B` is `app2 0 A B`.
+- **`gen_sound`**: any solution of the generated constraints types the term;
+- **`infer_sound`**: an inferred type is a type of the term.
+
+The test infers `λx.x : a → a`, the `K` and `S` combinators, Church numerals,
+and rejects `λx. x x` (the occurs check fails), which System F types
+(`Logic.SystemF`). Principality (every type is an instance) is not proved. -/
+import Leecs.Logic.Unify
+
+namespace Leecs
+namespace TypeInfer
+
+open Leecs.FOL (Term substT unifyAux unifyAux_sound)
+open Leecs.FOL.Term
+
+inductive Lam where
+  | var (i : Nat)
+  | lam (t : Lam)
+  | app (t u : Lam)
+
+def arr (a b : Term) : Term := app2 0 a b
+
+def lookup : List Term → Nat → Option Term
+  | [], _ => none
+  | a :: _, 0 => some a
+  | _ :: Γ, n + 1 => lookup Γ n
+
+/-- Curry-style typing. -/
+inductive Typ : List Term → Lam → Term → Prop where
+  | var {Γ : List Term} {i : Nat} {A : Term} : lookup Γ i = some A → Typ Γ (.var i) A
+  | lam {Γ : List Term} {t : Lam} {A B : Term} : Typ (A :: Γ) t B → Typ Γ (.lam t) (arr A B)
+  | app {Γ : List Term} {t u : Lam} {A B : Term} : Typ Γ t (arr A B) → Typ Γ u A → Typ Γ (.app t u) B
+
+abbrev Cs := List (Term × Term)
+
+structure Out where
+  ty : Term
+  cs : Cs
+  next : Nat
+
+def lamOut (a : Term) : Option Out → Option Out
+  | some r => some ⟨arr a r.ty, r.cs, r.next⟩
+  | none => none
+
+def appOut (r1 : Out) : Option Out → Option Out
+  | some r2 => some ⟨var r2.next, r1.cs ++ r2.cs ++ [(r1.ty, arr r2.ty (var r2.next))], r2.next + 1⟩
+  | none => none
+
+def bindO : Option Out → (Out → Option Out) → Option Out
+  | some r, k => k r
+  | none, _ => none
+
+def varOut (n : Nat) : Option Term → Option Out
+  | some a => some ⟨a, [], n⟩
+  | none => none
+
+/-- Type and constraints, with fresh variables from `n` on. -/
+def gen : List Term → Lam → Nat → Option Out
+  | Γ, .var i, n => varOut n (lookup Γ i)
+  | Γ, .lam t, n => lamOut (var n) (gen (var n :: Γ) t (n + 1))
+  | Γ, .app t u, n => bindO (gen Γ t n) (fun r1 => appOut r1 (gen Γ u r1.next))
+
+def mapT (σ : Nat → Term) : List Term → List Term
+  | [] => []
+  | a :: Γ => substT σ a :: mapT σ Γ
+
+theorem lookup_map (σ : Nat → Term) : (Γ : List Term) → (i : Nat) → (A : Term) → lookup Γ i = some A →
+    lookup (mapT σ Γ) i = some (substT σ A)
+  | [], i, A, h => by rw [lookup] at h; cases h
+  | a :: Γ, 0, A, h => by rw [lookup] at h; cases h; rw [mapT, lookup]
+  | a :: Γ, i + 1, A, h => by rw [lookup] at h; rw [mapT, lookup]; exact lookup_map σ Γ i A h
+
+abbrev Solves (σ : Nat → Term) (C : Cs) : Prop := ∀ p, p ∈ C → substT σ p.1 = substT σ p.2
+
+theorem substT_arr (σ : Nat → Term) (a b : Term) : substT σ (arr a b) = arr (substT σ a) (substT σ b) unfolding arr := by
+  rw [substT]; rfl
+
+/-- **Soundness of constraint generation.** -/
+theorem gen_sound : (t : Lam) → (Γ : List Term) → (n : Nat) → (r : Out) → gen Γ t n = some r →
+    (σ : Nat → Term) → Solves σ r.cs → Typ (mapT σ Γ) t (substT σ r.ty)
+  | .var i, Γ, n, r, h, σ, _ => by
+    rw [gen] at h
+    cases e : lookup Γ i with
+    | none => rw [e, varOut] at h; cases h
+    | some a =>
+      rw [e, varOut] at h
+      cases h
+      exact Typ.var (lookup_map σ Γ i a e)
+  | .lam t, Γ, n, r, h, σ, hs => by
+    rw [gen] at h
+    cases e : gen (var n :: Γ) t (n + 1) with
+    | none => rw [e, lamOut] at h; cases h
+    | some r' =>
+      rw [e, lamOut] at h
+      cases h
+      have k := gen_sound t (var n :: Γ) (n + 1) r' e σ hs
+      rw [mapT] at k
+      show Typ (mapT σ Γ) (.lam t) (substT σ (arr (var n) r'.ty))
+      rw [substT_arr]
+      exact Typ.lam k
+  | .app t u, Γ, n, r, h, σ, hs => by
+    rw [gen] at h
+    cases e1 : gen Γ t n with
+    | none => rw [e1, bindO] at h; cases h
+    | some r1 =>
+      rw [e1, bindO] at h
+      have h' : appOut r1 (gen Γ u r1.next) = some r := h
+      cases e2 : gen Γ u r1.next with
+      | none => rw [e2, appOut] at h'; cases h'
+      | some r2 =>
+        rw [e2, appOut] at h'
+        cases h'
+        have s1 : Solves σ r1.cs := fun p m => hs p (List.mem_append.mpr (Or.inl (List.mem_append.mpr (Or.inl m))))
+        have s2 : Solves σ r2.cs := fun p m => hs p (List.mem_append.mpr (Or.inl (List.mem_append.mpr (Or.inr m))))
+        have s3 := hs (r1.ty, arr r2.ty (var r2.next)) (List.mem_append.mpr (Or.inr (List.mem_cons_self _ _)))
+        have k1 := gen_sound t Γ n r1 e1 σ s1
+        have k2 := gen_sound u Γ r1.next r2 e2 σ s2
+        rw [s3, substT_arr] at k1
+        exact Typ.app k1 k2
+
+/-- **Type inference.** -/
+def solveO (fuel : Nat) : Option Out → Option Term
+  | some r => applyO r.ty (unifyAux fuel r.cs)
+  | none => none
+where
+  applyO (ty : Term) : Option (Nat → Term) → Option Term
+    | some σ => some (substT σ ty)
+    | none => none
+
+def infer (fuel : Nat) (t : Lam) : Option Term := solveO fuel (gen [] t 0)
+
+theorem solveO_none (fuel : Nat) : solveO fuel none = none unfolding solveO := rfl
+theorem solveO_some (fuel : Nat) (r : Out) : solveO fuel (some r) = solveO.applyO r.ty (unifyAux fuel r.cs)
+  unfolding solveO := rfl
+theorem applyO_none (ty : Term) : solveO.applyO ty none = none unfolding solveO.applyO := rfl
+theorem applyO_some (ty : Term) (σ : Nat → Term) : solveO.applyO ty (some σ) = some (substT σ ty)
+  unfolding solveO.applyO := rfl
+
+/-- **Soundness of inference.** -/
+theorem infer_sound (fuel : Nat) (t : Lam) (T : Term) (h : infer fuel t = some T) : Typ [] t T unfolding infer := by
+  have h' : solveO fuel (gen [] t 0) = some T := h
+  cases e : gen [] t 0 with
+  | none => rw [e, solveO_none] at h'; cases h'
+  | some r =>
+    rw [e, solveO_some] at h'
+    cases e2 : unifyAux fuel r.cs with
+    | none => rw [e2, applyO_none] at h'; cases h'
+    | some σ =>
+      rw [e2, applyO_some] at h'
+      cases h'
+      have k := gen_sound t [] 0 r e σ (unifyAux_sound fuel r.cs σ e2)
+      rw [mapT] at k
+      exact k
+
+end TypeInfer
+end Leecs

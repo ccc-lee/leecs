@@ -50,3 +50,4 @@ import Leecs.Algo.Huffman
 import Leecs.Compiler.StackVM
 import Leecs.Compiler.Hoare
 import Leecs.Compiler.Jump
+import Leecs.Logic.TypeInfer

@@ -1,0 +1,57 @@
+-- Type inference for untyped λ-terms (constraints + unification).
+import Leecs.Logic.TypeInfer
+
+open Leecs Leecs.TypeInfer Leecs.TypeInfer.Lam
+open Leecs.FOL (Term)
+
+/-- Type variables in order of first appearance. -/
+def tvars : Term → List Nat → List Nat
+  | .var n, acc => if acc.contains n then acc else acc ++ [n]
+  | .app2 _ a b, acc => tvars b (tvars a acc)
+  | _, acc => acc
+
+def idx (l : List Nat) (n : Nat) : Nat :=
+  match l with
+  | [] => 0
+  | x :: r => if x = n then 0 else idx r n + 1
+
+def names : List String := ["a", "b", "c", "d", "e", "f", "g", "h"]
+
+def showT (vs : List Nat) : Term → String
+  | .var n => names.getD (idx vs n) "?"
+  | .app2 _ (.app2 f a b) c => s!"({showT vs (.app2 f a b)}) → {showT vs c}"
+  | .app2 _ a c => s!"{showT vs a} → {showT vs c}"
+  | _ => "?"
+
+def showInf (t : Lam) : String :=
+  match infer 200 t with
+  | some T => showT (tvars T []) T
+  | none => "no simple type"
+
+def I : Lam := lam (var 0)
+def K : Lam := lam (lam (var 1))
+def S : Lam := lam (lam (lam (app (app (var 2) (var 0)) (app (var 1) (var 0)))))
+def two : Lam := lam (lam (app (var 1) (app (var 1) (var 0))))
+def compose : Lam := lam (lam (lam (app (var 2) (app (var 1) (var 0)))))
+def selfApp : Lam := lam (app (var 0) (var 0))
+def SKK : Lam := app (app S K) K
+
+def lines : List String :=
+  [s!"I = λx.x : {showInf I}",
+   s!"K = λx.λy.x : {showInf K}",
+   s!"S : {showInf S}",
+   s!"S K K : {showInf SKK}",
+   s!"2 = λf.λx.f (f x) : {showInf two}",
+   s!"compose : {showInf compose}",
+   s!"λx. x x : {showInf selfApp}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: I = λx.x : a → a
+-- expect: K = λx.λy.x : a → b → a
+-- expect: S : (a → b → c) → (a → b) → a → c
+-- expect: S K K : a → a
+-- expect: 2 = λf.λx.f (f x) : (a → a) → a → a
+-- expect: compose : (a → b) → (c → a) → c → b
+-- expect: λx. x x : no simple type

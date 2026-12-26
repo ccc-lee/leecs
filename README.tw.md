@@ -52,6 +52,7 @@ lee test         # 執行 tests/
 | `Leecs.Compiler.StackVM` | 驗證過的編譯器 | 含 `let` 的運算式編譯到堆疊機，`compile_correct`；常數折疊保持語意 |
 | `Leecs.Compiler.Hoare` | IMP 與 Hoare 邏輯 | 大步語意確定；直譯器健全；Hoare 規則健全且相對完備（`wp`）；驗證過的迴圈 |
 | `Leecs.Compiler.Jump` | IMP 編譯到跳躍機器 | 短路條件；含 while 的 `compile_correct`；`machine_correct` |
+| `Leecs.Logic.TypeInfer` | 型別推論 | λ 項的限制式＋合一；`infer_sound` |
 | `Leecs.Grammar.CFG` | 上下文無關文法、推導樹語意 | `S → aSb \| ε` 恰好產生 aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | 無限制文法、喬姆斯基層級、BFS 產生器 | 算出的改寫都是推導步；產生的字都在語言中 |
 | `Leecs.Grammar.Examples` | aⁿbᵐ、aⁿbⁿ、回文、括號、aⁿbⁿcⁿ、a^(2^k) | 短字上文法 = 辨識器（測試） |

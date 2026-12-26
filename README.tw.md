@@ -1,0 +1,18 @@
+# leecs
+
+用 [Lee](https://github.com/ccc-lee/lee) 寫的計算機科學函式庫：資料結構、演算法與計算理論，正確性由 Lee 的核心檢查證明。
+English: [README.md](README.md)。
+
+```sh
+lee check        # 檢查所有模組（src/Leecs.lee）
+lee test         # 執行 tests/
+```
+
+| 模組 | 內容 | 已證明 |
+|---|---|---|
+| `Leecs.Stack` | 以 list 實作的堆疊 | 後進先出（LIFO）性質 |
+| `Leecs.Queue` | 雙 list（Okasaki）佇列 | 對模型 `front ++ back.reverse` 的先進先出性質 |
+| `Leecs.BST` | `Nat` 鍵的二元搜尋樹 | insert／lookup／erase 正確、保持不變式、中序走訪已排序 |
+
+計畫：[doc/roadmap.md](doc/roadmap.md)——接下來是有限自動機、正規表示式、喬姆斯基階層的文法、堆疊自動機、圖靈機、
+SAT 與 NP-complete，之後是排序與圖演算法。

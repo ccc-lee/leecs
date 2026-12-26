@@ -1,0 +1,24 @@
+-- Arithmetic circuits on 8-bit numbers (least significant bit first).
+import Leecs.Hardware.Adder
+
+open Leecs Leecs.Adder
+
+def showBits (l : List Bool) : String := String.join (l.reverse.map (fun b => if b then "1" else "0"))
+
+def b8 (x : Nat) : List Bool := toBits 8 x
+
+def lines : List String :=
+  [s!"200 + 100: {showBits (add (b8 200) (b8 100) false)} = {val (add (b8 200) (b8 100) false)}",
+   s!"13 · 11: {showBits (mul (b8 13) (b8 11))} = {val (mul (b8 13) (b8 11))}",
+   s!"~00000101 = {showBits (notL (b8 5))} = {val (notL (b8 5))}",
+   s!"100 - 37 by 100 + ~37 + 1: {val (add (b8 100) (notL (b8 37)) true)} = 63 + 256",
+   s!"all 8-bit sums correct: {(List.range 256).all (fun x => (List.range 256).all (fun y => val (add (b8 x) (b8 y) false) == x + y))}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: 200 + 100: 100101100 = 300
+-- expect: 13 · 11: 0000000010001111 = 143
+-- expect: ~00000101 = 11111010 = 250
+-- expect: 100 - 37 by 100 + ~37 + 1: 319 = 63 + 256
+-- expect: all 8-bit sums correct: true

@@ -71,6 +71,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.38 | 費馬小定理、兩質數的中國剩餘、RSA 正確性 | ✅ |
 | v0.39 | STLC 正規化（Tait 邏輯關係，環境與閉包的大步語意） | ✅ |
 | v0.40 | LTL：在最終週期（lasso）字上可判定，判定程序證明正確 | ✅ |
+| v0.41 | 算術電路：NAND 萬用、全加器、漣波進位加法器、移位相加乘法器、二補數減法 | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -484,6 +485,11 @@ DFS、最小生成樹、Dijkstra 留作待做。
 `Verify.LTL`：原子、¬、∧、X、U（F、G 為衍生）；無窮字上的語意 `Sat`。最終週期字（`Per w L p`）上：`per_sat`（公式也週期）、
 `small_witness`（until 的見證小於 `max i L + p`）、**`dec_iff`**（有界搜尋的判定程序與語意一致）、`lasso_per`（`u vᵚ` 週期）、`check_iff`。
 測試：紅綠燈的 `G F green`、`F G red`，請求／回應的公平性 `G (req → F grant)`。Kripke 結構上的 LTL 模型檢查（Büchi 自動機）未做。
+
+## 算術電路（v0.41 已完成）
+
+`Hardware.Adder`：位元串（低位在前）與 `val`。`nand_universal`、`full_add`、**`add_val`**（漣波進位加法器算出 `val l + val m + c`）、
+**`mul_val`**（移位相加乘法器）、**`compl_val`**（`val (~m) + val m + 1 = 2^|m|`）與 `sub_val`（以加補數做減法）。測試含 8 位元加法窮舉。
 
 ## 尚未做的主題（截至 v0.30）
 

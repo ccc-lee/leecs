@@ -63,6 +63,7 @@ lee test         # run tests/
 | `Leecs.Algo.Fermat` | Fermat's little theorem, CRT for two primes, RSA correctness |
 | `Leecs.Logic.Normalize` | STLC normalization | Tait's logical relation over closures: typed closed terms evaluate |
 | `Leecs.Verify.LTL` | LTL | decidable on lasso words, checker proved correct |
+| `Leecs.Hardware.Adder` | arithmetic circuits | NAND universality, ripple-carry adder, shift-and-add multiplier, two's complement |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

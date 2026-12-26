@@ -63,6 +63,7 @@ lee test         # 執行 tests/
 | `Leecs.Algo.Fermat` | 費馬小定理、中國剩餘、RSA 正確性 |
 | `Leecs.Logic.Normalize` | STLC 正規化 | Tait 邏輯關係（閉包）：封閉型別項必求得值 |
 | `Leecs.Verify.LTL` | LTL | lasso 字上可判定，判定程序證明正確 |
+| `Leecs.Hardware.Adder` | 算術電路 | NAND 萬用、漣波進位加法器、乘法器、二補數 |
 | `Leecs.Grammar.CFG` | 上下文無關文法、推導樹語意 | `S → aSb \| ε` 恰好產生 aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | 無限制文法、喬姆斯基層級、BFS 產生器 | 算出的改寫都是推導步；產生的字都在語言中 |
 | `Leecs.Grammar.Examples` | aⁿbᵐ、aⁿbⁿ、回文、括號、aⁿbⁿcⁿ、a^(2^k) | 短字上文法 = 辨識器（測試） |

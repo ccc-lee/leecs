@@ -1,0 +1,147 @@
+/-! # Arithmetic circuits
+
+Numbers as bit lists, least significant bit first; `val` reads them.
+- `nand_universal`: NOT, AND, OR from NAND gates;
+- `full_add`: a full adder's sum and carry encode `a + b + c`;
+- **`add_val`**: the ripple-carry adder computes `val l + val m + c`;
+- **`mul_val`**: the shift-and-add multiplier computes `val l * val m`;
+- **`compl_val`**: `val (~m) + val m + 1 = 2 ^ |m|` (two's complement), so
+  `sub_val`: `l + ~m + 1` is `val l - val m + 2 ^ |m|` when `val m ≤ val l`. -/
+import Std.Arith
+import Std.Nat
+import Std.List
+
+namespace Leecs
+namespace Adder
+
+def bit : Bool → Nat
+  | false => 0
+  | true => 1
+
+theorem bit_false : bit false = 0 := by rw [bit]
+theorem bit_true : bit true = 1 := by rw [bit]
+
+def nand (a b : Bool) : Bool := !(a && b)
+
+theorem nand_universal (a b : Bool) :
+    nand a a = !a ∧ nand (nand a b) (nand a b) = (a && b) ∧ nand (nand a a) (nand b b) = (a || b) unfolding nand := by
+  cases a <;> cases b <;> exact ⟨rfl, rfl, rfl⟩
+
+def xorB : Bool → Bool → Bool
+  | false, b => b
+  | true, b => !b
+
+def xor3 (a b c : Bool) : Bool := xorB (xorB a b) c
+def maj (a b c : Bool) : Bool := (a && b) || (a && c) || (b && c)
+
+theorem full_add (a b c : Bool) : bit (xor3 a b c) + 2 * bit (maj a b c) = bit a + bit b + bit c
+    unfolding xor3 xorB maj bit := by
+  cases a <;> cases b <;> cases c <;> rfl
+
+def val : List Bool → Nat
+  | [] => 0
+  | b :: l => bit b + 2 * val l
+
+theorem val_nil : val [] = 0 := by rw [val]
+theorem val_cons (b : Bool) (l : List Bool) : val (b :: l) = bit b + 2 * val l := by rw [val]
+
+def hd : List Bool → Bool
+  | [] => false
+  | b :: _ => b
+
+def tl : List Bool → List Bool
+  | [] => []
+  | _ :: m => m
+
+theorem val_hd_tl : (m : List Bool) → val m = bit (hd m) + 2 * val (tl m)
+  | [] => by rw [hd, tl, val_nil, bit_false]; omega
+  | b :: m => by rw [hd, tl, val_cons]
+
+/-- Add a carry into `m`. -/
+def addOne : List Bool → Bool → List Bool
+  | [], c => [c]
+  | b :: m, c => xor3 false b c :: addOne m (maj false b c)
+
+/-- Ripple-carry adder (a missing bit counts as `false`). -/
+def add : List Bool → List Bool → Bool → List Bool
+  | [], m, c => addOne m c
+  | a :: l, m, c => xor3 a (hd m) c :: add l (tl m) (maj a (hd m) c)
+
+theorem step (a b c : Bool) (x y z : Nat) (h : z = x + y + bit (maj a b c)) :
+    bit (xor3 a b c) + 2 * z = (bit a + 2 * x) + (bit b + 2 * y) + bit c := by
+  have f := full_add a b c
+  rw [h]
+  omega
+
+theorem addOne_val : (m : List Bool) → (c : Bool) → val (addOne m c) = val m + bit c
+  | [], c => by rw [addOne, val_cons, val_nil]; omega
+  | b :: m, c => by
+    rw [addOne, val_cons, val_cons]
+    have := step false b c 0 (val m) (val (addOne m (maj false b c))) (by rw [addOne_val m (maj false b c)]; omega)
+    rw [bit_false] at this
+    omega
+
+/-- **The adder is correct.** -/
+theorem add_val : (l m : List Bool) → (c : Bool) → val (add l m c) = val l + val m + bit c
+  | [], m, c => by rw [add, addOne_val, val_nil]; omega
+  | a :: l, m, c => by
+    rw [add, val_cons, val_cons, val_hd_tl m]
+    exact step a (hd m) c (val l) (val (tl m)) _ (add_val l (tl m) (maj a (hd m) c))
+
+/-- Shift-and-add multiplier. -/
+def gate (a : Bool) (m : List Bool) : List Bool := if a = true then m else []
+
+def mul : List Bool → List Bool → List Bool
+  | [], _ => []
+  | a :: l, m => add (gate a m) (false :: mul l m) false
+
+theorem val_gate (a : Bool) (m : List Bool) : val (gate a m) = bit a * val m unfolding gate := by
+  cases a
+  · show val (if false = true then m else []) = bit false * val m
+    rw [if_neg Bool.false_ne_true, val_nil, bit_false, Nat.zero_mul]
+  · show val (if true = true then m else []) = bit true * val m
+    rw [if_pos rfl, bit_true, Nat.one_mul]
+
+/-- **The multiplier is correct.** -/
+theorem mul_val : (l m : List Bool) → val (mul l m) = val l * val m
+  | [], m => by rw [mul, val_nil, Nat.zero_mul]
+  | a :: l, m => by
+    rw [mul, add_val, val_gate, val_cons, val_cons, mul_val l m, bit_false]
+    ring
+
+/-! ## Two's complement -/
+
+def notL : List Bool → List Bool
+  | [] => []
+  | b :: l => (!b) :: notL l
+
+theorem bit_not (b : Bool) : bit (!b) + bit b = 1 unfolding bit := by cases b <;> rfl
+
+theorem len_notL : (m : List Bool) → (notL m).length = m.length
+  | [] => by rw [notL]
+  | b :: m => by rw [notL, List.length_cons, List.length_cons, len_notL m]
+
+theorem compl_val : (m : List Bool) → val (notL m) + val m + 1 = 2 ^ m.length
+  | [] => by rw [notL, val_nil, List.length_nil, Nat.pow_zero_eq]; omega
+  | b :: m => by
+    rw [notL, val_cons, val_cons, List.length_cons, Nat.pow_succ_eq]
+    have h1 := compl_val m
+    have h2 := bit_not b
+    have e : 2 ^ m.length * 2 = 2 * 2 ^ m.length := Nat.mul_comm _ _
+    rw [e, ← h1]
+    omega
+
+/-- **Subtraction by adding the complement**: `l + ~m + 1 = (l - m) + 2^|m|`. -/
+theorem sub_val (l m : List Bool) (h : val m ≤ val l) :
+    val (add l (notL m) true) = (val l - val m) + 2 ^ m.length := by
+  rw [add_val, bit_true]
+  have := compl_val m
+  omega
+
+/-- Bits of a number (`n` bits, least significant first). -/
+def toBits : Nat → Nat → List Bool
+  | 0, _ => []
+  | k + 1, x => (x % 2 == 1) :: toBits k (x / 2)
+
+end Adder
+end Leecs

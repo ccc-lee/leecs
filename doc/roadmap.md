@@ -41,7 +41,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.8 | M3g 可計算性：停機問題不可判定（對角化證明）、λ 演算、Church 1936（λ-可定義、正規形問題不可判定、Church 論題）、μ-遞迴 | ✅ |
 | v0.9 | M3h 複雜度類別 P、NP、coNP、P vs NP；SAT 與 NP-complete：CNF、DPLL（可靠＋完備）、證書驗證器、歸約 3-SAT／團／獨立集／頂點覆蓋／子集和、Cook–Levin 陳述 | ✅ |
 | v0.10 | M4a 命題（布林）邏輯：語法、真值表語意、Hilbert 系統、自然演繹、Gentzen 相繼式（LK），可靠性與完備性 | ✅ |
-| v0.11 | M4b 自動證明（命題）：NNF/CNF/Tseitin、resolution＋反證法（可靠＋完備）、DPLL、tableau | ⬜ |
+| v0.11 | M4b 自動證明（命題）：NNF/CNF/Tseitin、resolution＋反證法（可靠＋完備）、DPLL、tableau | ✅ |
 | v0.12 | M4c 一階邏輯：項、公式、結構與語意、代換、Hilbert／自然演繹／LK、可靠性；Skolem 化、合一（unification）、一階 resolution、Herbrand | ⬜ |
 | v0.13 | M4d 高階邏輯與型別論：簡單型別 λ 演算為基礎的 HOL、Curry–Howard、STLC 型別安全（移植 Ct） | ⬜ |
 | v0.14 | M4e 集合論：ZFC 公理（以一階理論表述）、在 Lee 中的模型（遺傳有限集合 HF）、Russell 悖論、Cantor 定理、序數入門 | ⬜ |
@@ -256,6 +256,12 @@ Gödel 編號 `encode`／`decode`（**`decode_encode`**）、一元位元編碼�
 - 三種系統互相轉換：Hilbert ↔ 自然演繹 ↔ LK（至少一個方向附證明）。
 
 ### M4b 命題自動證明（`Leecs.Logic.Resolution` 等）
+
+已完成（v0.11，`Logic.Resolution`）：子句形式 `cnfOf`（兩種極性，**`cnf_correct`**）；含弱化的 resolution
+**`res_sound`**、**`refutation_sound`**；Davis–Putnam 提升 **`res_lift`** 與 **`refutation_complete`**；
+**`valid_iff_refutable`**（`a` 有效 ⟺ `¬a` 的子句推出空子句）；飽和式證明器 `proveRes` 與 **`proveRes_sound`**。
+DPLL 見 v0.9 的 `Complexity.SAT`（可靠＋完備），相繼式證明搜尋見 `Logic.LK`（等同語意 tableau）。
+待做：Tseitin 轉換（可滿足性等價）。
 - NNF、CNF（分配律展開，證明等價）、Tseitin 轉換（證明可滿足性等價）。
 - **Resolution + 反證法**：要證 `A`，把 `¬A` 轉成 CNF，推出空子句；**可靠性**（推出空子句 → 不可滿足）與
   **完備性**（不可滿足 → 可推出空子句，以 Davis–Putnam 變數消去證明）。

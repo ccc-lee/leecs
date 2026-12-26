@@ -18,6 +18,7 @@ namespace SAT
 structure Lit where
   v : Nat
   pos : Bool
+deriving DecidableEq
 
 abbrev Clause := List Lit
 abbrev CNF := List Clause
@@ -70,6 +71,10 @@ def dropVar (x : Nat) : Clause → Clause
 def cond (x : Nat) (b : Bool) : CNF → CNF
   | [] => []
   | c :: φ => if hits x b c = true then cond x b φ else dropVar x c :: cond x b φ
+
+theorem cond_nil (x : Nat) (b : Bool) : cond x b [] = [] unfolding cond := rfl
+theorem cond_cons (x : Nat) (b : Bool) (c : Clause) (φ : CNF) :
+    cond x b (c :: φ) = if hits x b c = true then cond x b φ else dropVar x c :: cond x b φ unfolding cond := rfl
 
 theorem bor_false (b : Bool) : bor false b = b := by rw [bor]
 theorem bor_true (b : Bool) : bor true b = true := by rw [bor]

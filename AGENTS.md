@@ -47,3 +47,6 @@ before writing `.lee` files: Lee looks like Lean 4 but is not Lean. Never edit t
 - A `def … : Prop` (e.g. `InP`, `Verifier.Accepts`) must be listed in `unfolding` before `obtain`/`⟨…⟩` can see its shape.
 - `and`/`or` as constructor names clash with the Bool functions in patterns and terms: use `conj`/`disj`.
 - `(l : List α) → P l ↔ Q l` does not parse as a theorem type: parenthesize `(P l ↔ Q l)`.
+- `open Leecs.SAT` brings in `cond`, which clashes with the root `cond`: write `SAT.cond`, and rewrite with
+  `cond_nil`/`cond_cons` rather than `rw [SAT.cond]`.
+- Small Bool identities: `cases x <;> cases y <;> decide` works where `rw` with arm equations gets stuck.

@@ -1,0 +1,490 @@
+/-! # Resolution and refutation
+
+To prove `a`, turn `¬a` into clauses and derive the empty clause.
+
+Proved:
+- `cnf_pos`, `cnf_neg`: the clause form of a formula (and of its negation)
+  has the same truth value (`cnfOf true a ≡ a`, `cnfOf false a ≡ ¬a`);
+- `res_sound`: every derived clause is true in every model of the clauses;
+- `res_lift`: a derivation from `φ[x := b]` lifts to `φ` with `x`'s literal
+  added back (the Davis–Putnam step);
+- **`refutation_complete`**: clauses with no model derive the empty clause;
+- **`valid_iff_refutable`**: `a` is valid ⟺ the clauses of `¬a` derive `□`.
+
+Resolution here includes weakening (a superset of a derived clause is
+derived), which keeps the calculus sound and the lifting argument short. -/
+import Leecs.Logic.Prop
+import Leecs.Complexity.SAT
+
+namespace Leecs
+namespace Logic
+
+open Leecs.SAT
+open Form
+
+def lneg (l : Lit) : Lit := ⟨l.v, bnot l.pos⟩
+
+/-- Derivable clauses. -/
+inductive Res (φ : CNF) : Clause → Prop where
+  | mem {c : Clause} : c ∈ φ → Res φ c
+  | resolve {l : Lit} {c d : Clause} : Res φ (l :: c) → Res φ (lneg l :: d) → Res φ (c ++ d)
+  | weaken {c d : Clause} : Res φ c → (∀ x, x ∈ c → x ∈ d) → Res φ d
+
+/-! ## Soundness -/
+
+theorem clauseVal_append (σ : Nat → Bool) : (c d : Clause) → clauseVal σ (c ++ d) = bor (clauseVal σ c) (clauseVal σ d)
+  | [], d => by rw [List.nil_append, clauseVal_nil, bor_false]
+  | l :: c, d => by
+    rw [List.cons_append, clauseVal_cons, clauseVal_cons, clauseVal_append σ c d]
+    cases litVal σ l with
+    | false => rw [bor_false, bor_false]
+    | true => rw [bor_true, bor_true, bor_true]
+
+theorem clauseVal_iff (σ : Nat → Bool) : (c : Clause) → (clauseVal σ c = true ↔ ∃ l, l ∈ c ∧ litVal σ l = true)
+  | [] => by
+    rw [clauseVal_nil]
+    exact ⟨fun e => (Bool.false_ne_true e).elim, fun ⟨l, m, _⟩ => False.elim ((List.mem_nil_iff l).mp m)⟩
+  | l :: c => by
+    rw [clauseVal_cons]
+    constructor
+    · intro h0
+      cases (bor_true_iff _ _).mp h0 with
+      | inl x => exact ⟨l, List.mem_cons_self _ _, x⟩
+      | inr x =>
+        obtain ⟨l', m, hl⟩ := (clauseVal_iff σ c).mp x
+        exact ⟨l', List.mem_cons_of_mem _ m, hl⟩
+    · intro ⟨l', m, hl⟩
+      apply (bor_true_iff _ _).mpr
+      cases List.mem_cons.mp m with
+      | inl e => rw [← e]; exact Or.inl hl
+      | inr k => exact Or.inr ((clauseVal_iff σ c).mpr ⟨l', k, hl⟩)
+
+theorem eval_iff (σ : Nat → Bool) : (φ : CNF) → (SAT.eval σ φ = true ↔ ∀ c, c ∈ φ → clauseVal σ c = true)
+  | [] => by
+    rw [SAT.eval_nil]
+    exact ⟨fun _ c m => False.elim ((List.mem_nil_iff c).mp m), fun _ => rfl⟩
+  | c :: φ => by
+    rw [SAT.eval_cons]
+    constructor
+    · intro h0 d m
+      have ⟨h1, h2⟩ := (band_true_iff _ _).mp h0
+      cases List.mem_cons.mp m with
+      | inl e => rw [e]; exact h1
+      | inr k => exact (eval_iff σ φ).mp h2 d k
+    · intro h
+      exact (band_true_iff _ _).mpr
+        ⟨h c (List.mem_cons_self _ _), (eval_iff σ φ).mpr (fun d m => h d (List.mem_cons_of_mem _ m))⟩
+
+theorem litVal_lneg (σ : Nat → Bool) (l : Lit) : litVal σ (lneg l) = bnot (litVal σ l) unfolding lneg := by
+  rw [litVal_eq, litVal_eq]
+  show beqv (bnot l.pos) (σ l.v) = bnot (beqv l.pos (σ l.v))
+  cases l.pos with
+  | false =>
+    cases σ l.v with
+    | false => rw [bnot, beqv, beqv, bnot, bnot]
+    | true => rw [bnot, beqv, beqv, bnot, bnot]
+  | true =>
+    cases σ l.v with
+    | false => rw [bnot, beqv, beqv, bnot, bnot]
+    | true => rw [bnot, beqv, beqv, bnot, bnot]
+
+/-- **Soundness of resolution.** -/
+theorem res_sound {φ : CNF} {c : Clause} (h : Res φ c) (σ : Nat → Bool) (hσ : SAT.eval σ φ = true) :
+    clauseVal σ c = true := by
+  induction h with
+  | mem m => exact (eval_iff σ φ).mp hσ _ m
+  | @resolve l c d _ _ ih1 ih2 =>
+    rw [clauseVal_append]
+    rw [clauseVal_cons] at ih1 ih2
+    rw [litVal_lneg] at ih2
+    cases e : litVal σ l with
+    | true =>
+      rw [e, bnot, bor_false] at ih2
+      rw [ih2]
+      cases clauseVal σ c with
+      | false => rw [bor_false]
+      | true => rw [bor_true]
+    | false =>
+      rw [e, bor_false] at ih1
+      rw [ih1, bor_true]
+  | weaken _ sub ih =>
+    obtain ⟨l, m, hl⟩ := (clauseVal_iff σ _).mp ih
+    exact (clauseVal_iff σ _).mpr ⟨l, sub l m, hl⟩
+
+theorem refutation_sound {φ : CNF} (h : Res φ []) (σ : Nat → Bool) : SAT.eval σ φ = false := by
+  cases e : SAT.eval σ φ with
+  | false => rfl
+  | true =>
+    have := res_sound h σ e
+    rw [clauseVal_nil] at this
+    exact (Bool.false_ne_true this).elim
+
+/-! ## Completeness (Davis–Putnam) -/
+
+theorem mem_cond {x : Nat} {b : Bool} {c : Clause} : (φ : CNF) → c ∈ SAT.cond x b φ →
+    ∃ c0, c0 ∈ φ ∧ hits x b c0 = false ∧ c = dropVar x c0
+  | [], m => by rw [cond_nil] at m; exact False.elim ((List.mem_nil_iff c).mp m)
+  | c0 :: φ, m => by
+    rw [cond_cons] at m
+    by_cases hh : hits x b c0 = true
+    · rw [if_pos hh] at m
+      obtain ⟨c1, m1, h1, e1⟩ := mem_cond φ m
+      exact ⟨c1, List.mem_cons_of_mem _ m1, h1, e1⟩
+    · rw [if_neg hh] at m
+      cases List.mem_cons.mp m with
+      | inl e => exact ⟨c0, List.mem_cons_self _ _, not_true hh, e⟩
+      | inr k =>
+        obtain ⟨c1, m1, h1, e1⟩ := mem_cond φ k
+        exact ⟨c1, List.mem_cons_of_mem _ m1, h1, e1⟩
+
+theorem mem_dropVar {x : Nat} {l : Lit} : (c : Clause) → l ∈ c → ¬ l.v = x → l ∈ dropVar x c
+  | [], m, _ => False.elim ((List.mem_nil_iff l).mp m)
+  | l0 :: c, m, ne => by
+    rw [dropVar]
+    by_cases e : l0.v = x
+    · rw [if_pos e]
+      cases List.mem_cons.mp m with
+      | inl k => rw [k] at ne; exact (ne e).elim
+      | inr k => exact mem_dropVar c k ne
+    · rw [if_neg e]
+      cases List.mem_cons.mp m with
+      | inl k => rw [k]; exact List.mem_cons_self _ _
+      | inr k => exact List.mem_cons_of_mem _ (mem_dropVar c k ne)
+
+theorem bnot_ne {a b : Bool} (h : ¬ a = b) : a = bnot b := by
+  cases a with
+  | false =>
+    cases b with
+    | false => exact (h rfl).elim
+    | true => rw [bnot]
+  | true =>
+    cases b with
+    | false => rw [bnot]
+    | true => exact (h rfl).elim
+
+theorem lit_eta (l : Lit) : l = ⟨l.v, l.pos⟩ := by
+  cases l
+  rfl
+
+/-- A clause not hit by `x := b`: its `x`-literals all read `x = ¬b`. -/
+theorem not_hit_lit {x : Nat} {b : Bool} : (c : Clause) → hits x b c = false → ∀ l, l ∈ c → l.v = x →
+    l = ⟨x, bnot b⟩
+  | [], _, l, m, _ => False.elim ((List.mem_nil_iff l).mp m)
+  | l0 :: c, h, l, m, e => by
+    rw [hits] at h
+    cases List.mem_cons.mp m with
+    | inl k =>
+      rw [k] at e
+      rw [if_pos e] at h
+      by_cases hp : l0.pos = b
+      · rw [if_pos hp] at h
+        exact (Bool.false_ne_true h.symm).elim
+      · rw [k, lit_eta l0, e, bnot_ne hp]
+    | inr k =>
+      by_cases e0 : l0.v = x
+      · rw [if_pos e0] at h
+        by_cases hp : l0.pos = b
+        · rw [if_pos hp] at h
+          exact (Bool.false_ne_true h.symm).elim
+        · rw [if_neg hp] at h
+          exact not_hit_lit c h l k e
+      · rw [if_neg e0] at h
+        exact not_hit_lit c h l k e
+
+/-- **Lifting**: a derivation from `φ[x := b]` gives one from `φ` with `x = ¬b` added. -/
+theorem res_lift {φ : CNF} {x : Nat} {b : Bool} {c : Clause} (h : Res (SAT.cond x b φ) c) :
+    Res φ (⟨x, bnot b⟩ :: c) := by
+  induction h with
+  | mem m =>
+    obtain ⟨c0, m0, hh, e⟩ := mem_cond φ m
+    rw [e]
+    refine Res.weaken (Res.mem m0) (fun l ml => ?_)
+    by_cases lv : l.v = x
+    · rw [not_hit_lit c0 hh l ml lv]
+      exact List.mem_cons_self _ _
+    · exact List.mem_cons_of_mem _ (mem_dropVar c0 ml lv)
+  | @resolve l c d _ _ ih1 ih2 =>
+    let y : Lit := ⟨x, bnot b⟩
+    have r1 : Res φ (l :: y :: c) := Res.weaken ih1 (fun z m => by
+      cases List.mem_cons.mp m with
+      | inl e => rw [e]; exact List.mem_cons_of_mem _ (List.mem_cons_self _ _)
+      | inr k =>
+        cases List.mem_cons.mp k with
+        | inl e => rw [e]; exact List.mem_cons_self _ _
+        | inr k2 => exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ k2))
+    have r2 : Res φ (lneg l :: y :: d) := Res.weaken ih2 (fun z m => by
+      cases List.mem_cons.mp m with
+      | inl e => rw [e]; exact List.mem_cons_of_mem _ (List.mem_cons_self _ _)
+      | inr k =>
+        cases List.mem_cons.mp k with
+        | inl e => rw [e]; exact List.mem_cons_self _ _
+        | inr k2 => exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ k2))
+    refine Res.weaken (Res.resolve r1 r2) (fun z m => ?_)
+    cases List.mem_append.mp m with
+    | inl k =>
+      cases List.mem_cons.mp k with
+      | inl e => rw [e]; exact List.mem_cons_self _ _
+      | inr k2 => exact List.mem_cons_of_mem _ (List.mem_append.mpr (Or.inl k2))
+    | inr k =>
+      cases List.mem_cons.mp k with
+      | inl e => rw [e]; exact List.mem_cons_self _ _
+      | inr k2 => exact List.mem_cons_of_mem _ (List.mem_append.mpr (Or.inr k2))
+  | weaken _ sub ih =>
+    exact Res.weaken ih (fun z m => by
+      cases List.mem_cons.mp m with
+      | inl e => rw [e]; exact List.mem_cons_self _ _
+      | inr k => exact List.mem_cons_of_mem _ (sub z k))
+
+theorem hasEmpty_mem : (φ : CNF) → hasEmpty φ = true → [] ∈ φ
+  | [], h => by rw [hasEmpty] at h; exact (Bool.false_ne_true h).elim
+  | c :: φ, h => by
+    cases c with
+    | nil => exact List.mem_cons_self _ _
+    | cons l c =>
+      have e : hasEmpty ((l :: c) :: φ) = hasEmpty φ := by rw [hasEmpty]
+      rw [e] at h
+      exact List.mem_cons_of_mem _ (hasEmpty_mem φ h)
+
+theorem firstVar_none_nil' : (φ : CNF) → firstVar φ = none → hasEmpty φ = false → φ = [] := pick_none_nil
+
+/-- **Refutation completeness**: unsatisfiable clauses derive the empty clause. -/
+theorem refutation_complete_aux : (n : Nat) → (φ : CNF) → csize φ < n → (∀ σ, SAT.eval σ φ = false) → Res φ []
+  | 0, _, hs, _ => by omega
+  | n + 1, φ, hs, h => by
+    cases he : hasEmpty φ with
+    | true => exact Res.mem (hasEmpty_mem φ he)
+    | false =>
+      cases hf : firstVar φ with
+      | none =>
+        have e := pick_none_nil φ hf he
+        have := h (fun _ => false)
+        rw [e, SAT.eval_nil] at this
+        exact (Bool.false_ne_true this.symm).elim
+      | some x =>
+        have occ := firstVar_occurs φ x hf
+        have u1 : ∀ σ, SAT.eval σ (SAT.cond x true φ) = false := fun σ => by rw [eval_cond]; exact h _
+        have u2 : ∀ σ, SAT.eval σ (SAT.cond x false φ) = false := fun σ => by rw [eval_cond]; exact h _
+        have d1 := res_lift (refutation_complete_aux n (SAT.cond x true φ)
+          (by have := csize_cond_lt x true φ occ; omega) u1)
+        have d2 := res_lift (refutation_complete_aux n (SAT.cond x false φ)
+          (by have := csize_cond_lt x false φ occ; omega) u2)
+        have e1 : (⟨x, bnot true⟩ : Lit) = lneg ⟨x, bnot false⟩ := by unfold lneg; rw [bnot, bnot, bnot]
+        rw [e1] at d1
+        have r := Res.resolve d2 d1
+        rw [List.nil_append] at r
+        exact r
+
+theorem refutation_complete (φ : CNF) (h : ∀ σ, SAT.eval σ φ = false) : Res φ [] :=
+  refutation_complete_aux _ φ (Nat.lt_succ_self _) h
+
+/-! ## Clause form of formulas -/
+
+/-- Clauses of `φ ∨ ψ`. -/
+def prod : CNF → CNF → CNF
+  | [], _ => []
+  | c :: φ, ψ => ψ.map (fun d => c ++ d) ++ prod φ ψ
+
+theorem prod_nil (ψ : CNF) : prod [] ψ = [] := by rw [prod]
+theorem prod_cons (c : Clause) (φ ψ : CNF) : prod (c :: φ) ψ = ψ.map (fun d => c ++ d) ++ prod φ ψ := by rw [prod]
+
+/-- `cnfOf true a ≡ a`, `cnfOf false a ≡ ¬a`. -/
+def cnfOf : Bool → Form → CNF
+  | true, var n => [[⟨n, true⟩]]
+  | false, var n => [[⟨n, false⟩]]
+  | true, bot => [[]]
+  | false, bot => []
+  | true, imp a b => prod (cnfOf false a) (cnfOf true b)
+  | false, imp a b => cnfOf true a ++ cnfOf false b
+  | true, conj a b => cnfOf true a ++ cnfOf true b
+  | false, conj a b => prod (cnfOf false a) (cnfOf false b)
+  | true, disj a b => prod (cnfOf true a) (cnfOf true b)
+  | false, disj a b => cnfOf false a ++ cnfOf false b
+
+section CnfEqns
+variable (n : Nat) (a b : Form)
+theorem cnf_tvar : cnfOf true (var n) = [[⟨n, true⟩]] unfolding cnfOf := rfl
+theorem cnf_fvar : cnfOf false (var n) = [[⟨n, false⟩]] unfolding cnfOf := rfl
+theorem cnf_tbot : cnfOf true bot = [[]] unfolding cnfOf := rfl
+theorem cnf_fbot : cnfOf false bot = [] unfolding cnfOf := rfl
+theorem cnf_timp : cnfOf true (imp a b) = prod (cnfOf false a) (cnfOf true b) unfolding cnfOf := rfl
+theorem cnf_fimp : cnfOf false (imp a b) = cnfOf true a ++ cnfOf false b unfolding cnfOf := rfl
+theorem cnf_tconj : cnfOf true (conj a b) = cnfOf true a ++ cnfOf true b unfolding cnfOf := rfl
+theorem cnf_fconj : cnfOf false (conj a b) = prod (cnfOf false a) (cnfOf false b) unfolding cnfOf := rfl
+theorem cnf_tdisj : cnfOf true (disj a b) = prod (cnfOf true a) (cnfOf true b) unfolding cnfOf := rfl
+theorem cnf_fdisj : cnfOf false (disj a b) = cnfOf false a ++ cnfOf false b unfolding cnfOf := rfl
+end CnfEqns
+
+theorem eval_append (σ : Nat → Bool) : (φ ψ : CNF) → SAT.eval σ (φ ++ ψ) = band (SAT.eval σ φ) (SAT.eval σ ψ)
+  | [], ψ => by rw [List.nil_append, SAT.eval_nil, band_true]
+  | c :: φ, ψ => by
+    rw [List.cons_append, SAT.eval_cons, SAT.eval_cons, eval_append σ φ ψ]
+    cases clauseVal σ c with
+    | false => rw [band_false, band_false, band_false]
+    | true => rw [band_true, band_true]
+
+theorem eval_map_append (σ : Nat → Bool) (c : Clause) : (ψ : CNF) →
+    SAT.eval σ (ψ.map (fun d => c ++ d)) = bor (clauseVal σ c) (SAT.eval σ ψ)
+  | [] => by
+    rw [List.map_nil, SAT.eval_nil]
+    cases clauseVal σ c with
+    | false => rw [bor_false]
+    | true => rw [bor_true]
+  | d :: ψ => by
+    rw [List.map_cons, SAT.eval_cons, SAT.eval_cons, clauseVal_append, eval_map_append σ c ψ]
+    cases clauseVal σ c with
+    | false => rw [bor_false, bor_false, bor_false]
+    | true => rw [bor_true, bor_true, band_true, bor_true]
+
+theorem band_true_r (b : Bool) : band b true = b := by
+  cases b with
+  | false => rw [band_false]
+  | true => rw [band_true]
+
+theorem dist (x y z : Bool) : band (bor x z) (bor y z) = bor (band x y) z := by
+  cases x <;> cases y <;> cases z <;> decide
+
+theorem eval_prod (σ : Nat → Bool) : (φ ψ : CNF) → SAT.eval σ (prod φ ψ) = bor (SAT.eval σ φ) (SAT.eval σ ψ)
+  | [], ψ => by
+    rw [prod_nil, SAT.eval_nil, bor_true]
+  | c :: φ, ψ => by
+    rw [prod_cons, eval_append, eval_map_append, eval_prod σ φ ψ, SAT.eval_cons, dist]
+
+theorem bnot_bimp (a b : Bool) : bimp a b = bor (bnot a) b := by
+  cases a with
+  | false => rw [bimp, bnot, bor_true]
+  | true => rw [bimp, bnot, bor_false]
+
+/-- **The clause form is equivalent**, in both polarities. -/
+theorem cnf_correct (σ : Nat → Bool) : (a : Form) →
+    SAT.eval σ (cnfOf true a) = eval σ a ∧ SAT.eval σ (cnfOf false a) = bnot (eval σ a)
+  | var n => by
+    refine ⟨?_, ?_⟩
+    · rw [cnf_tvar, SAT.eval_cons, SAT.eval_nil, band_true_r, clauseVal_cons, clauseVal_nil, eval_var, litVal_eq]
+      show bor (beqv true (σ n)) false = σ n
+      rw [beqv]
+      cases σ n with
+      | false => rw [bor_false]
+      | true => rw [bor_true]
+    · rw [cnf_fvar, SAT.eval_cons, SAT.eval_nil, band_true_r, clauseVal_cons, clauseVal_nil, eval_var, litVal_eq]
+      show bor (beqv false (σ n)) false = bnot (σ n)
+      rw [beqv]
+      cases σ n with
+      | false => rw [bnot, bor_true]
+      | true => rw [bnot, bor_false]
+  | bot => by
+    refine ⟨?_, ?_⟩
+    · rw [cnf_tbot, SAT.eval_cons, SAT.eval_nil, clauseVal_nil, band_false, eval_bot]
+    · rw [cnf_fbot, SAT.eval_nil, eval_bot, bnot]
+  | imp a b => by
+    have ha := cnf_correct σ a
+    have hb := cnf_correct σ b
+    refine ⟨?_, ?_⟩
+    · rw [cnf_timp, eval_prod, ha.2, hb.1, eval_imp, bnot_bimp]
+    · rw [cnf_fimp, eval_append, ha.1, hb.2, eval_imp]
+      cases eval σ a with
+      | false => rw [band_false, bimp, bnot]
+      | true => rw [band_true, bimp]
+  | conj a b => by
+    have ha := cnf_correct σ a
+    have hb := cnf_correct σ b
+    refine ⟨?_, ?_⟩
+    · rw [cnf_tconj, eval_append, ha.1, hb.1, eval_and]
+    · rw [cnf_fconj, eval_prod, ha.2, hb.2, eval_and]
+      cases eval σ a with
+      | false => rw [bnot, bor_true, band_false, bnot]
+      | true => rw [bnot, bor_false, band_true]
+  | disj a b => by
+    have ha := cnf_correct σ a
+    have hb := cnf_correct σ b
+    refine ⟨?_, ?_⟩
+    · rw [cnf_tdisj, eval_prod, ha.1, hb.1, eval_or]
+    · rw [cnf_fdisj, eval_append, ha.2, hb.2, eval_or]
+      cases eval σ a with
+      | false => rw [bnot, band_true, bor_false]
+      | true => rw [bnot, band_false, bor_true, bnot]
+
+/-- **Proof by refutation**: `a` is valid iff the clauses of `¬a` derive the empty clause. -/
+theorem valid_iff_refutable (a : Form) : Valid a ↔ Res (cnfOf false a) [] unfolding Valid := by
+  constructor
+  · intro h
+    refine refutation_complete _ (fun σ => ?_)
+    rw [(cnf_correct σ a).2, h σ, bnot]
+  · intro r σ
+    have k := refutation_sound r σ
+    rw [(cnf_correct σ a).2] at k
+    cases e : eval σ a with
+    | true => rfl
+    | false => rw [e, bnot] at k; exact (Bool.false_ne_true k.symm).elim
+
+/-! ## A resolution prover (saturation) -/
+
+def neqL (l x : Lit) : Bool := if x = l then false else true
+
+/-- All resolvents of `c` and `d`. -/
+def resolvents (c d : Clause) : List Clause :=
+  c.flatMap (fun l => if lneg l ∈ d then [c.filter (neqL l) ++ d.filter (neqL (lneg l))] else [])
+
+def roundR (S : List Clause) : List Clause :=
+  dedup (S ++ S.flatMap (fun c => S.flatMap (fun d => resolvents c d)))
+
+def saturate (φ : CNF) : Nat → List Clause
+  | 0 => φ
+  | k + 1 => roundR (saturate φ k)
+
+def isNil : Clause → Bool
+  | [] => true
+  | _ :: _ => false
+
+/-- Look for the empty clause within `k` rounds. -/
+def refute (k : Nat) (φ : CNF) : Bool := (saturate φ k).any isNil
+
+/-- Prove `a` by refuting the clauses of `¬a`. -/
+def proveRes (k : Nat) (a : Form) : Bool := refute k (cnfOf false a)
+
+theorem sub_filter (l : Lit) (c : Clause) : ∀ x, x ∈ c → x ∈ l :: c.filter (neqL l) := by
+  intro x m
+  by_cases e : x = l
+  · rw [e]; exact List.mem_cons_self _ _
+  · exact List.mem_cons_of_mem _ (List.mem_filter.mpr ⟨m, by unfold neqL; rw [if_neg e]⟩)
+
+theorem res_resolvents {φ : CNF} {c d r : Clause} (hc : Res φ c) (hd : Res φ d) (m : r ∈ resolvents c d) :
+    Res φ r unfolding resolvents := by
+  obtain ⟨l, _, hr⟩ := List.mem_flatMap.mp m
+  by_cases hl : lneg l ∈ d
+  · rw [if_pos hl] at hr
+    cases List.mem_cons.mp hr with
+    | inl e =>
+      rw [e]
+      exact Res.resolve (Res.weaken hc (sub_filter l c)) (Res.weaken hd (sub_filter (lneg l) d))
+    | inr k => exact False.elim ((List.mem_nil_iff r).mp k)
+  · rw [if_neg hl] at hr
+    exact False.elim ((List.mem_nil_iff r).mp hr)
+
+theorem saturate_res (φ : CNF) : (k : Nat) → ∀ c, c ∈ saturate φ k → Res φ c
+  | 0, c, m => by rw [saturate] at m; exact Res.mem m
+  | k + 1, c, m => by
+    rw [saturate, roundR] at m
+    cases List.mem_append.mp ((mem_dedup _).mp m) with
+    | inl k1 => exact saturate_res φ k c k1
+    | inr k2 =>
+      obtain ⟨c1, m1, h1⟩ := List.mem_flatMap.mp k2
+      obtain ⟨d1, m2, h2⟩ := List.mem_flatMap.mp h1
+      exact res_resolvents (saturate_res φ k c1 m1) (saturate_res φ k d1 m2) h2
+
+theorem isNil_true {c : Clause} (h : isNil c = true) : c = [] := by
+  cases c with
+  | nil => rfl
+  | cons l c => rw [isNil] at h; exact (Bool.false_ne_true h).elim
+
+/-- **The prover is sound**: when it finds `□`, the clauses are unsatisfiable. -/
+theorem refute_sound (k : Nat) (φ : CNF) (h : refute k φ = true) : Res φ [] unfolding refute := by
+  obtain ⟨c, m, hc⟩ := (any_iff _).mp h
+  rw [isNil_true hc] at m
+  exact saturate_res φ k [] m
+
+/-- **A formula proved by resolution is valid.** -/
+theorem proveRes_sound (k : Nat) (a : Form) (h : proveRes k a = true) : Valid a unfolding proveRes :=
+  (valid_iff_refutable a).mpr (refute_sound k _ h)
+
+end Logic
+end Leecs

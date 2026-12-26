@@ -1,5 +1,6 @@
 -- Propositional logic: truth tables, LK proof search, Hilbert and natural deduction.
 import Leecs.Logic.LK
+import Leecs.Logic.Resolution
 
 open Leecs Leecs.Logic Leecs.Logic.Form
 
@@ -20,16 +21,17 @@ def forms : List (String × Form) :=
 example : Hil [] (imp p p) := hil_id [] p
 example : ND [] (imp (conj p q) (conj q p)) := ND.impI (ND.andI (ND.andE2 (ND.hyp m0)) (ND.andE1 (ND.hyp m0)))
 example (a : Form) : Valid a ↔ LK [] [a] := valid_iff_lk a
+example (a : Form) : Valid a ↔ Res (cnfOf false a) [] := valid_iff_refutable a
 example (Γ Δ : List Form) (h : LKc Γ Δ) : LK Γ Δ := cut_admissible h
 
 def lines : List String :=
-  forms.map (fun x => s!"{x.1} taut={taut x.2} lk={prove x.2}")
+  forms.map (fun x => s!"{x.1} taut={taut x.2} lk={prove x.2} res={proveRes 3 x.2}")
 
 def main : IO Unit := do
   for l in lines do
     IO.println l
--- expect: peirce taut=true lk=true
--- expect: lem taut=true lk=true
--- expect: distrib taut=true lk=true
--- expect: converse taut=false lk=false
--- expect: contra taut=true lk=true
+-- expect: peirce taut=true lk=true res=true
+-- expect: lem taut=true lk=true res=true
+-- expect: distrib taut=true lk=true res=true
+-- expect: converse taut=false lk=false res=false
+-- expect: contra taut=true lk=true res=true

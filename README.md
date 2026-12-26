@@ -28,6 +28,7 @@ lee test         # run tests/
 | `Leecs.Complexity.Graph` | independent set, vertex cover, clique, Karp's 3-SAT → IS | IS ↔ VC, Clique ↔ IS of the complement |
 | `Leecs.Logic.Prop` | propositional logic, Hilbert system, natural deduction | truth tables decide validity; Hilbert and ND sound; deduction theorem; Hilbert → ND |
 | `Leecs.Logic.LK` | Gentzen's sequent calculus, proof search | LK sound and complete; cut admissible |
+| `Leecs.Logic.Resolution` | clause form, resolution, refutation prover | resolution sound and refutation-complete; valid ⟺ refutable; prover sound |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

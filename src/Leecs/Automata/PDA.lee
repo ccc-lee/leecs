@@ -1,0 +1,257 @@
+/-! # Pushdown automata
+
+Two parts.
+
+1. The classical construction CFG → PDA: a one-state machine whose stack holds
+   a sentential form. It *expands* a nonterminal on top of the stack by one of
+   its rules, or *matches* a terminal on top against the next input symbol.
+   Proved: the machine empties its stack on input `w` from stack `α` exactly
+   when `α` derives `w` (`yields_iff_reach`). With `anbn_lang` this gives a
+   pushdown automaton for aⁿbⁿ with a proved language (`anbnPDA_lang`).
+
+2. General (nondeterministic) PDAs with acceptance by final state, a
+   breadth-first simulator, and its soundness (`accepts_sound`). -/
+import Leecs.Grammar.CFG
+import Leecs.Prelude
+import Leecs.Automata.Regex
+
+namespace Leecs
+namespace CFG
+
+variable {T N : Type}
+
+/-- One move of the CFG's pushdown automaton on (remaining input, stack). -/
+inductive PStep (g : CFG T N) : List T × List (Sym T N) → List T × List (Sym T N) → Prop where
+  | expand {A : N} {rhs : List (Sym T N)} (w : List T) (rest : List (Sym T N)) :
+      (A, rhs) ∈ g.rules → PStep g (w, Sym.n A :: rest) (w, rhs ++ rest)
+  | read (c : T) (w : List T) (rest : List (Sym T N)) : PStep g (c :: w, Sym.t c :: rest) (w, rest)
+
+inductive PReach (g : CFG T N) : List T × List (Sym T N) → List T × List (Sym T N) → Prop where
+  | refl (c : List T × List (Sym T N)) : PReach g c c
+  | step {a b c : List T × List (Sym T N)} : PStep g a b → PReach g b c → PReach g a c
+
+theorem PReach.trans {g : CFG T N} {a b c : List T × List (Sym T N)} (h1 : PReach g a b) (h2 : PReach g b c) :
+    PReach g a c := by
+  induction h1 with
+  | refl _ => exact h2
+  | step s _ ih => exact PReach.step s (ih h2)
+
+/-- Extra input after and extra stack below do not disturb a run. -/
+theorem PStep.frame {g : CFG T N} {a b : List T × List (Sym T N)} (h : PStep g a b) (v : List T)
+    (rest : List (Sym T N)) : PStep g (a.1 ++ v, a.2 ++ rest) (b.1 ++ v, b.2 ++ rest) := by
+  cases h with
+  | expand w r hr =>
+    show PStep g (w ++ v, (Sym.n _ :: r) ++ rest) (w ++ v, (_ ++ r) ++ rest)
+    rw [List.cons_append, List.append_assoc]
+    exact PStep.expand (w ++ v) (r ++ rest) hr
+  | read c w r =>
+    show PStep g ((c :: w) ++ v, (Sym.t c :: r) ++ rest) (w ++ v, r ++ rest)
+    rw [List.cons_append, List.cons_append]
+    exact PStep.read c (w ++ v) (r ++ rest)
+
+theorem PReach.frame {g : CFG T N} {a b : List T × List (Sym T N)} (h : PReach g a b) (v : List T)
+    (rest : List (Sym T N)) : PReach g (a.1 ++ v, a.2 ++ rest) (b.1 ++ v, b.2 ++ rest) := by
+  induction h with
+  | refl c => exact PReach.refl _
+  | step s _ ih => exact PReach.step (s.frame v rest) ih
+
+theorem reach_of_yields {g : CFG T N} {α : List (Sym T N)} {w : List T} (h : Yields g α w) :
+    PReach g (w, α) ([], []) := by
+  induction h with
+  | nil => exact PReach.refl _
+  | term c _ ih => exact PReach.step (PStep.read c _ _) ih
+  | @nt A rhs rest u v hr _ _ ih1 ih2 =>
+    have f := PReach.frame ih1 v rest
+    rw [List.nil_append, List.nil_append] at f
+    exact PReach.step (PStep.expand (u ++ v) rest hr) (PReach.trans f ih2)
+
+/-- A derivation from a concatenation splits the word. -/
+theorem yields_append {g : CFG T N} : (β γ : List (Sym T N)) → (w : List T) → Yields g (β ++ γ) w →
+    ∃ u v, w = u ++ v ∧ Yields g β u ∧ Yields g γ v
+  | [], γ, w, h => by
+    rw [List.nil_append] at h
+    exact ⟨[], w, by rw [List.nil_append], Yields.nil, h⟩
+  | Sym.t c :: β, γ, w, h => by
+    rw [List.cons_append] at h
+    obtain ⟨w', h', e⟩ := yields_t_inv h
+    obtain ⟨u, v, e2, hu, hv⟩ := yields_append β γ w' h'
+    refine ⟨c :: u, v, ?_, Yields.term c hu, hv⟩
+    rw [e, e2, List.cons_append]
+  | Sym.n A :: β, γ, w, h => by
+    rw [List.cons_append] at h
+    obtain ⟨rhs, u1, v1, hr, hu1, hv1, e⟩ := yields_nt_inv h
+    obtain ⟨u, v, e2, hu, hv⟩ := yields_append β γ v1 hv1
+    refine ⟨u1 ++ u, v, ?_, Yields.nt hr hu1 hu, hv⟩
+    rw [e, e2, List.append_assoc]
+
+theorem yields_of_step {g : CFG T N} {a b : List T × List (Sym T N)} (s : PStep g a b)
+    (h : Yields g b.2 b.1) : Yields g a.2 a.1 := by
+  cases s with
+  | expand w rest hr =>
+    obtain ⟨u, v, e, hu, hv⟩ := yields_append _ rest w h
+    show Yields g (Sym.n _ :: rest) w
+    rw [e]
+    exact Yields.nt hr hu hv
+  | read c w rest => exact Yields.term c h
+
+theorem yields_of_reach {g : CFG T N} {a b : List T × List (Sym T N)} (h : PReach g a b) :
+    b = ([], []) → Yields g a.2 a.1 := by
+  induction h with
+  | refl c =>
+    intro e
+    rw [e]
+    exact Yields.nil
+  | step s _ ih =>
+    intro e
+    exact yields_of_step s (ih e)
+
+/-- **CFG ⇔ PDA**: the one-state pushdown automaton empties its stack on `w`
+from `α` exactly when `α` derives `w`. -/
+theorem yields_iff_reach (g : CFG T N) (α : List (Sym T N)) (w : List T) :
+    Yields g α w ↔ PReach g (w, α) ([], []) :=
+  ⟨reach_of_yields, fun h => yields_of_reach h rfl⟩
+
+/-- The language of the grammar's PDA (acceptance by empty stack). -/
+def PDALang (g : CFG T N) (w : List T) : Prop := PReach g (w, [Sym.n g.start]) ([], [])
+
+theorem pdaLang_iff (g : CFG T N) (w : List T) : g.PDALang w ↔ g.Lang w unfolding PDALang Lang :=
+  (yields_iff_reach g [Sym.n g.start] w).symm
+
+end CFG
+
+/-! ## General pushdown automata -/
+
+/-- A PDA reads an input symbol or nothing (`none`), pops the top of the
+stack, and pushes a list (first element on top). Acceptance by final state. -/
+structure PDA (σ Q Γ : Type) where
+  start : Q
+  bottom : Γ
+  delta : Q → Option σ → Γ → List (Q × List Γ)
+  accept : Q → Bool
+
+namespace PDA
+
+variable {σ Q Γ : Type}
+
+abbrev Config (σ Q Γ : Type) := Q × List σ × List Γ
+
+inductive Step (p : PDA σ Q Γ) : Config σ Q Γ → Config σ Q Γ → Prop where
+  | read {q q' : Q} {a : σ} {g : Γ} {push : List Γ} (w : List σ) (st : List Γ) :
+      (q', push) ∈ p.delta q (some a) g → Step p (q, a :: w, g :: st) (q', w, push ++ st)
+  | eps {q q' : Q} {g : Γ} {push : List Γ} (w : List σ) (st : List Γ) :
+      (q', push) ∈ p.delta q none g → Step p (q, w, g :: st) (q', w, push ++ st)
+
+inductive Reach (p : PDA σ Q Γ) : Config σ Q Γ → Config σ Q Γ → Prop where
+  | refl (c : Config σ Q Γ) : Reach p c c
+  | step {a b c : Config σ Q Γ} : Step p a b → Reach p b c → Reach p a c
+
+theorem Reach.tail {p : PDA σ Q Γ} {a b c : Config σ Q Γ} (h : Reach p a b) (s : Step p b c) : Reach p a c := by
+  induction h with
+  | refl _ => exact Reach.step s (Reach.refl _)
+  | step s1 _ ih => exact Reach.step s1 (ih s)
+
+/-- Accepted: some run reads all of `w` and stops in an accepting state. -/
+def Lang (p : PDA σ Q Γ) (w : List σ) : Prop :=
+  ∃ q st, Reach p (p.start, w, [p.bottom]) (q, [], st) ∧ p.accept q = true
+
+/-- The moves out of a configuration. -/
+def moves (p : PDA σ Q Γ) : Config σ Q Γ → List (Config σ Q Γ)
+  | (_, _, []) => []
+  | (q, [], g :: st) => (p.delta q none g).map (fun m => (m.1, [], m.2 ++ st))
+  | (q, a :: w, g :: st) =>
+    (p.delta q (some a) g).map (fun m => (m.1, w, m.2 ++ st)) ++
+    (p.delta q none g).map (fun m => (m.1, a :: w, m.2 ++ st))
+
+theorem moves_nil_input (p : PDA σ Q Γ) (q : Q) (g : Γ) (st : List Γ) :
+    p.moves (q, [], g :: st) = (p.delta q none g).map (fun m => (m.1, [], m.2 ++ st)) unfolding moves := rfl
+
+theorem moves_cons_input (p : PDA σ Q Γ) (q : Q) (a : σ) (w : List σ) (g : Γ) (st : List Γ) :
+    p.moves (q, a :: w, g :: st) = (p.delta q (some a) g).map (fun m => (m.1, w, m.2 ++ st)) ++
+      (p.delta q none g).map (fun m => (m.1, a :: w, m.2 ++ st)) unfolding moves := rfl
+
+theorem moves_nil_stack (p : PDA σ Q Γ) (q : Q) (w : List σ) : p.moves (q, w, []) = [] unfolding moves := by
+  cases w <;> rfl
+
+/-- Every computed move is a step. -/
+theorem step_of_mem_moves (p : PDA σ Q Γ) (c d : Config σ Q Γ) (h : d ∈ p.moves c) : Step p c d := by
+  obtain ⟨q, w, st⟩ := c
+  cases st with
+  | nil =>
+    rw [moves_nil_stack] at h
+    exact False.elim ((List.mem_nil_iff d).mp h)
+  | cons g st =>
+    cases w with
+    | nil =>
+      rw [moves_nil_input] at h
+      obtain ⟨m, hm, e⟩ := List.mem_map.mp h
+      obtain ⟨q', push⟩ := m
+      rw [← e]
+      exact Step.eps [] st hm
+    | cons a w =>
+      rw [moves_cons_input] at h
+      cases List.mem_append.mp h with
+      | inl h1 =>
+        obtain ⟨m, hm, e⟩ := List.mem_map.mp h1
+        obtain ⟨q', push⟩ := m
+        rw [← e]
+        exact Step.read w st hm
+      | inr h2 =>
+        obtain ⟨m, hm, e⟩ := List.mem_map.mp h2
+        obtain ⟨q', push⟩ := m
+        rw [← e]
+        exact Step.eps (a :: w) st hm
+
+variable [DecidableEq σ] [DecidableEq Q] [DecidableEq Γ]
+
+/-- One round: keep the configurations and add their moves (stack height ≤ `H`). -/
+def grow (p : PDA σ Q Γ) (H : Nat) (F : List (Config σ Q Γ)) : List (Config σ Q Γ) :=
+  dedup (F ++ (F.flatMap p.moves).filter (fun c => Nat.ble c.2.2.length H))
+
+/-- Configurations reachable in at most `k` rounds, with stacks of height ≤ `H`. -/
+def configs (p : PDA σ Q Γ) (H : Nat) (w : List σ) : Nat → List (Config σ Q Γ)
+  | 0 => [(p.start, w, [p.bottom])]
+  | k + 1 => grow p H (configs p H w k)
+
+def isFinal (p : PDA σ Q Γ) (c : Config σ Q Γ) : Bool := c.2.1.isEmpty && p.accept c.1
+
+/-- Breadth-first simulation, bounded by stack height `H` and `k` rounds. -/
+def accepts (p : PDA σ Q Γ) (H k : Nat) (w : List σ) : Bool := (configs p H w k).any p.isFinal
+
+theorem configs_reach (p : PDA σ Q Γ) (H : Nat) (w : List σ) : (k : Nat) → (c : Config σ Q Γ) →
+    c ∈ configs p H w k → Reach p (p.start, w, [p.bottom]) c
+  | 0, c, h => by
+    rw [configs] at h
+    cases List.mem_cons.mp h with
+    | inl e => rw [e]; exact Reach.refl _
+    | inr m => exact False.elim ((List.mem_nil_iff c).mp m)
+  | k + 1, c, h => by
+    rw [configs, grow] at h
+    cases List.mem_append.mp ((mem_dedup _).mp h) with
+    | inl m => exact configs_reach p H w k c m
+    | inr m =>
+      obtain ⟨d, hd, hc⟩ := List.mem_flatMap.mp (List.mem_filter.mp m).1
+      exact Reach.tail (configs_reach p H w k d hd) (step_of_mem_moves p d c hc)
+
+/-- **The simulator is sound**: when it accepts, the PDA accepts. -/
+theorem accepts_sound (p : PDA σ Q Γ) (H k : Nat) (w : List σ) (h : p.accepts H k w = true) : p.Lang w
+    unfolding accepts isFinal Lang := by
+  obtain ⟨c, hc, hf⟩ := (any_iff _).mp h
+  obtain ⟨q, w', st⟩ := c
+  have k2 := Bool.and_true_iff.mp hf
+  have e : w' = [] := by
+    cases w' with
+    | nil => rfl
+    | cons a r =>
+      have k3 : (a :: r).isEmpty = true := k2.1
+      rw [List.isEmpty] at k3
+      exact (Bool.false_ne_true k3).elim
+  rw [e] at hc
+  exact ⟨q, st, configs_reach p H w k _ hc, k2.2⟩
+
+end PDA
+
+/-- A pushdown automaton for aⁿbⁿ, with its language proved. -/
+theorem anbnPDA_lang (w : List Char) : anbn.PDALang w ↔ ∃ k, w = rep k 'a' ++ rep k 'b' :=
+  Iff.trans (CFG.pdaLang_iff anbn w) (anbn_lang w)
+
+end Leecs

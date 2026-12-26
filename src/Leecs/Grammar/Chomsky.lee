@@ -204,11 +204,14 @@ theorem allTerm_some : (u : List (Sym T N)) → (w : List T) → allTerm u = som
     rw [allTerm] at h
     cases h
 
+/-- One round of the search: keep the forms and add their successors of length ≤ `L`. -/
+def grow (g : Grammar T N) (L : Nat) (F : List (List (Sym T N))) : List (List (Sym T N)) :=
+  dedup (F ++ (F.flatMap g.successors).filter (fun v => Nat.ble v.length L))
+
 /-- Forms reachable in at most `k` rounds, keeping those of length ≤ `L`. -/
 def forms (g : Grammar T N) (L : Nat) : Nat → List (List (Sym T N))
   | 0 => [[Sym.n g.start]]
-  | k + 1 =>
-    dedup (forms g L k ++ ((forms g L k).flatMap g.successors).filter (fun v => Nat.ble v.length L))
+  | k + 1 => grow g L (forms g L k)
 
 /-- The words of length ≤ `L` found in `k` rounds of breadth-first search. -/
 def generate (g : Grammar T N) (L k : Nat) : List (List T) := dedup ((forms g L k).flatMap (fun u => optList (allTerm u)))
@@ -221,7 +224,7 @@ theorem forms_derivable (g : Grammar T N) (L : Nat) : (k : Nat) → (u : List (S
     | inl e => rw [e]; exact Derives.refl _
     | inr m => exact False.elim ((List.mem_nil_iff u).mp m)
   | k + 1, u, h => by
-    rw [forms] at h
+    rw [forms, grow] at h
     cases List.mem_append.mp ((mem_dedup _).mp h) with
     | inl m => exact forms_derivable g L k u m
     | inr m =>

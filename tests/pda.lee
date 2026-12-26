@@ -1,0 +1,50 @@
+-- Pushdown automata: aⁿbⁿ (deterministic), wwᴿ (nondeterministic: guess the middle),
+-- balanced parentheses; each compared with a recognizer on every short word.
+import Leecs.Automata.PDA
+import Leecs.Grammar.Examples
+
+open Leecs
+
+def anbnP : PDA Char Nat Char :=
+  ⟨0, 'Z', fun q a g => match q, a, g with
+    | 0, some 'a', g => [(0, ['A', g])]
+    | 0, some 'b', 'A' => [(1, [])]
+    | 1, some 'b', 'A' => [(1, [])]
+    | 0, none, 'Z' => [(2, ['Z'])]
+    | 1, none, 'Z' => [(2, ['Z'])]
+    | _, _, _ => [], fun q => q == 2⟩
+
+def wwr : PDA Char Nat Char :=
+  ⟨0, 'Z', fun q a g => match q, a with
+    | 0, some c => [(0, [c, g])]
+    | 0, none => [(1, [g])]
+    | 1, some c => if c == g then [(1, [])] else []
+    | 1, none => if g == 'Z' then [(2, ['Z'])] else []
+    | _, _ => [], fun q => q == 2⟩
+
+def parenP : PDA Char Nat Char :=
+  ⟨0, 'Z', fun q a g => match q, a, g with
+    | 0, some '(', g => [(0, ['X', g])]
+    | 0, some ')', 'X' => [(0, [])]
+    | 0, none, 'Z' => [(1, ['Z'])]
+    | _, _, _ => [], fun q => q == 1⟩
+
+def isEvenPal (w : List Char) : Bool := w.length % 2 == 0 && w == w.reverse
+
+def agree (p : PDA Char Nat Char) (rec : List Char → Bool) (alphabet : List Char) (L : Nat) : Bool :=
+  (Grammar.words alphabet L).all (fun w => p.accepts (L + 2) (2 * L + 3) w == rec w)
+
+example (w : List Char) (h : anbnP.accepts 8 12 w = true) : anbnP.Lang w := PDA.accepts_sound anbnP 8 12 w h
+example (w : List Char) : anbn.PDALang w ↔ ∃ k, w = rep k 'a' ++ rep k 'b' := anbnPDA_lang w
+
+def lines : List String :=
+  [s!"anbn {anbnP.accepts 8 12 "aaabbb".toList} {anbnP.accepts 8 12 "aabbb".toList} agree={agree anbnP Grammar.isAnbn ['a', 'b'] 6}",
+   s!"wwr {wwr.accepts 8 12 "abba".toList} {wwr.accepts 8 12 "aba".toList} agree={agree wwr isEvenPal ['a', 'b'] 6}",
+   s!"paren {parenP.accepts 8 12 "(()())".toList} {parenP.accepts 8 12 "())(".toList} agree={agree parenP Grammar.isParen ['(', ')'] 6}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: anbn true false agree=true
+-- expect: wwr true false agree=true
+-- expect: paren true false agree=true

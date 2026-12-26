@@ -29,6 +29,16 @@ def listDecEq {α : Type} [DecidableEq α] : (a b : List α) → Decidable (a = 
 
 instance List.decEq' {α : Type} [DecidableEq α] : DecidableEq (List α) := listDecEq
 
+/-- Decidable equality of pairs (doc/lee-requests.md #3). -/
+def prodDecEq {α β : Type} [DecidableEq α] [DecidableEq β] : (a b : α × β) → Decidable (a = b)
+  | (a1, b1), (a2, b2) =>
+    if h1 : a1 = a2 then
+      if h2 : b1 = b2 then isTrue (by rw [h1, h2])
+      else isFalse (fun e => h2 (by cases e; rfl))
+    else isFalse (fun e => h1 (by cases e; rfl))
+
+instance Prod.decEq' {α β : Type} [DecidableEq α] [DecidableEq β] : DecidableEq (α × β) := prodDecEq
+
 /-- Add `x` unless it is already there. -/
 def insertNew {Q : Type} [DecidableEq Q] (x : Q) (l : List Q) : List Q := if x ∈ l then l else x :: l
 

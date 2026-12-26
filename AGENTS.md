@@ -38,3 +38,7 @@ before writing `.lee` files: Lee looks like Lean 4 but is not Lean. Never edit t
 - A long `main` `do` block once failed with "failed to synthesize instance Monad IO" (no small repro
   found); building a `List String` and printing it in a `for` loop avoided it.
 - tests/grammar.lee takes ~45 s on the VM (BFS over sentential forms); keep bounds small.
+- Never write `f (g k) ++ h (g k)` in a recursive step: the VM evaluates `g k` twice (2ᵏ blow-up). Put
+  one round in a helper (`grow F`) and recurse as `grow (configs k)`.
+- Lee has no `DecidableEq (α × β)`: `Leecs.Prelude` provides it (lee-requests #3).
+- `match` is a keyword: it cannot name a constructor.

@@ -1,0 +1,80 @@
+/-! # Example grammars across the Chomsky hierarchy
+
+Symbols are characters: upper-case letters are nonterminals, everything else
+is a terminal, so a rule is written `r "aSb" ...` style. Each grammar comes
+with a recognizer for the language it is meant to generate; the CFG module
+proves the aⁿbⁿ case, the tests compare the others on all short words. -/
+import Leecs.Grammar.Chomsky
+
+namespace Leecs
+namespace Grammar
+
+/-- Read a sentential form: `A`–`Z` are nonterminals. -/
+def sf (s : String) : List (Sym Char Char) :=
+  s.toList.map (fun c => if 'A' ≤ c && c ≤ 'Z' then Sym.n c else Sym.t c)
+
+def r (l rhs : String) : List (Sym Char Char) × List (Sym Char Char) := (sf l, sf rhs)
+
+def gS (rules : List (List (Sym Char Char) × List (Sym Char Char))) : Grammar Char Char := ⟨rules, 'S'⟩
+
+/-- Type 3: aⁿbᵐ, right-linear. -/
+def anbm : Grammar Char Char := gS [r "S" "aS", r "S" "T", r "T" "bT", r "T" ""]
+
+/-- Type 2: aⁿbⁿ. -/
+def anbn : Grammar Char Char := gS [r "S" "aSb", r "S" ""]
+
+/-- Type 2: palindromes over {a, b}. -/
+def pal : Grammar Char Char := gS [r "S" "aSa", r "S" "bSb", r "S" "a", r "S" "b", r "S" ""]
+
+/-- Type 2: balanced parentheses. -/
+def paren : Grammar Char Char := gS [r "S" "(S)S", r "S" ""]
+
+/-- Type 1: aⁿbⁿcⁿ (n ≥ 1), a noncontracting grammar. -/
+def anbncn : Grammar Char Char :=
+  gS [r "S" "aSBC", r "S" "aBC", r "CB" "BC", r "aB" "ab", r "bB" "bb", r "bC" "bc", r "cC" "cc"]
+
+/-- Type 0: a^(2^k) (k ≥ 1). A marker `C` doubles the a's as it walks right;
+the erasing rule `AE → ε` makes the grammar contracting. -/
+def pow2 : Grammar Char Char :=
+  ⟨[r "S" "ACaB", r "Ca" "aaC", r "CB" "DB", r "CB" "E", r "aD" "Da", r "AD" "AC", r "aE" "Ea", r "AE" ""], 'S'⟩
+
+/-! ## Recognizers -/
+
+def count (c : Char) (w : List Char) : Nat := (w.filter (fun x => x == c)).length
+
+def isAnbm (w : List Char) : Bool := (w.dropWhile (· == 'a')).all (· == 'b')
+
+def isAnbn (w : List Char) : Bool := isAnbm w && count 'a' w == count 'b' w
+
+def isPal (w : List Char) : Bool := w.all (fun c => c == 'a' || c == 'b') && w == w.reverse
+
+def balancedFrom : Nat → List Char → Bool
+  | d, [] => d == 0
+  | d, '(' :: w => balancedFrom (d + 1) w
+  | 0, ')' :: _ => false
+  | d + 1, ')' :: w => balancedFrom d w
+  | _, _ :: _ => false
+
+def isParen (w : List Char) : Bool := balancedFrom 0 w
+
+def isAnbncn (w : List Char) : Bool :=
+  let n := count 'a' w
+  n ≥ 1 && w == List.replicate n 'a' ++ List.replicate n 'b' ++ List.replicate n 'c'
+
+def isPow2Len : Nat → Bool
+  | 0 => false
+  | 1 => false
+  | 2 => true
+  | n + 2 => n % 2 == 0 && isPow2Len ((n + 2) / 2)
+termination_by n => n
+decreasing_by omega
+
+def isPow2 (w : List Char) : Bool := w.all (· == 'a') && isPow2Len w.length
+
+/-- All words over `alphabet` of length ≤ `n`. -/
+def words (alphabet : List Char) : Nat → List (List Char)
+  | 0 => [[]]
+  | n + 1 => [] :: (words alphabet n).flatMap (fun w => alphabet.map (fun c => c :: w))
+
+end Grammar
+end Leecs

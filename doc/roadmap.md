@@ -16,35 +16,41 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 |---|---|---|
 | `Fsm`、`Automata` | `Leecs.Automata.DFA`、`NFA` | v0.2 ✅ |
 | `Regex` | `Leecs.Automata.Regex`（加上 derivative 正確性定理） | v0.3 ✅ |
-| `Grammar` | `Leecs.Grammar`（加上推導 ↔ 語言定義的定理） | v0.4 |
+| `Grammar` | `Leecs.Grammar`（加上推導 ↔ 語言定義的定理） | v0.4 ✅ |
 | （無） | `Leecs.Automata.PDA`、抽取引理 | v0.5–v0.6 |
-| `Turing` | `Leecs.Turing` | v0.7 |
+| `Turing` | `Leecs.Turing`、`Leecs.Turing.Universal`（UTM） | v0.7 |
 | `Halting`、`Mu`、`MuEqTuring`、`Lambda`、`CurryHoward`、`Stlc*`、`SystemF` | `Leecs.Computability`、`Leecs.Lambda` | v0.8 |
 | `NPHard` | `Leecs.Complexity` | v0.9 |
-| `Temporal`、`ModelChecking` | `Leecs.Verify`（LTL 不變式、CTL 模型檢查） | v0.14（新增） |
+| `CurryHoward`、`Stlc*`、`SystemF` | `Leecs.Logic.HOL`、`Leecs.Lambda` | v0.13 |
+| `Temporal`、`ModelChecking` | `Leecs.Verify`（LTL 不變式、CTL 模型檢查） | v0.20 |
 
 ## 版本順序
 
-使用者的優先順序（2026-12-26）：計算理論（自動機、圖靈機、喬姆斯基階層、SAT／NP-complete）優先；
-資料結構的 M1 已開頭，其餘部分與 M2 演算法排在計算理論之後或穿插進行。
+使用者的優先順序（2026-12-26）：計算理論（自動機、圖靈機、喬姆斯基階層、SAT／NP-complete）優先，
+接著是邏輯與自動定理證明（M4）；資料結構的 M1 已開頭，其餘部分與 M2 演算法排在這兩者之後。
 
 | 版本 | 內容 | 狀態 |
 |---|---|---|
 | v0.1 | 套件骨架；M1 前半：Stack、Queue、BST | ✅ |
 | v0.2 | M3a 有限自動機：DFA、NFA、子集構造、DFA/NFA 等價 | ✅ |
 | v0.3 | M3b 正規表示式：derivative 比對器與正確性、正規表示式 → DFA | ✅ |
-| v0.4 | M3c 文法與喬姆斯基階層：Type 0–3 文法、推導、範例語言 | ⬜ |
+| v0.4 | M3c 文法與喬姆斯基階層：Type 0–3 文法、推導、範例語言 | ✅ |
 | v0.5 | M3d 堆疊自動機（PDA）：aⁿbⁿ、回文、括號；CFG → PDA | ⬜ |
 | v0.6 | M3e 抽取引理：aⁿbⁿ 非正規（pumping lemma 證明） | ⬜ |
-| v0.7 | M3f 圖靈機與 LBA：單帶 TM 模擬器、aⁿbⁿcⁿ／ww 判定器、二進位加一、忙碌海狸 | ⬜ |
+| v0.7 | M3f 圖靈機與 LBA：單帶 TM 模擬器、aⁿbⁿcⁿ／ww 判定器、二進位加一、忙碌海狸；**通用圖靈機（UTM）** | ⬜ |
 | v0.8 | M3g 可計算性：停機問題不可判定（對角化證明）、λ 演算小核心 | ⬜ |
 | v0.9 | M3h SAT 與 NP-complete：CNF、DPLL（可靠＋完備）、證書驗證器、歸約 3-SAT／團／獨立集／頂點覆蓋／子集和、Cook–Levin 陳述 | ⬜ |
-| v0.10 | M1 後半：堆積、雜湊表、Trie、Union-Find、圖 | ⬜ |
-| v0.11 | M2 排序：插入／合併／快速排序，已排序＋排列定理；二分搜尋 | ⬜ |
-| v0.12 | M2 圖演算法：BFS、DFS、最短路徑、最小生成樹；動態規劃 | ⬜ |
-| v0.13 | M3i 剖析：CYK、LL(1)/遞迴下降，與文法語意等價 | ⬜ |
-| v0.14 | 形式化驗證（移植 Ct）：Kripke 結構、LTL 歸納不變式、CTL 模型檢查與 `sat_iff` | ⬜ |
-
+| v0.10 | M4a 命題（布林）邏輯：語法、真值表語意、Hilbert 系統、自然演繹、Gentzen 相繼式（LK），可靠性與完備性 | ⬜ |
+| v0.11 | M4b 自動證明（命題）：NNF/CNF/Tseitin、resolution＋反證法（可靠＋完備）、DPLL、tableau | ⬜ |
+| v0.12 | M4c 一階邏輯：項、公式、結構與語意、代換、Hilbert／自然演繹／LK、可靠性；Skolem 化、合一（unification）、一階 resolution、Herbrand | ⬜ |
+| v0.13 | M4d 高階邏輯與型別論：簡單型別 λ 演算為基礎的 HOL、Curry–Howard、STLC 型別安全（移植 Ct） | ⬜ |
+| v0.14 | M4e 集合論：ZFC 公理（以一階理論表述）、在 Lee 中的模型（遺傳有限集合 HF）、Russell 悖論、Cantor 定理、序數入門 | ⬜ |
+| v0.15 | M4f 哥德爾：完備定理（命題完整證明、一階以 Henkin／可數模型）、不完備定理（Gödel 編號、對角化引理、第一／第二不完備定理） | ⬜ |
+| v0.16 | M1 後半：堆積、雜湊表、Trie、Union-Find、圖 | ⬜ |
+| v0.17 | M2 排序：插入／合併／快速排序，已排序＋排列定理；二分搜尋 | ⬜ |
+| v0.18 | M2 圖演算法：BFS、DFS、最短路徑、最小生成樹；動態規劃 | ⬜ |
+| v0.19 | M3i 剖析：CYK、LL(1)/遞迴下降，與文法語意等價 | ⬜ |
+| v0.20 | 形式化驗證（移植 Ct）：Kripke 結構、LTL 歸納不變式、CTL 模型檢查與 `sat_iff` | ⬜ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -98,6 +104,15 @@ Mealy／Moore 機與以 `aⁿbᵐ` 為例的 DFA 留到 v0.4 與文法一起做�
 待做：反方向 DFA → 正規表示式（狀態消去法），以及 derivative DFA 的狀態有限性（相似性商）、Thompson 構造。
 
 ### M3c 文法與喬姆斯基階層（`Leecs.Grammar`）
+
+已完成（v0.4）：
+- `Grammar.CFG`：上下文無關文法與推導樹語意 `Yields`；**定理 `anbn_lang`**：`S → aSb | ε` 產生的語言恰為 `{aⁿbⁿ}`（兩個方向）。
+- `Grammar.Chomsky`：一般改寫文法（Type 0）、`Step`／`Derives`、`level`（3/2/1/0 分類）、一步改寫的計算
+  `successors`（**定理**：每個算出的後繼都是一步推導）、BFS 產生器 `generate`（**定理 `generate_sound`**：產生的字都在語言中）。
+- `Grammar.Examples`：aⁿbᵐ（Type 3）、aⁿbⁿ、回文、平衡括號（Type 2）、aⁿbⁿcⁿ（Type 1，單調文法）、a^(2^k)（Type 0），
+  各配一個辨識器；測試在所有短字上比對「文法產生 = 辨識器接受」。
+- 待證：回文、括號、aⁿbⁿcⁿ 文法的語言定理；ww 的文法；`ofCFG` 與 `Yields` ↔ `Derives` 的對應；產生器的完備性。
+
 - 一般文法 `Grammar`：產生式 `List Sym → List Sym`，一步推導 `Step`，多步 `Derives`（自反遞移閉包）。
 - 分類器：`isRegular`（Type 3，右線性）、`isContextFree`（Type 2）、`isContextSensitive`（Type 1，非收縮）、Type 0。
 - 範例語言與證明：
@@ -122,6 +137,12 @@ Mealy／Moore 機與以 `aⁿbᵐ` 為例的 DFA 留到 v0.4 與文法一起做�
 - 範例機器：二進位加一、`aⁿbⁿcⁿ` 判定器、複製字串、忙碌海狸（2、3 狀態）。
 - **定理**：加一機對所有輸入正確（`toNat` 規格）；`aⁿbⁿcⁿ` 機在接受的輸入上正確（以 fuel 界）。
 - 多帶 TM 到單帶的模擬（可選）。
+- **通用圖靈機（UTM）**（使用者要求）：
+  - 把任一台 TM 的轉移表與輸入 Gödel 編碼成一條帶子上的字串（`encode`），並證明 `decode (encode M) = M`（往返定理）。
+  - 一層：以 Lee 函式寫的通用直譯器 `U (encode M) x`，**定理**：與直接模擬 `M.run x` 的結果相同（每一步對應）。
+  - 二層：一台固定的（多帶）圖靈機 `UTM`，讀帶子上的 `⟨M⟩#x` 並逐步模擬 `M`；以測試驗證它和直接模擬一致
+    （加一機、aⁿbⁿcⁿ 機、忙碌海狸），並陳述／盡量證明「UTM 的一個模擬週期對應 M 的一步」。
+  - UTM 是 v0.8 停機問題對角化的基礎：對角機以 UTM 執行自己的編碼。
 
 ### M3g 可計算性與 λ 演算（`Leecs.Computability`, `Leecs.Lambda`）
 - 以 Lee 函式為「程式」的停機問題對角化論證：不存在 `halts : Prog → Input → Bool` 的抽象版本。
@@ -138,6 +159,63 @@ Mealy／Moore 機與以 `aⁿbᵐ` 為例的 DFA 留到 v0.4 與文法一起做�
 - 證書與多項式時間驗證器：每個問題都有 `verify : Instance → Certificate → Bool`，並證明 `∃ c, verify x c = true ↔ x 是實例`。
 - Cook–Levin 定理：先陳述（SAT 是 NP-complete，以驗證器定義 NP、以歸約函式定義 NP-hard），再以 M3f 的圖靈機表格編碼成 CNF（大型目標；先做小例子的編碼與測試）。
 - 與 Lee 的 `Std.Sat`（RUP 證書、`sat_decide`）銜接：以 leecs 的 CNF 轉成 `Sat` 格式。
+
+## M4 邏輯與自動定理證明（使用者要求，2026-12-26）
+
+原則：每個邏輯都分清楚**語法**（公式）、**語意**（模型、真值）、**證明系統**（推導關係），
+主要定理是**可靠性**（可推導 → 為真）與**完備性**（為真 → 可推導），證明器另證「找到的證明是對的」。
+
+### M4a 命題邏輯（`Leecs.Logic.Prop`）
+- 公式 `var n | ⊥ | ¬ | ∧ | ∨ | →`，指派 `Nat → Bool`，`eval`，真值表判定 tautology（窮舉，證明正確）。
+- **Hilbert 系統**：公理 K、S、`(¬B → ¬A) → (A → B)` 與 modus ponens；演繹定理（deduction theorem）證明；可靠性。
+- **自然演繹**（Gentzen 的 NJ／NK）：引入／消去規則的歸納定義；可靠性。
+- **Gentzen 相繼式演算 LK**：`Γ ⊢ Δ`，結構規則與邏輯規則；可靠性；**完備性**（無 cut 的 LK 證明搜尋對每個 tautology 終止並成功），
+  因此得到 **cut 可消去性**（語意版本）。
+- 三種系統互相轉換：Hilbert ↔ 自然演繹 ↔ LK（至少一個方向附證明）。
+
+### M4b 命題自動證明（`Leecs.Logic.Resolution` 等）
+- NNF、CNF（分配律展開，證明等價）、Tseitin 轉換（證明可滿足性等價）。
+- **Resolution + 反證法**：要證 `A`，把 `¬A` 轉成 CNF，推出空子句；**可靠性**（推出空子句 → 不可滿足）與
+  **完備性**（不可滿足 → 可推出空子句，以 Davis–Putnam 變數消去證明）。
+- DPLL（與 v0.9 共用）、語意 tableau；與 Lee 的 `Std.Sat`（RUP 證書）銜接。
+
+### M4c 一階邏輯（`Leecs.Logic.FOL`）
+- 項與公式（de Bruijn 或具名變數）、結構（定義域、函數、關係的解釋）、指派、滿足關係 `⊨`。
+- 代換與其語意引理（substitution lemma）。
+- Hilbert 系統、自然演繹、LK 的一階版；**可靠性**定理。完備性（Gödel）列為長期目標（Henkin 構造很重）。
+- 自動證明：prenex 形式、Skolem 化（證明保持可滿足性）、**合一演算法**（Robinson，證明找到的是最一般合一子）、
+  一階 resolution 與反證法、Herbrand 定理（有限例子）。範例：三段論、群論小定理、「每個人都有父親」。
+
+### M4d 高階邏輯（`Leecs.Logic.HOL`）
+- 以簡單型別 λ 演算為基礎的 HOL（Church 的簡單型別論）：型別 `o`（命題）、`ι`、函數型別；β 化簡。
+- Curry–Howard：命題即型別、證明即程式（移植 Ct 的 `CurryHoward`）。
+- STLC 的 progress、preservation（移植 Ct 的 `Stlc`、`StlcData`、`StlcFix`），System F 的 progress。
+- 說明 Lee 本身就是高階邏輯（依值型別論）的證明器：以 Lee 的命題對照 HOL 的語意。
+
+### M4e 集合論（`Leecs.Logic.ZFC`）
+- ZFC 公理寫成 M4c 的一階理論（外延、空集、配對、聯集、冪集、分離（公理模式）、替換、無窮、正則、選擇）。
+- 在 Lee 中建構遺傳有限集合 HF（以樹或 `Nat` 的 Ackermann 編碼），證明 HF 滿足除無窮公理外的公理。
+- 定理：Russell 悖論（不存在所有集合的集合）、Cantor 定理（沒有從 X 到冪集的滿射，在 Lee 的型別上證明）、
+  von Neumann 自然數與序數入門。
+
+### M4f 哥德爾定理（`Leecs.Logic.Goedel`，使用者要求）
+
+能實作（在 Lee 中證明）的就證明，Lee 目前做不到的部分以可執行的構造＋說明展示觀念，並在本表標明哪些是定理、哪些是展示。
+
+**完備定理（Gödel 1929）：一階邏輯中，語意上成立（在所有模型為真）的句子都可證明。**
+- 命題邏輯版：完整證明（M4a 的 LK 證明搜尋完備；Hilbert 系統以 Kalmár 引理證明完備）。
+- 一階版：Henkin 構造（加入見證常數、極大一致集、項模型）。可數語言下證明「一致 → 有模型」；
+  若 Lee 中過重，先證「有限可滿足性／Herbrand 定理（一階 resolution 的完備性）」並展示 Henkin 構造的步驟。
+- 推論：緊緻性定理（compactness）、Löwenheim–Skolem（可數模型）。
+
+**不完備定理（Gödel 1931）。**
+- 抽象版（定理，Smullyan 風格）：給定可證性謂詞與滿足「對角化」的編號系統，證明
+  「若理論可靠（只證真句子），則有一個為真卻不可證的句子」。與 v0.8 停機問題的對角化同一個證明骨架。
+- 經由停機問題（定理）：若一個可靠、證明可被機器檢查的理論能證明或否證每個「程式 e 在 x 上停機」的句子，
+  則停機問題可判定——與 v0.8 矛盾。因此這種理論必不完備。
+- 具體構造（展示）：算術語言（0、S、+、×）的公式、Gödel 編號（編碼與解碼，證明往返）、
+  Robinson 算術 Q 或 PA 的公理與證明檢查器（可執行）、對角化引理的構造：計算出「說自己不可證」的句子 G 的實際編號並印出。
+- 第二不完備定理：陳述與 Hilbert–Bernays 可證性條件；在抽象可證性邏輯（Löb 條件）下證明 Löb 定理與第二不完備定理的抽象版。
 
 ## M2 演算法
 - 排序：插入、合併、快速排序；**定理**：輸出已排序（`List.Pairwise (· ≤ ·)`）且為輸入的排列（`List.Perm`）。

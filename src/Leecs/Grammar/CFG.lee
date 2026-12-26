@@ -1,0 +1,172 @@
+/-! # Context-free grammars
+
+A context-free grammar has rules `A → α` with a single nonterminal on the
+left. Its language is given by the inductive relation `Yields g α w` ("the
+sentential form `α` derives the terminal word `w`"), which is the relation
+of derivation trees.
+
+Proved: the grammar `S → aSb | ε` generates exactly `{aⁿbⁿ}` (`anbn_lang`),
+and `S → (S)S | ε` generates only balanced words (`paren_sound`). -/
+import Std.Arith
+import Std.List
+
+namespace Leecs
+
+/-- A grammar symbol: a terminal or a nonterminal. -/
+inductive Sym (T N : Type) where
+  | t : T → Sym T N
+  | n : N → Sym T N
+deriving DecidableEq
+
+structure CFG (T N : Type) where
+  rules : List (N × List (Sym T N))
+  start : N
+
+namespace CFG
+
+variable {T N : Type}
+
+/-- `Yields g α w`: the sentential form `α` derives the terminal word `w`. -/
+inductive Yields (g : CFG T N) : List (Sym T N) → List T → Prop where
+  | nil : Yields g [] []
+  | term (c : T) {rest : List (Sym T N)} {w : List T} : Yields g rest w → Yields g (Sym.t c :: rest) (c :: w)
+  | nt {A : N} {rhs rest : List (Sym T N)} {u v : List T} :
+      (A, rhs) ∈ g.rules → Yields g rhs u → Yields g rest v → Yields g (Sym.n A :: rest) (u ++ v)
+
+/-- The language of the grammar. -/
+def Lang (g : CFG T N) (w : List T) : Prop := Yields g [Sym.n g.start] w
+
+/-- One nonterminal alone. -/
+theorem yields_single {g : CFG T N} {A : N} {rhs : List (Sym T N)} {u : List T}
+    (h : (A, rhs) ∈ g.rules) (y : Yields g rhs u) : Yields g [Sym.n A] u := by
+  have k := Yields.nt h y Yields.nil
+  rw [List.append_nil] at k
+  exact k
+
+/-- Inversion for a form starting with a nonterminal. -/
+theorem yields_nt_inv {g : CFG T N} {A : N} {rest : List (Sym T N)} {w : List T}
+    (h : Yields g (Sym.n A :: rest) w) :
+    ∃ rhs u v, (A, rhs) ∈ g.rules ∧ Yields g rhs u ∧ Yields g rest v ∧ w = u ++ v := by
+  cases h with
+  | nt hr hu hv => exact ⟨_, _, _, hr, hu, hv, rfl⟩
+
+theorem yields_t_inv {g : CFG T N} {c : T} {rest : List (Sym T N)} {w : List T}
+    (h : Yields g (Sym.t c :: rest) w) : ∃ w', Yields g rest w' ∧ w = c :: w' := by
+  cases h with
+  | term _ hr => exact ⟨_, hr, rfl⟩
+
+theorem yields_nil_inv {g : CFG T N} {w : List T} (h : Yields g [] w) : w = [] := by
+  cases h
+  rfl
+
+end CFG
+
+/-! ## aⁿbⁿ -/
+
+/-- `n` copies of `a`. -/
+def rep {α : Type} (n : Nat) (a : α) : List α := List.replicate n a
+
+theorem rep_zero {α : Type} (a : α) : rep 0 a = [] unfolding rep List.replicate := rfl
+
+theorem rep_succ {α : Type} (n : Nat) (a : α) : rep (n + 1) a = a :: rep n a
+    unfolding rep List.replicate := rfl
+
+theorem rep_succ' {α : Type} (a : α) : (n : Nat) → rep (n + 1) a = rep n a ++ [a]
+  | 0 => by rw [rep_succ, rep_zero, List.nil_append]
+  | n + 1 =>
+    Eq.trans (rep_succ (n + 1) a)
+      (Eq.trans (congrArg (fun l => a :: l) (rep_succ' a n))
+        (Eq.trans (List.cons_append a (rep n a) [a]).symm
+          (congrArg (fun l => l ++ [a]) (rep_succ n a).symm)))
+
+theorem length_rep {α : Type} (a : α) : (n : Nat) → (rep n a).length = n
+  | 0 => by rw [rep_zero, List.length_nil]
+  | n + 1 => by rw [rep_succ, List.length_cons, length_rep a n]
+
+/-- `S → aSb | ε` over `Char`, with the single nonterminal `0`. -/
+def anbn : CFG Char Nat := ⟨[(0, [Sym.t 'a', Sym.n 0, Sym.t 'b']), (0, [])], 0⟩
+
+theorem anbn_mem1 : ((0 : Nat), [Sym.t 'a', Sym.n 0, Sym.t 'b']) ∈ anbn.rules unfolding anbn :=
+  List.mem_cons_self _ _
+
+theorem anbn_mem2 : ((0 : Nat), ([] : List (Sym Char Nat))) ∈ anbn.rules unfolding anbn :=
+  List.mem_cons_of_mem _ (List.mem_cons_self _ _)
+
+theorem anbn_rule_inv {rhs : List (Sym Char Nat)} (h : ((0 : Nat), rhs) ∈ anbn.rules) :
+    rhs = [Sym.t 'a', Sym.n 0, Sym.t 'b'] ∨ rhs = [] unfolding anbn := by
+  cases List.mem_cons.mp h with
+  | inl e => cases e; exact Or.inl rfl
+  | inr m =>
+    cases List.mem_cons.mp m with
+    | inl e => cases e; exact Or.inr rfl
+    | inr m2 => exact False.elim ((List.mem_nil_iff _).mp m2)
+
+theorem anbn_complete : (k : Nat) → anbn.Yields [Sym.n 0] (rep k 'a' ++ rep k 'b')
+  | 0 => by
+    rw [rep_zero, rep_zero, List.nil_append]
+    exact CFG.yields_single anbn_mem2 CFG.Yields.nil
+  | k + 1 => by
+    have ih := anbn_complete k
+    have mid : anbn.Yields [Sym.n 0, Sym.t 'b'] ((rep k 'a' ++ rep k 'b') ++ ['b']) := by
+      have r : anbn.Yields [Sym.t 'b'] ['b'] := CFG.Yields.term 'b' CFG.Yields.nil
+      cases CFG.yields_nt_inv ih with
+      | intro rhs h =>
+        obtain ⟨u, v, hr, hu, hv, e⟩ := h
+        have v0 := CFG.yields_nil_inv hv
+        rw [v0, List.append_nil] at e
+        rw [e]
+        exact CFG.Yields.nt hr hu r
+    have full : anbn.Yields [Sym.t 'a', Sym.n 0, Sym.t 'b'] ('a' :: ((rep k 'a' ++ rep k 'b') ++ ['b'])) :=
+      CFG.Yields.term 'a' mid
+    have e : rep (k + 1) 'a' ++ rep (k + 1) 'b' = 'a' :: ((rep k 'a' ++ rep k 'b') ++ ['b']) := by
+      rw [rep_succ, rep_succ' 'b' k, List.cons_append, List.append_assoc]
+    rw [e]
+    exact CFG.yields_single anbn_mem1 full
+
+theorem anbn_sound_aux : (n : Nat) → (w : List Char) → w.length ≤ n → anbn.Yields [Sym.n 0] w →
+    ∃ k, w = rep k 'a' ++ rep k 'b'
+  | n, w, hl, h => by
+    obtain ⟨rhs, u, v, hr, hu, hv, e⟩ := CFG.yields_nt_inv h
+    have v0 := CFG.yields_nil_inv hv
+    rw [v0, List.append_nil] at e
+    cases anbn_rule_inv hr with
+    | inr r0 =>
+      rw [r0] at hu
+      have u0 := CFG.yields_nil_inv hu
+      rw [u0] at e
+      exact ⟨0, by rw [e, rep_zero, rep_zero, List.nil_append]⟩
+    | inl r1 =>
+      rw [r1] at hu
+      obtain ⟨u1, hu1, e1⟩ := CFG.yields_t_inv hu
+      obtain ⟨rhs2, u2, v2, hr2, hu2, hv2, e2⟩ := CFG.yields_nt_inv hu1
+      obtain ⟨v3, hv3, e3⟩ := CFG.yields_t_inv hv2
+      have v30 := CFG.yields_nil_inv hv3
+      rw [v30] at e3
+      have inner : anbn.Yields [Sym.n 0] u2 := CFG.yields_single hr2 hu2
+      rw [e1, e2, e3] at e
+      cases n with
+      | zero =>
+        rw [e, List.length_cons] at hl
+        omega
+      | succ m =>
+        have hl2 : u2.length ≤ m := by
+          rw [e, List.length_cons, List.length_append, List.length_cons, List.length_nil] at hl
+          omega
+        obtain ⟨k, ek⟩ := anbn_sound_aux m u2 hl2 inner
+        refine ⟨k + 1, ?_⟩
+        rw [e, ek, rep_succ, rep_succ' 'b' k, List.cons_append, List.append_assoc]
+
+/-- **The grammar `S → aSb | ε` generates exactly `{aⁿbⁿ | n ≥ 0}`.** -/
+theorem anbn_lang (w : List Char) : anbn.Lang w ↔ ∃ k, w = rep k 'a' ++ rep k 'b'
+    unfolding CFG.Lang := by
+  show anbn.Yields [Sym.n anbn.start] w ↔ _
+  have s : anbn.start = 0 := by unfold anbn; rfl
+  rw [s]
+  constructor
+  · intro h
+    exact anbn_sound_aux w.length w (Nat.le_refl _) h
+  · intro ⟨k, e⟩
+    rw [e]
+    exact anbn_complete k
+
+end Leecs

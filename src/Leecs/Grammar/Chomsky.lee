@@ -1,0 +1,242 @@
+/-! # Unrestricted grammars and the Chomsky hierarchy
+
+A grammar (type 0) rewrites any string of symbols: a rule `(l, r)` turns
+`x ++ l ++ y` into `x ++ r ++ y` (`Step`); `Derives` is the reflexive
+transitive closure, and the language is the terminal words derived from the
+start symbol. `level` classifies a grammar: 3 (right-linear, regular), 2
+(context-free), 1 (noncontracting, context-sensitive) or 0.
+
+`generate` enumerates the words of length at most `L` by breadth-first search
+over sentential forms (complete for noncontracting grammars, whose forms never
+shrink). Proved: every word it returns is in the language (`generate_sound`).
+
+Examples: aⁿbᵐ (type 3), aⁿbⁿ, palindromes, balanced parentheses (type 2),
+aⁿbⁿcⁿ and ww (type 1). -/
+import Leecs.Grammar.CFG
+import Leecs.Prelude
+import Std.ListLemmas
+
+namespace Leecs
+
+structure Grammar (T N : Type) where
+  rules : List (List (Sym T N) × List (Sym T N))
+  start : N
+
+namespace Grammar
+
+variable {T N : Type}
+
+inductive Step (g : Grammar T N) : List (Sym T N) → List (Sym T N) → Prop where
+  | apply {l r : List (Sym T N)} (x y : List (Sym T N)) : (l, r) ∈ g.rules → Step g (x ++ l ++ y) (x ++ r ++ y)
+
+inductive Derives (g : Grammar T N) : List (Sym T N) → List (Sym T N) → Prop where
+  | refl (u : List (Sym T N)) : Derives g u u
+  | step {u v w : List (Sym T N)} : Step g u v → Derives g v w → Derives g u w
+
+def Lang (g : Grammar T N) (w : List T) : Prop := Derives g [Sym.n g.start] (w.map Sym.t)
+
+theorem Derives.tail {g : Grammar T N} {u v w : List (Sym T N)} (h : Derives g u v) (s : Step g v w) :
+    Derives g u w := by
+  induction h with
+  | refl u => exact Derives.step s (Derives.refl w)
+  | step s1 _ ih => exact Derives.step s1 (ih s)
+
+theorem Derives.trans {g : Grammar T N} {u v w : List (Sym T N)} (h1 : Derives g u v) (h2 : Derives g v w) :
+    Derives g u w := by
+  induction h1 with
+  | refl u => exact h2
+  | step s1 _ ih => exact Derives.step s1 (ih h2)
+
+/-! ## The Chomsky hierarchy -/
+
+def isNt : Sym T N → Bool
+  | Sym.n _ => true
+  | Sym.t _ => false
+
+/-- `A → w` or `A → w B` with `w` terminals (right-linear). -/
+def rightLinearRhs : List (Sym T N) → Bool
+  | [] => true
+  | [_] => true
+  | s :: rest => !isNt s && rightLinearRhs rest
+
+def isUnitLhs : List (Sym T N) → Bool
+  | [Sym.n _] => true
+  | _ => false
+
+def isRegularRule (p : List (Sym T N) × List (Sym T N)) : Bool := isUnitLhs p.1 && rightLinearRhs p.2
+def isContextFreeRule (p : List (Sym T N) × List (Sym T N)) : Bool := isUnitLhs p.1
+def isNoncontractingRule (p : List (Sym T N) × List (Sym T N)) : Bool := p.1.length ≤ p.2.length
+
+/-- Type 3, 2, 1 or 0. Type 1 is taken as "noncontracting" (monotone), which
+has the same languages as context-sensitive grammars apart from ε. -/
+def level (g : Grammar T N) : Nat :=
+  if g.rules.all isRegularRule then 3
+  else if g.rules.all isContextFreeRule then 2
+  else if g.rules.all isNoncontractingRule then 1
+  else 0
+
+/-- A context-free grammar as a rewriting grammar. -/
+def ofCFG (g : CFG T N) : Grammar T N := ⟨g.rules.map (fun p => ([Sym.n p.1], p.2)), g.start⟩
+
+/-! ## One-step rewriting, computed -/
+
+variable [DecidableEq T] [DecidableEq N]
+
+/-- `some y` when `u = l ++ y`. -/
+def matchPrefix : List (Sym T N) → List (Sym T N) → Option (List (Sym T N))
+  | [], u => some u
+  | _ :: _, [] => none
+  | a :: l, b :: u => if a = b then matchPrefix l u else none
+
+def hereOf (r : List (Sym T N)) : Option (List (Sym T N)) → List (List (Sym T N))
+  | some y => [r ++ y]
+  | none => []
+
+/-- All results of rewriting one occurrence of `l` in `u` by `r`. -/
+def rewrites (l r : List (Sym T N)) : List (Sym T N) → List (List (Sym T N))
+  | [] => hereOf r (matchPrefix l [])
+  | a :: u => hereOf r (matchPrefix l (a :: u)) ++ (rewrites l r u).map (fun v => a :: v)
+
+/-- All one-step successors of `u`. -/
+def successors (g : Grammar T N) (u : List (Sym T N)) : List (List (Sym T N)) :=
+  g.rules.flatMap (fun p => rewrites p.1 p.2 u)
+
+theorem matchPrefix_nil (u : List (Sym T N)) : matchPrefix [] u = some u unfolding matchPrefix := rfl
+theorem matchPrefix_cons_nil (a : Sym T N) (l : List (Sym T N)) : matchPrefix (a :: l) [] = none
+    unfolding matchPrefix := rfl
+theorem matchPrefix_cons_cons (a b : Sym T N) (l u : List (Sym T N)) :
+    matchPrefix (a :: l) (b :: u) = if a = b then matchPrefix l u else none unfolding matchPrefix := rfl
+theorem rewrites_nil (l r : List (Sym T N)) : rewrites l r [] = hereOf r (matchPrefix l [])
+    unfolding rewrites := rfl
+theorem rewrites_cons (l r : List (Sym T N)) (a : Sym T N) (u : List (Sym T N)) :
+    rewrites l r (a :: u) = hereOf r (matchPrefix l (a :: u)) ++ (rewrites l r u).map (fun v => a :: v)
+    unfolding rewrites := rfl
+
+theorem matchPrefix_some : (l u y : List (Sym T N)) → matchPrefix l u = some y → u = l ++ y
+  | [], u, y, h => by
+    rw [matchPrefix_nil] at h
+    cases h
+    rw [List.nil_append]
+  | a :: l, [], y, h => by
+    rw [matchPrefix_cons_nil] at h
+    cases h
+  | a :: l, b :: u, y, h => by
+    rw [matchPrefix_cons_cons] at h
+    by_cases e : a = b
+    · rw [if_pos e] at h
+      rw [e, matchPrefix_some l u y h, List.cons_append]
+    · rw [if_neg e] at h
+      cases h
+
+theorem mem_hereOf {r v : List (Sym T N)} : (o : Option (List (Sym T N))) → v ∈ hereOf r o →
+    ∃ y, o = some y ∧ v = r ++ y
+  | some y, h => by
+    rw [hereOf] at h
+    cases List.mem_cons.mp h with
+    | inl e => exact ⟨y, rfl, e⟩
+    | inr m => exact False.elim ((List.mem_nil_iff v).mp m)
+  | none, h => by
+    rw [hereOf] at h
+    exact False.elim ((List.mem_nil_iff v).mp h)
+
+theorem mem_rewrites (l r : List (Sym T N)) : (u v : List (Sym T N)) → v ∈ rewrites l r u →
+    ∃ x y, u = x ++ l ++ y ∧ v = x ++ r ++ y
+  | [], v, h => by
+    rw [rewrites_nil] at h
+    obtain ⟨y, e, ev⟩ := mem_hereOf _ h
+    exact ⟨[], y, by rw [List.nil_append]; exact matchPrefix_some l [] y e, by rw [List.nil_append, ev]⟩
+  | a :: u, v, h => by
+    rw [rewrites_cons] at h
+    cases List.mem_append.mp h with
+    | inl h1 =>
+      obtain ⟨y, e, ev⟩ := mem_hereOf _ h1
+      exact ⟨[], y, by rw [List.nil_append]; exact matchPrefix_some l (a :: u) y e, by rw [List.nil_append, ev]⟩
+    | inr h2 =>
+      obtain ⟨v', m, ev⟩ := List.mem_map.mp h2
+      obtain ⟨x, y, eu, ev'⟩ := mem_rewrites l r u v' m
+      refine ⟨a :: x, y, ?_, ?_⟩
+      · rw [eu, List.cons_append, List.cons_append]
+      · rw [← ev, ev', List.cons_append, List.cons_append]
+
+/-- Every computed successor is a step of the grammar. -/
+theorem step_of_mem_successors (g : Grammar T N) (u v : List (Sym T N)) (h : v ∈ g.successors u) :
+    Step g u v unfolding successors := by
+  obtain ⟨p, hp, hv⟩ := List.mem_flatMap.mp h
+  cases p with
+  | mk l r =>
+    obtain ⟨x, y, eu, ev⟩ := mem_rewrites l r u v hv
+    rw [eu, ev]
+    exact Step.apply x y hp
+
+/-! ## Generating the language -/
+
+def consOpt (c : T) : Option (List T) → Option (List T)
+  | some w => some (c :: w)
+  | none => none
+
+/-- The terminal word of a form made only of terminals. -/
+def allTerm : List (Sym T N) → Option (List T)
+  | [] => some []
+  | Sym.t c :: u => consOpt c (allTerm u)
+  | Sym.n _ :: _ => none
+
+theorem allTerm_t (c : T) (u : List (Sym T N)) : allTerm (Sym.t c :: u) = consOpt c (allTerm u)
+    unfolding allTerm := rfl
+
+theorem allTerm_some : (u : List (Sym T N)) → (w : List T) → allTerm u = some w → u = w.map Sym.t
+    unfolding List.map
+  | [], w, h => by
+    rw [allTerm] at h
+    cases h
+    rfl
+  | Sym.t c :: u, w, h => by
+    rw [allTerm_t] at h
+    cases e : allTerm u with
+    | none =>
+      rw [e, consOpt] at h
+      cases h
+    | some w' =>
+      rw [e, consOpt] at h
+      cases h
+      rw [allTerm_some u w' e]
+      rfl
+  | Sym.n _ :: _, w, h => by
+    rw [allTerm] at h
+    cases h
+
+/-- Forms reachable in at most `k` rounds, keeping those of length ≤ `L`. -/
+def forms (g : Grammar T N) (L : Nat) : Nat → List (List (Sym T N))
+  | 0 => [[Sym.n g.start]]
+  | k + 1 =>
+    dedup (forms g L k ++ ((forms g L k).flatMap g.successors).filter (fun v => Nat.ble v.length L))
+
+/-- The words of length ≤ `L` found in `k` rounds of breadth-first search. -/
+def generate (g : Grammar T N) (L k : Nat) : List (List T) := dedup ((forms g L k).flatMap (fun u => optList (allTerm u)))
+
+theorem forms_derivable (g : Grammar T N) (L : Nat) : (k : Nat) → (u : List (Sym T N)) →
+    u ∈ forms g L k → Derives g [Sym.n g.start] u
+  | 0, u, h => by
+    rw [forms] at h
+    cases List.mem_cons.mp h with
+    | inl e => rw [e]; exact Derives.refl _
+    | inr m => exact False.elim ((List.mem_nil_iff u).mp m)
+  | k + 1, u, h => by
+    rw [forms] at h
+    cases List.mem_append.mp ((mem_dedup _).mp h) with
+    | inl m => exact forms_derivable g L k u m
+    | inr m =>
+      have m2 := (List.mem_filter.mp m).1
+      obtain ⟨v, hv, hu⟩ := List.mem_flatMap.mp m2
+      exact Derives.tail (forms_derivable g L k v hv) (step_of_mem_successors g v u hu)
+
+/-- **The generator is sound**: every word it lists is in the language. -/
+theorem generate_sound (g : Grammar T N) (L k : Nat) (w : List T) (h : w ∈ generate g L k) : g.Lang w
+    unfolding generate Lang := by
+  obtain ⟨u, hu, hw⟩ := List.mem_flatMap.mp ((mem_dedup _).mp h)
+  have e := allTerm_some u w (mem_optList _ hw)
+  show Derives g [Sym.n g.start] (w.map Sym.t)
+  rw [← e]
+  exact forms_derivable g L k u hu
+
+end Grammar
+end Leecs

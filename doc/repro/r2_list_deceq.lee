@@ -1,0 +1,2 @@
+-- lee 2.12.0: Lee's core has no `DecidableEq (List α)`.
+example : Decidable ([1, 2] = [1, 2]) := inferInstance

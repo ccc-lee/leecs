@@ -30,3 +30,11 @@ before writing `.lee` files: Lee looks like Lean 4 but is not Lean. Never edit t
   `induction`, not with `cases`; pass `_` for the inaccessible words instead.
 - Lee has no `DecidableEq Char`: `import Leecs.Prelude` (lee-requests #1).
 - `open Leecs Regex` opens the root `Regex`, not `Leecs.Regex`: write `open Leecs Leecs.Regex`.
+- A def whose arms use nested patterns (`Sym.t c :: u`) or that sits under `variable [DecidableEq …]`
+  may not get usable equations: `rw [f]` unfolds to `brecOn`. State `theorem f_case … unfolding f := rfl`
+  and rewrite with it.
+- `Option.map` is opaque in proofs; write a small def by arms (`consOpt`) instead.
+- No `DecidableEq (List α)` in Lee: `Leecs.Prelude` provides it (lee-requests #2).
+- A long `main` `do` block once failed with "failed to synthesize instance Monad IO" (no small repro
+  found); building a `List String` and printing it in a `for` loop avoided it.
+- tests/grammar.lee takes ~45 s on the VM (BFS over sentential forms); keep bounds small.

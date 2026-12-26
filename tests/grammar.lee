@@ -1,0 +1,43 @@
+-- Grammars across the Chomsky hierarchy: level, generated words, and agreement
+-- with a recognizer on every word up to a length bound.
+import Leecs.Grammar.Examples
+
+open Leecs Leecs.Grammar
+
+def str (w : List Char) : String := if w.isEmpty then "ε" else String.mk w
+
+def sortWords (ws : List (List Char)) : List (List Char) :=
+  ws.mergeSort (fun a b => a.length < b.length || (a.length == b.length && decide (String.mk a < String.mk b)))
+
+/-- Words of length ≤ `L` generated with forms up to `L + slack`, sorted. -/
+def gen (g : Grammar Char Char) (L slack k : Nat) : List (List Char) :=
+  sortWords ((generate g (L + slack) k).filter (fun w => Nat.ble w.length L))
+
+/-- Generated words agree with the recognizer on every word of length ≤ `L`. -/
+def agree (g : Grammar Char Char) (rec : List Char → Bool) (alphabet : List Char) (L slack k : Nat) : Bool :=
+  let ws := gen g L slack k
+  (words alphabet L).all (fun w => decide (w ∈ ws) == rec w)
+
+def report (name : String) (g : Grammar Char Char) (rec : List Char → Bool) (alphabet : List Char)
+    (L slack k : Nat) : String :=
+  s!"{name} type {g.level}: {" ".intercalate ((gen g L slack k).map str)} agree={agree g rec alphabet L slack k}"
+
+example (w : List Char) (h : w ∈ generate anbncn 9 20) : anbncn.Lang w := generate_sound anbncn 9 20 w h
+
+def lines : List String :=
+  [report "anbm" anbm isAnbm ['a', 'b'] 3 1 5,
+   report "anbn" anbn isAnbn ['a', 'b'] 6 1 4,
+   report "pal" pal isPal ['a', 'b'] 4 1 3,
+   report "paren" paren isParen ['(', ')'] 4 2 6,
+   report "anbncn" anbncn isAnbncn ['a', 'b', 'c'] 6 0 8,
+   report "pow2" pow2 isPow2 ['a'] 4 3 16]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: anbm type 3: ε a b aa ab bb aaa aab abb bbb agree=true
+-- expect: anbn type 2: ε ab aabb aaabbb agree=true
+-- expect: pal type 2: ε a b aa bb aaa aba bab bbb aaaa abba baab bbbb agree=true
+-- expect: paren type 2: ε () (()) ()() agree=true
+-- expect: anbncn type 1: abc aabbcc agree=true
+-- expect: pow2 type 0: aa aaaa agree=true

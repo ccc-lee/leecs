@@ -1,7 +1,9 @@
 /-! # Small additions to Lee's core used across leecs
 
 `DecidableEq Char`: Lee's core has none (doc/lee-requests.md #1). A `Char`
-is a structure around its code point, so equality reduces to `Nat` equality. -/
+is a structure around its code point, so equality reduces to `Nat` equality.
+List helpers: `dedup` (`mem_dedup`), `any_iff`, `optList` (`mem_optList`). -/
+import Std.ListLemmas
 
 namespace Leecs
 
@@ -12,5 +14,95 @@ theorem Char.ext' : (a b : Char) → a.val = b.val → a = b
 
 instance Char.decEq' : DecidableEq Char := fun a b =>
   if h : a.val = b.val then isTrue (Char.ext' a b h) else isFalse (fun e => h (by rw [e]))
+
+/-- Decidable equality of lists (Lee's core has none: doc/lee-requests.md #2). -/
+def listDecEq {α : Type} [DecidableEq α] : (a b : List α) → Decidable (a = b)
+  | [], [] => isTrue rfl
+  | [], y :: ys => isFalse (fun h => List.cons_ne_nil y ys h.symm)
+  | x :: xs, [] => isFalse (fun h => List.cons_ne_nil x xs h)
+  | x :: xs, y :: ys =>
+    if hx : x = y then
+      match listDecEq xs ys with
+      | isTrue h => isTrue (by rw [hx, h])
+      | isFalse h => isFalse (fun e => h (by cases e; rfl))
+    else isFalse (fun e => hx (by cases e; rfl))
+
+instance List.decEq' {α : Type} [DecidableEq α] : DecidableEq (List α) := listDecEq
+
+/-- Add `x` unless it is already there. -/
+def insertNew {Q : Type} [DecidableEq Q] (x : Q) (l : List Q) : List Q := if x ∈ l then l else x :: l
+
+/-- Remove duplicates, keeping the last occurrence. -/
+def dedup {Q : Type} [DecidableEq Q] : List Q → List Q
+  | [] => []
+  | x :: xs => insertNew x (dedup xs)
+
+theorem dedup_nil {Q : Type} [DecidableEq Q] : dedup ([] : List Q) = [] unfolding dedup := rfl
+
+theorem dedup_cons {Q : Type} [DecidableEq Q] (x : Q) (xs : List Q) :
+    dedup (x :: xs) = insertNew x (dedup xs) unfolding dedup := rfl
+
+theorem mem_dedup {Q : Type} [DecidableEq Q] {a : Q} : (l : List Q) → (a ∈ dedup l ↔ a ∈ l)
+  | [] => by
+    rw [dedup_nil]
+  | x :: xs => by
+    have ih := mem_dedup (a := a) xs
+    rw [dedup_cons, insertNew]
+    by_cases h : x ∈ dedup xs
+    · rw [if_pos h]
+      constructor
+      · intro m
+        exact List.mem_cons_of_mem x (ih.mp m)
+      · intro m
+        cases List.mem_cons.mp m with
+        | inl e => rw [e]; exact h
+        | inr m2 => exact ih.mpr m2
+    · rw [if_neg h]
+      constructor
+      · intro m
+        cases List.mem_cons.mp m with
+        | inl e => rw [e]; exact List.mem_cons_self x xs
+        | inr m2 => exact List.mem_cons_of_mem x (ih.mp m2)
+      · intro m
+        cases List.mem_cons.mp m with
+        | inl e => rw [e]; exact List.mem_cons_self x _
+        | inr m2 => exact List.mem_cons_of_mem x (ih.mpr m2)
+
+theorem any_iff {Q : Type} {p : Q → Bool} : (l : List Q) → (l.any p = true ↔ ∃ x, x ∈ l ∧ p x = true)
+  | [] => by
+    rw [List.any]
+    exact ⟨fun h => (Bool.false_ne_true h).elim,
+      fun ⟨x, m, _⟩ => False.elim ((List.mem_nil_iff x).mp m)⟩
+  | y :: ys => by
+    have ih := any_iff (p := p) ys
+    rw [List.any]
+    cases hy : p y
+    · show ys.any p = true ↔ _
+      constructor
+      · intro h
+        obtain ⟨x, m, px⟩ := ih.mp h
+        exact ⟨x, List.mem_cons_of_mem y m, px⟩
+      · intro ⟨x, m, px⟩
+        cases List.mem_cons.mp m with
+        | inl e =>
+          rw [e, hy] at px
+          exact (Bool.false_ne_true px).elim
+        | inr m2 => exact ih.mpr ⟨x, m2, px⟩
+    · exact ⟨fun _ => ⟨y, List.mem_cons_self y ys, hy⟩, fun _ => rfl⟩
+
+/-- An option as a list of at most one element. -/
+def optList {α : Type} : Option α → List α
+  | some a => [a]
+  | none => []
+
+theorem mem_optList {α : Type} {a : α} : (o : Option α) → a ∈ optList o → o = some a
+  | some b, h => by
+    rw [optList] at h
+    cases List.mem_cons.mp h with
+    | inl e => rw [e]
+    | inr m => exact False.elim ((List.mem_nil_iff a).mp m)
+  | none, h => by
+    rw [optList] at h
+    exact False.elim ((List.mem_nil_iff a).mp h)
 
 end Leecs

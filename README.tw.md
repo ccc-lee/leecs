@@ -16,6 +16,9 @@ lee test         # 執行 tests/
 | `Leecs.Automata.DFA` | 確定有限自動機 | 補集／交集／聯集／差集構造；偶數個 1、可被 3 整除兩台機器的正確性 |
 | `Leecs.Automata.NFA` | 非確定有限自動機 | 模擬器 ↔ 路徑語意；子集構造接受相同語言；DFA 都是 NFA |
 | `Leecs.Automata.Regex` | 正規表示式、Brzozowski 導數 | 比對器 ↔ 歸納定義的語意；每個正規表示式都有 DFA |
+| `Leecs.Grammar.CFG` | 上下文無關文法、推導樹語意 | `S → aSb \| ε` 恰好產生 aⁿbⁿ |
+| `Leecs.Grammar.Chomsky` | 無限制文法、喬姆斯基層級、BFS 產生器 | 算出的改寫都是推導步；產生的字都在語言中 |
+| `Leecs.Grammar.Examples` | aⁿbᵐ、aⁿbⁿ、回文、括號、aⁿbⁿcⁿ、a^(2^k) | 短字上文法 = 辨識器（測試） |
 
 計畫：[doc/roadmap.md](doc/roadmap.md)——接下來是有限自動機、正規表示式、喬姆斯基階層的文法、堆疊自動機、圖靈機、
 SAT 與 NP-complete，之後是排序與圖演算法。

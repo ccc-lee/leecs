@@ -41,6 +41,8 @@ lee test         # run tests/
 | `Leecs.Algo.Trie` | binary tries | map laws for insert and erase |
 | `Leecs.Algo.GraphSearch` | BFS layers, shortest distance, reachability | layers exact; dist is the shortest walk; explore finds exactly the reachable set |
 | `Leecs.Algo.BellmanFord` | Bellman–Ford with tabled rounds | after k rounds: lightest walk with at most k edges |
+| `Leecs.Parsing.CYK` | CYK recognizer for CNF grammars | recognizer ⟺ derivation |
+| `Leecs.Parsing.Expr` | precedence printer and recursive-descent parser | parse ∘ print = id |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

@@ -1,0 +1,226 @@
+/-! # The CYK recognizer
+
+A grammar in Chomsky normal form has rules `A → c` and `A → B C`. `Gen g A w`
+says nonterminal `A` generates the word `w`. `nts g f w` is the CYK
+recurrence: the nonterminals that generate `w`, from those of every split of
+`w` into two non-empty parts.
+- `nts_spec`: `A ∈ nts g f w ↔ Gen g A w` (with enough fuel);
+- `cyk_iff`: the recognizer decides the language.
+
+The recurrence is computed without a table here (exponential in `|w|`);
+the table is an optimization that does not change the answer. -/
+import Std.Arith
+import Std.ListLemmas
+import Leecs.Prelude
+import Leecs.Logic.LK
+import Leecs.Algo.Sorting
+
+namespace Leecs
+namespace CYK
+
+open Leecs.Logic (memN memN_iff)
+
+structure CNF where
+  unit : List (Nat × Char)
+  bin : List (Nat × Nat × Nat)
+  start : Nat
+
+inductive Gen (g : CNF) : Nat → List Char → Prop where
+  | unit {A : Nat} {c : Char} : (A, c) ∈ g.unit → Gen g A [c]
+  | bin {A B C : Nat} {u v : List Char} : (A, B, C) ∈ g.bin → Gen g B u → Gen g C v → Gen g A (u ++ v)
+
+theorem gen_len {g : CNF} {A : Nat} {w : List Char} (h : Gen g A w) : 1 ≤ w.length := by
+  induction h with
+  | unit _ => rw [List.length_cons]; omega
+  | bin _ _ _ ih1 _ => rw [List.length_append]; omega
+
+/-! ## Splits -/
+
+def splitsAux (c : Char) : List Char → List (List Char × List Char)
+  | [] => []
+  | d :: r => ([c], d :: r) :: (splitsAux d r).map (fun p => (c :: p.1, p.2))
+
+/-- Every way to cut `w` into two non-empty parts. -/
+def splits : List Char → List (List Char × List Char)
+  | [] => []
+  | c :: r => splitsAux c r
+
+theorem splitsAux_nil (c : Char) : splitsAux c [] = [] := by rw [splitsAux]
+theorem splitsAux_cons (c d : Char) (r : List Char) :
+    splitsAux c (d :: r) = ([c], d :: r) :: (splitsAux d r).map (fun p => (c :: p.1, p.2)) := by rw [splitsAux]
+
+theorem mem_splitsAux : (r : List Char) → (c : Char) → (u v : List Char) →
+    ((u, v) ∈ splitsAux c r ↔ ∃ u', u = c :: u' ∧ v ≠ [] ∧ u' ++ v = r)
+  | [], c, u, v => by
+    rw [splitsAux_nil]
+    constructor
+    · intro m; exact False.elim ((List.mem_nil_iff _).mp m)
+    · intro ⟨u', _, hv, e⟩
+      cases u' with
+      | nil => rw [List.nil_append] at e; exact (hv e).elim
+      | cons x u'' => rw [List.cons_append] at e; cases e
+  | d :: r, c, u, v => by
+    rw [splitsAux_cons]
+    constructor
+    · intro m
+      cases List.mem_cons.mp m with
+      | inl e =>
+        cases e
+        exact ⟨[], rfl, fun h => by cases h, by rw [List.nil_append]⟩
+      | inr k =>
+        obtain ⟨p, hp, e⟩ := List.mem_map.mp k
+        obtain ⟨u1, v1⟩ := p
+        cases e
+        obtain ⟨u1', e1, hv, e2⟩ := (mem_splitsAux r d u1 v).mp hp
+        refine ⟨u1, rfl, hv, ?_⟩
+        rw [e1, List.cons_append, e2]
+    · intro ⟨u', eu, hv, e⟩
+      cases u' with
+      | nil =>
+        rw [List.nil_append] at e
+        rw [eu, e]
+        exact List.mem_cons_self _ _
+      | cons x u'' =>
+        rw [List.cons_append] at e
+        cases e
+        apply List.mem_cons_of_mem
+        apply List.mem_map.mpr
+        refine ⟨(x :: u'', v), (mem_splitsAux _ x _ v).mpr ⟨u'', rfl, hv, rfl⟩, ?_⟩
+        rw [eu]
+
+theorem mem_splits (w u v : List Char) : (u, v) ∈ splits w ↔ u ≠ [] ∧ v ≠ [] ∧ u ++ v = w := by
+  cases w with
+  | nil =>
+    rw [splits]
+    constructor
+    · intro m; exact False.elim ((List.mem_nil_iff _).mp m)
+    · intro ⟨hu, _, e⟩
+      cases u with
+      | nil => exact (hu rfl).elim
+      | cons x u' => rw [List.cons_append] at e; cases e
+  | cons c r =>
+    rw [splits]
+    constructor
+    · intro m
+      obtain ⟨u', eu, hv, e⟩ := (mem_splitsAux r c u v).mp m
+      rw [eu, List.cons_append, e]
+      exact ⟨fun h => by cases h, hv, rfl⟩
+    · intro ⟨hu, hv, e⟩
+      cases u with
+      | nil => exact (hu rfl).elim
+      | cons x u' =>
+        rw [List.cons_append] at e
+        cases e
+        exact (mem_splitsAux _ x _ v).mpr ⟨u', rfl, hv, rfl⟩
+
+/-! ## The recurrence -/
+
+/-- Nonterminals with a rule `A → c`, for a one-letter word. -/
+def unitsOf (g : CNF) : List Char → List Nat
+  | [c] => (g.unit.filter (fun r => decide (r.2 = c))).map (fun r => r.1)
+  | _ => []
+
+/-- Nonterminals `A` with `A → B C`, `B ∈ S1`, `C ∈ S2`. -/
+def binsOf (g : CNF) (S1 S2 : List Nat) : List Nat :=
+  ((g.bin.filter (fun r => memN r.2.1 S1)).filter (fun r => memN r.2.2 S2)).map (fun r => r.1)
+
+/-- CYK, with fuel. -/
+def nts (g : CNF) : Nat → List Char → List Nat
+  | 0, _ => []
+  | f + 1, w => unitsOf g w ++ (splits w).flatMap (fun p => binsOf g (nts g f p.1) (nts g f p.2))
+
+theorem nts_succ (g : CNF) (f : Nat) (w : List Char) :
+    nts g (f + 1) w = unitsOf g w ++ (splits w).flatMap (fun p => binsOf g (nts g f p.1) (nts g f p.2)) := by
+  rw [nts]
+
+theorem mem_unitsOf (g : CNF) (A : Nat) (w : List Char) : A ∈ unitsOf g w ↔ ∃ c, w = [c] ∧ (A, c) ∈ g.unit := by
+  cases w with
+  | nil => rw [unitsOf]; exact ⟨fun m => False.elim ((List.mem_nil_iff _).mp m), fun ⟨c, e, _⟩ => by cases e⟩
+  | cons c r =>
+    cases r with
+    | nil =>
+      rw [unitsOf]
+      constructor
+      · intro m
+        obtain ⟨r, hr, e⟩ := List.mem_map.mp m
+        have k := List.mem_filter.mp hr
+        have ec : r.2 = c := of_decide_eq_true k.2
+        refine ⟨c, rfl, ?_⟩
+        rw [← e, ← ec]
+        exact k.1
+      · intro ⟨c', e, m⟩
+        cases e
+        exact List.mem_map.mpr ⟨(A, c), List.mem_filter.mpr ⟨m, Sorting.dec_of rfl⟩, rfl⟩
+    | cons d r' =>
+      rw [unitsOf]
+      exact ⟨fun m => False.elim ((List.mem_nil_iff _).mp m), fun ⟨c', e, _⟩ => by cases e⟩
+
+theorem mem_binsOf (g : CNF) (S1 S2 : List Nat) (A : Nat) :
+    A ∈ binsOf g S1 S2 ↔ ∃ B C, (A, B, C) ∈ g.bin ∧ B ∈ S1 ∧ C ∈ S2 unfolding binsOf := by
+  constructor
+  · intro m
+    obtain ⟨r, hr, e⟩ := List.mem_map.mp m
+    have k2 := List.mem_filter.mp hr
+    have k1 := List.mem_filter.mp k2.1
+    obtain ⟨a, b, c⟩ := r
+    cases e
+    exact ⟨b, c, k1.1, (memN_iff _ _).mp k1.2, (memN_iff _ _).mp k2.2⟩
+  · intro ⟨B, C, m, h1, h2⟩
+    exact List.mem_map.mpr ⟨(A, B, C),
+      List.mem_filter.mpr ⟨List.mem_filter.mpr ⟨m, (memN_iff _ _).mpr h1⟩, (memN_iff _ _).mpr h2⟩, rfl⟩
+
+/-- **CYK is correct.** -/
+theorem nts_spec (g : CNF) : (f : Nat) → (w : List Char) → w.length ≤ f → (A : Nat) → (A ∈ nts g f w ↔ Gen g A w)
+  | 0, w, h, A => by
+    rw [nts]
+    exact ⟨fun m => False.elim ((List.mem_nil_iff _).mp m), fun k => by have := gen_len k; omega⟩
+  | f + 1, w, h, A => by
+    rw [nts_succ]
+    constructor
+    · intro m
+      cases List.mem_append.mp m with
+      | inl k =>
+        obtain ⟨c, e, hu⟩ := (mem_unitsOf g A w).mp k
+        rw [e]
+        exact Gen.unit hu
+      | inr k =>
+        obtain ⟨p, hp, hA⟩ := List.mem_flatMap.mp k
+        obtain ⟨u, v⟩ := p
+        obtain ⟨hu, hv, e⟩ := (mem_splits w u v).mp hp
+        have lu : 1 ≤ u.length := by
+          cases u with
+          | nil => exact (hu rfl).elim
+          | cons _ _ => rw [List.length_cons]; omega
+        have lv : 1 ≤ v.length := by
+          cases v with
+          | nil => exact (hv rfl).elim
+          | cons _ _ => rw [List.length_cons]; omega
+        have lw := congrArg List.length e
+        rw [List.length_append] at lw
+        obtain ⟨B, C, mr, hB, hC⟩ := (mem_binsOf g _ _ A).mp hA
+        rw [← e]
+        exact Gen.bin mr ((nts_spec g f u (by omega) B).mp hB) ((nts_spec g f v (by omega) C).mp hC)
+    · intro k
+      cases k with
+      | unit hu => exact List.mem_append.mpr (Or.inl ((mem_unitsOf g A _).mpr ⟨_, rfl, hu⟩))
+      | bin mr hB hC =>
+        apply List.mem_append.mpr
+        apply Or.inr
+        have l1 := gen_len hB
+        have l2 := gen_len hC
+        rw [List.length_append] at h
+        refine List.mem_flatMap.mpr ⟨(_, _), (mem_splits _ _ _).mpr ⟨fun e => ?_, fun e => ?_, rfl⟩, ?_⟩
+        · rw [e, List.length_nil] at l1; omega
+        · rw [e, List.length_nil] at l2; omega
+        · exact (mem_binsOf g _ _ A).mpr ⟨_, _, mr, (nts_spec g f _ (by omega) _).mpr hB,
+            (nts_spec g f _ (by omega) _).mpr hC⟩
+
+/-- The recognizer. -/
+def cyk (g : CNF) (w : List Char) : Bool := memN g.start (nts g w.length w)
+
+theorem cyk_iff (g : CNF) (w : List Char) : cyk g w = true ↔ Gen g g.start w unfolding cyk :=
+  ⟨fun h => (nts_spec g _ w (Nat.le_refl _) _).mp ((memN_iff _ _).mp h),
+   fun h => (memN_iff _ _).mpr ((nts_spec g _ w (Nat.le_refl _) _).mpr h)⟩
+
+end CYK
+end Leecs

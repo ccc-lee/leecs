@@ -1,0 +1,45 @@
+-- CYK on a CNF grammar for aⁿbⁿ (n ≥ 1); expression parser round trip.
+import Leecs.Parsing.CYK
+import Leecs.Parsing.Expr
+
+open Leecs
+open Leecs.Expr.Ex
+
+/-- S → A B | A X, X → S B, A → a, B → b   (aⁿbⁿ, n ≥ 1). -/
+def g : CYK.CNF := ⟨[(1, 'a'), (2, 'b')], [(0, 1, 2), (0, 1, 3), (3, 0, 2)], 0⟩
+
+def showTok : Expr.Tok → String
+  | .num n => s!"{n}"
+  | .lp => "("
+  | .rp => ")"
+  | .plus => "+"
+  | .times => "*"
+
+def showToks (ts : List Expr.Tok) : String := String.join (ts.map showTok)
+
+def e1 : Expr.Ex := mul (add (lit 1) (lit 2)) (add (lit 3) (mul (lit 4) (lit 5)))
+def e2 : Expr.Ex := add (add (lit 1) (lit 2)) (mul (mul (lit 3) (lit 4)) (lit 5))
+
+def evalO : Option Expr.Ex → String
+  | none => "fail"
+  | some e => s!"{Expr.eval e}"
+
+def lines : List String :=
+  [s!"{["ab", "aabb", "aaabbb", "aab", "ba", "abab"].map (fun w => CYK.cyk g w.toList)}",
+   showToks (Expr.print e1),
+   showToks (Expr.print e2),
+   s!"{Expr.eval e1} {evalO (Expr.parseAll (Expr.print e1))}",
+   s!"{Expr.eval e2} {evalO (Expr.parseAll (Expr.print e2))}",
+   evalO (Expr.parseAll [.num 2, .times, .lp, .num 3, .plus, .num 4, .rp]),
+   evalO (Expr.parseAll [.num 2, .plus, .rp])]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: [true, true, true, false, false, false]
+-- expect: (1+2)*(3+4*5)
+-- expect: (1+2)+(3*4)*5
+-- expect: 69 69
+-- expect: 63 63
+-- expect: 14
+-- expect: fail

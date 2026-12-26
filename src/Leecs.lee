@@ -38,3 +38,5 @@ import Leecs.Algo.UnionFind
 import Leecs.Algo.Trie
 import Leecs.Algo.GraphSearch
 import Leecs.Algo.BellmanFord
+import Leecs.Parsing.CYK
+import Leecs.Parsing.Expr

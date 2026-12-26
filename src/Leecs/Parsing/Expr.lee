@@ -1,0 +1,258 @@
+/-! # A recursive-descent parser for arithmetic, verified against its printer
+
+Grammar (LL(1), `+` and `*` right-associative, `*` binds tighter):
+
+    E → T ('+' E)?      T → F ('*' T)?      F → num | '(' E ')'
+
+`pr e l` prints `e` at precedence level `l` (0 = E, 1 = T, 2 = F) with only
+the parentheses it needs; `parse f l` is the recursive-descent parser (fuel
+`f`). **`parse_pr`**: parsing what was printed gives back the same tree and
+leaves the rest of the input alone; hence **`parse_print`**. -/
+import Std.Arith
+import Std.ListLemmas
+
+namespace Leecs
+namespace Expr
+
+inductive Tok where
+  | num (n : Nat)
+  | lp
+  | rp
+  | plus
+  | times
+
+inductive Ex where
+  | lit (n : Nat)
+  | add (a b : Ex)
+  | mul (a b : Ex)
+
+open Tok Ex
+
+def eval : Ex → Nat
+  | lit n => n
+  | add a b => eval a + eval b
+  | mul a b => eval a * eval b
+
+def wrap : Bool → List Tok → List Tok
+  | true, ts => lp :: (ts ++ [rp])
+  | false, ts => ts
+
+/-- Print at a level, parenthesizing only where needed. -/
+def pr : Ex → Nat → List Tok
+  | lit n, _ => [num n]
+  | add a b, l => wrap (decide (1 ≤ l)) (pr a 1 ++ plus :: pr b 0)
+  | mul a b, l => wrap (decide (2 ≤ l)) (pr a 2 ++ times :: pr b 1)
+
+def startsPlus : List Tok → Bool
+  | plus :: _ => true
+  | _ => false
+
+def startsTimes : List Tok → Bool
+  | times :: _ => true
+  | _ => false
+
+def startsRp : List Tok → Bool
+  | rp :: _ => true
+  | _ => false
+
+def tl : List Tok → List Tok
+  | [] => []
+  | _ :: r => r
+
+def mapBin (k : Ex → Ex → Ex) (a : Ex) : Option (Ex × List Tok) → Option (Ex × List Tok)
+  | none => none
+  | some (b, r) => some (k a b, r)
+
+def contE (p : List Tok → Option (Ex × List Tok)) : Option (Ex × List Tok) → Option (Ex × List Tok)
+  | none => none
+  | some (a, r) => if startsPlus r = true then mapBin add a (p (tl r)) else some (a, r)
+
+def contT (p : List Tok → Option (Ex × List Tok)) : Option (Ex × List Tok) → Option (Ex × List Tok)
+  | none => none
+  | some (a, r) => if startsTimes r = true then mapBin mul a (p (tl r)) else some (a, r)
+
+def closeP : Option (Ex × List Tok) → Option (Ex × List Tok)
+  | none => none
+  | some (e, r) => if startsRp r = true then some (e, tl r) else none
+
+def atom (p : List Tok → Option (Ex × List Tok)) : List Tok → Option (Ex × List Tok)
+  | num n :: r => some (lit n, r)
+  | lp :: r => closeP (p r)
+  | _ => none
+
+/-- Recursive descent at a level, with fuel. -/
+def parse : Nat → Nat → List Tok → Option (Ex × List Tok)
+  | 0, _, _ => none
+  | f + 1, 0, ts => contE (parse f 0) (parse f 1 ts)
+  | f + 1, 1, ts => contT (parse f 1) (parse f 2 ts)
+  | f + 1, _ + 2, ts => atom (parse f 0) ts
+
+theorem parse_E (f : Nat) (ts : List Tok) : parse (f + 1) 0 ts = contE (parse f 0) (parse f 1 ts) unfolding parse := rfl
+theorem parse_T (f : Nat) (ts : List Tok) : parse (f + 1) 1 ts = contT (parse f 1) (parse f 2 ts) unfolding parse := rfl
+theorem parse_F (f : Nat) (ts : List Tok) : parse (f + 1) 2 ts = atom (parse f 0) ts unfolding parse := rfl
+
+theorem atom_num (p : List Tok → Option (Ex × List Tok)) (n : Nat) (r : List Tok) : atom p (num n :: r) = some (lit n, r)
+    unfolding atom := rfl
+theorem atom_lp (p : List Tok → Option (Ex × List Tok)) (r : List Tok) : atom p (lp :: r) = closeP (p r) unfolding atom := rfl
+theorem contE_some (p : List Tok → Option (Ex × List Tok)) (a : Ex) (r : List Tok) :
+    contE p (some (a, r)) = if startsPlus r = true then mapBin add a (p (tl r)) else some (a, r) unfolding contE := rfl
+theorem contT_some (p : List Tok → Option (Ex × List Tok)) (a : Ex) (r : List Tok) :
+    contT p (some (a, r)) = if startsTimes r = true then mapBin mul a (p (tl r)) else some (a, r) unfolding contT := rfl
+theorem closeP_some (e : Ex) (r : List Tok) : closeP (some (e, rp :: r)) = some (e, r) unfolding closeP startsRp tl := rfl
+theorem mapBin_some (k : Ex → Ex → Ex) (a b : Ex) (r : List Tok) : mapBin k a (some (b, r)) = some (k a b, r)
+    unfolding mapBin := rfl
+theorem sp_plus (r : List Tok) : startsPlus (plus :: r) = true unfolding startsPlus := rfl
+theorem st_times (r : List Tok) : startsTimes (times :: r) = true unfolding startsTimes := rfl
+theorem st_plus (r : List Tok) : startsTimes (plus :: r) = false unfolding startsTimes := rfl
+theorem st_rp (r : List Tok) : startsTimes (rp :: r) = false unfolding startsTimes := rfl
+theorem sp_rp (r : List Tok) : startsPlus (rp :: r) = false unfolding startsPlus := rfl
+theorem tl_cons (t : Tok) (r : List Tok) : tl (t :: r) = r unfolding tl := rfl
+
+theorem pr_lit (n l : Nat) : pr (lit n) l = [num n] := by rw [pr]
+theorem pr_add (a b : Ex) (l : Nat) : pr (add a b) l = wrap (decide (1 ≤ l)) (pr a 1 ++ plus :: pr b 0) := by rw [pr]
+theorem pr_mul (a b : Ex) (l : Nat) : pr (mul a b) l = wrap (decide (2 ≤ l)) (pr a 2 ++ times :: pr b 1) := by rw [pr]
+
+theorem wrap_t (ts : List Tok) : wrap true ts = lp :: (ts ++ [rp]) := by rw [wrap]
+theorem wrap_f (ts : List Tok) : wrap false ts = ts := by rw [wrap]
+
+theorem dec_t {p : Prop} [d : Decidable p] (h : p) : decide p = true := by
+  cases d with
+  | isTrue _ => rfl
+  | isFalse n => exact (n h).elim
+theorem dec_f {p : Prop} [d : Decidable p] (h : ¬ p) : decide p = false := by
+  cases d with
+  | isTrue y => exact (h y).elim
+  | isFalse _ => rfl
+
+/-- What may follow an expression printed at level `l`. -/
+def Stop : Nat → List Tok → Prop
+  | 0, r => startsPlus r = false ∧ startsTimes r = false
+  | 1, r => startsTimes r = false
+  | _ + 2, _ => True
+
+theorem stop0 (r : List Tok) : Stop 0 r = (startsPlus r = false ∧ startsTimes r = false) unfolding Stop := rfl
+theorem stop1 (r : List Tok) : Stop 1 r = (startsTimes r = false) unfolding Stop := rfl
+theorem stop2 (r : List Tok) : Stop 2 r unfolding Stop := trivial
+
+theorem len_wrap (ts : List Tok) : (lp :: (ts ++ [rp])).length = ts.length + 2 := by
+  rw [List.length_cons, List.length_append, List.length_cons, List.length_nil]; omega
+
+theorem len_mid (x y : List Tok) (t : Tok) : (x ++ t :: y).length = x.length + y.length + 1 := by
+  rw [List.length_append, List.length_cons]; omega
+
+/-- Level 2 handles a wrapped level-0 expression. -/
+theorem paren (e : Ex) (f : Nat) (r : List Tok)
+    (h0 : parse f 0 (pr e 0 ++ rp :: r) = some (e, rp :: r)) :
+    parse (f + 1) 2 (lp :: (pr e 0 ++ [rp]) ++ r) = some (e, r) := by
+  rw [parse_F, List.cons_append, atom_lp, List.append_assoc, List.cons_append, List.nil_append, h0, closeP_some]
+
+theorem pr_add0 (a b : Ex) : pr (add a b) 0 = pr a 1 ++ plus :: pr b 0 := by
+  rw [pr_add, dec_f (show ¬ 1 ≤ 0 by omega), wrap_f]
+theorem pr_add1 (a b : Ex) : pr (add a b) 1 = lp :: (pr (add a b) 0 ++ [rp]) := by
+  rw [pr_add, dec_t (show 1 ≤ 1 by omega), wrap_t, pr_add0]
+theorem pr_add2 (a b : Ex) : pr (add a b) 2 = lp :: (pr (add a b) 0 ++ [rp]) := by
+  rw [pr_add, dec_t (show 1 ≤ 2 by omega), wrap_t, pr_add0]
+theorem pr_mul1 (a b : Ex) : pr (mul a b) 1 = pr a 2 ++ times :: pr b 1 := by
+  rw [pr_mul, dec_f (show ¬ 2 ≤ 1 by omega), wrap_f]
+theorem pr_mul0 (a b : Ex) : pr (mul a b) 0 = pr (mul a b) 1 := by
+  rw [pr_mul, dec_f (show ¬ 2 ≤ 0 by omega), wrap_f, pr_mul1]
+theorem pr_mul2 (a b : Ex) : pr (mul a b) 2 = lp :: (pr (mul a b) 0 ++ [rp]) := by
+  rw [pr_mul, dec_t (show 2 ≤ 2 by omega), wrap_t, pr_mul0, pr_mul1]
+
+theorem ne_t {b : Bool} (h : b = false) : ¬ b = true := by rw [h]; exact Bool.false_ne_true
+
+/-- **Parsing inverts printing.** -/
+theorem parse_pr : (e : Ex) → (l : Nat) → l ≤ 2 → (f : Nat) → 3 * (pr e l).length + (2 - l) ≤ f →
+    (r : List Tok) → Stop l r → parse f l (pr e l ++ r) = some (e, r)
+  | lit n, l, hl, f, h, r, s => by
+    rw [pr_lit, List.length_cons, List.length_nil] at h
+    rw [pr_lit, List.cons_append, List.nil_append]
+    by_cases l2 : l = 2
+    · rw [l2] at h
+      obtain ⟨g, eg⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+      rw [l2, eg, parse_F, atom_num]
+    · by_cases l1 : l = 1
+      · rw [l1] at h s
+        rw [stop1] at s
+        obtain ⟨g, eg⟩ : ∃ g, f = g + 2 := ⟨f - 2, by omega⟩
+        rw [l1, eg, parse_T, parse_F, atom_num, contT_some, if_neg (ne_t s)]
+      · have l0 : l = 0 := by omega
+        rw [l0] at h s
+        rw [stop0] at s
+        obtain ⟨g, eg⟩ : ∃ g, f = g + 3 := ⟨f - 3, by omega⟩
+        rw [l0, eg, parse_E, parse_T, parse_F, atom_num, contT_some, if_neg (ne_t s.2), contE_some, if_neg (ne_t s.1)]
+  | add a b, l, hl, f, h, r, s => by
+    have h0 : ∀ f r, 3 * (pr (add a b) 0).length + 2 ≤ f → Stop 0 r → parse f 0 (pr (add a b) 0 ++ r) = some (add a b, r) := by
+      intro f r h s
+      rw [pr_add0, len_mid] at h
+      obtain ⟨g, eg⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+      rw [pr_add0, eg, parse_E, List.append_assoc, List.cons_append,
+        parse_pr a 1 (by omega) g (by omega) _ (by rw [stop1, st_plus]), contE_some, if_pos (sp_plus _), tl_cons,
+        parse_pr b 0 (by omega) g (by omega) r s, mapBin_some]
+    by_cases l0 : l = 0
+    · rw [l0] at h s ⊢; exact h0 f r h s
+    · by_cases l1 : l = 1
+      · rw [l1] at h s ⊢
+        rw [stop1] at s
+        rw [pr_add1, len_wrap] at h
+        obtain ⟨g, eg⟩ : ∃ g, f = g + 2 := ⟨f - 2, by omega⟩
+        rw [pr_add1, eg, parse_T,
+          paren _ g r (h0 g (rp :: r) (by omega) (by rw [stop0, sp_rp, st_rp]; exact ⟨rfl, rfl⟩)), contT_some,
+          if_neg (ne_t s)]
+      · have l2 : l = 2 := by omega
+        rw [l2] at h ⊢
+        rw [pr_add2, len_wrap] at h
+        obtain ⟨g, eg⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+        rw [pr_add2, eg]
+        exact paren _ g r (h0 g (rp :: r) (by omega) (by rw [stop0, sp_rp, st_rp]; exact ⟨rfl, rfl⟩))
+  | mul a b, l, hl, f, h, r, s => by
+    have h1 : ∀ f r, 3 * (pr (mul a b) 1).length + 1 ≤ f → Stop 1 r → parse f 1 (pr (mul a b) 1 ++ r) = some (mul a b, r) := by
+      intro f r h s
+      rw [pr_mul1, len_mid] at h
+      rw [stop1] at s
+      obtain ⟨g, eg⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+      rw [pr_mul1, eg, parse_T, List.append_assoc, List.cons_append,
+        parse_pr a 2 (by omega) g (by omega) _ (stop2 _), contT_some, if_pos (st_times _), tl_cons,
+        parse_pr b 1 (by omega) g (by omega) r (by rw [stop1]; exact s), mapBin_some]
+    have h0 : ∀ f r, 3 * (pr (mul a b) 0).length + 2 ≤ f → Stop 0 r → parse f 0 (pr (mul a b) 0 ++ r) = some (mul a b, r) := by
+      intro f r h s
+      rw [pr_mul0] at h ⊢
+      rw [stop0] at s
+      obtain ⟨g, eg⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+      rw [eg, parse_E, h1 g r (by omega) (by rw [stop1]; exact s.2), contE_some, if_neg (ne_t s.1)]
+    by_cases l0 : l = 0
+    · rw [l0] at h s ⊢; exact h0 f r h s
+    · by_cases l1 : l = 1
+      · rw [l1] at h s ⊢; exact h1 f r h s
+      · have l2 : l = 2 := by omega
+        rw [l2] at h ⊢
+        rw [pr_mul2, len_wrap] at h
+        obtain ⟨g, eg⟩ : ∃ g, f = g + 1 := ⟨f - 1, by omega⟩
+        rw [pr_mul2, eg]
+        exact paren _ g r (h0 g (rp :: r) (by omega) (by rw [stop0, sp_rp, st_rp]; exact ⟨rfl, rfl⟩))
+
+/-- Print with the fewest parentheses. -/
+def print (e : Ex) : List Tok := pr e 0
+
+/-- Parse a whole token list. -/
+def done : Option (Ex × List Tok) → Option Ex
+  | some (e, []) => some e
+  | _ => none
+
+def parseAll (ts : List Tok) : Option Ex := done (parse (3 * ts.length + 2) 0 ts)
+
+theorem parseAll_eq (ts : List Tok) : parseAll ts = done (parse (3 * ts.length + 2) 0 ts) unfolding parseAll := rfl
+theorem done_some (e : Ex) : done (some (e, [])) = some e unfolding done := rfl
+theorem print_eq (e : Ex) : print e = pr e 0 unfolding print := rfl
+
+theorem sp_nil : startsPlus [] = false unfolding startsPlus := rfl
+theorem st_nil : startsTimes [] = false unfolding startsTimes := rfl
+
+/-- **Round trip**: `parseAll (print e) = some e`. -/
+theorem parse_print (e : Ex) : parseAll (print e) = some e := by
+  have k := parse_pr e 0 (by omega) (3 * (pr e 0).length + 2) (Nat.le_refl _) [] (by rw [stop0, sp_nil, st_nil]; exact ⟨rfl, rfl⟩)
+  rw [List.append_nil] at k
+  rw [parseAll_eq, print_eq, k, done_some]
+
+end Expr
+end Leecs

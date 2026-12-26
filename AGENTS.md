@@ -61,3 +61,4 @@ before writing `.lee` files: Lee looks like Lean 4 but is not Lean. Never edit t
   used as a function (`Mono p i j …`).
 - `open Leecs.Sorting` brings `merge_perm` etc. into scope and shadows same-named lemmas of the current file: pick distinct names (`meld`).
 - `omega` does not see through an `abbrev` Prop (`Same u x y`): `show` the unfolded statement first.
+- A proof by recursion on a tree that needs the same tree at another level (the parenthesized case) must prove that level inside the arm as a `have` from the IHs of the children, not by recursion.

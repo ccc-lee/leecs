@@ -1,0 +1,255 @@
+/-! # Combinatory logic and the Church–Rosser theorem
+
+Terms built from `S`, `K` and application; weak reduction
+`K x y → x`, `S x y z → x z (y z)` anywhere in a term.
+- `skk`: `S K K` behaves as the identity;
+- parallel reduction `Par`, and the complete development `dev` (contract every
+  redex present in the term at once);
+- **`par_dev`**: `Par t u → Par u (dev t)` (Takahashi), hence the diamond
+  property of `Par`;
+- **`church_rosser`**: weak reduction is confluent: two reduction sequences
+  from the same term can always be joined. So a normal form is unique
+  (`nf_unique`). -/
+import Std.Arith
+
+namespace Leecs
+namespace CL
+
+inductive Tm where
+  | S
+  | K
+  | app (t u : Tm)
+
+open Tm
+
+inductive Step : Tm → Tm → Prop where
+  | k (x y : Tm) : Step (app (app K x) y) x
+  | s (x y z : Tm) : Step (app (app (app S x) y) z) (app (app x z) (app y z))
+  | appL {t t' : Tm} (u : Tm) : Step t t' → Step (app t u) (app t' u)
+  | appR (t : Tm) {u u' : Tm} : Step u u' → Step (app t u) (app t u')
+
+inductive Steps : Tm → Tm → Prop where
+  | refl (t : Tm) : Steps t t
+  | head {t u v : Tm} : Step t u → Steps u v → Steps t v
+
+theorem steps_trans {t u v : Tm} (h1 : Steps t u) (h2 : Steps u v) : Steps t v := by
+  induction h1 with
+  | refl _ => exact h2
+  | head s _ ih => exact Steps.head s (ih h2)
+
+theorem steps_one {t u : Tm} (h : Step t u) : Steps t u := Steps.head h (Steps.refl u)
+
+theorem steps_appL {t t' : Tm} (u : Tm) (h : Steps t t') : Steps (app t u) (app t' u) := by
+  induction h with
+  | refl _ => exact Steps.refl _
+  | head s _ ih => exact Steps.head (Step.appL u s) ih
+
+theorem steps_appR (t : Tm) {u u' : Tm} (h : Steps u u') : Steps (app t u) (app t u') := by
+  induction h with
+  | refl _ => exact Steps.refl _
+  | head s _ ih => exact Steps.head (Step.appR t s) ih
+
+theorem steps_app {t t' u u' : Tm} (h1 : Steps t t') (h2 : Steps u u') : Steps (app t u) (app t' u') :=
+  steps_trans (steps_appL u h1) (steps_appR t' h2)
+
+/-- `S K K x →* x`. -/
+theorem skk (x : Tm) : Steps (app (app (app S K) K) x) x :=
+  Steps.head (Step.s K K x) (steps_one (Step.k x (app K x)))
+
+/-! ## Parallel reduction -/
+
+inductive Par : Tm → Tm → Prop where
+  | S : Par S S
+  | K : Par K K
+  | app {t t' u u' : Tm} : Par t t' → Par u u' → Par (app t u) (app t' u')
+  | k {x x' : Tm} (y : Tm) : Par x x' → Par (app (app K x) y) x'
+  | s {x x' y y' z z' : Tm} : Par x x' → Par y y' → Par z z' →
+      Par (app (app (app S x) y) z) (app (app x' z') (app y' z'))
+
+theorem par_refl : (t : Tm) → Par t t
+  | S => Par.S
+  | K => Par.K
+  | app t u => Par.app (par_refl t) (par_refl u)
+
+theorem step_par {t u : Tm} (h : Step t u) : Par t u := by
+  induction h with
+  | k x y => exact Par.k y (par_refl x)
+  | s x y z => exact Par.s (par_refl x) (par_refl y) (par_refl z)
+  | appL u _ ih => exact Par.app ih (par_refl u)
+  | appR t _ ih => exact Par.app (par_refl t) ih
+
+theorem par_steps {t u : Tm} (h : Par t u) : Steps t u := by
+  induction h with
+  | S => exact Steps.refl _
+  | K => exact Steps.refl _
+  | app _ _ ih1 ih2 => exact steps_app ih1 ih2
+  | k y _ ih => exact Steps.head (Step.k _ y) ih
+  | s _ _ _ ih1 ih2 ih3 =>
+    exact Steps.head (Step.s _ _ _) (steps_app (steps_app ih1 ih3) (steps_app ih2 ih3))
+
+/-! ## Inversion -/
+
+theorem inv_K {w : Tm} (h : Par K w) : w = K := by
+  cases h
+  rfl
+
+theorem inv_S {w : Tm} (h : Par S w) : w = S := by
+  cases h
+  rfl
+
+theorem inv_Kx {x w : Tm} (h : Par (app K x) w) : ∃ x', w = app K x' ∧ Par x x' := by
+  cases h with
+  | app h1 h2 => rw [inv_K h1]; exact ⟨_, rfl, h2⟩
+
+theorem inv_Sx {x w : Tm} (h : Par (app S x) w) : ∃ x', w = app S x' ∧ Par x x' := by
+  cases h with
+  | app h1 h2 => rw [inv_S h1]; exact ⟨_, rfl, h2⟩
+
+theorem inv_Sxy {x y w : Tm} (h : Par (app (app S x) y) w) : ∃ x' y', w = app (app S x') y' ∧ Par x x' ∧ Par y y' := by
+  cases h with
+  | app h1 h2 =>
+    obtain ⟨x', e, hx⟩ := inv_Sx h1
+    rw [e]
+    exact ⟨x', _, rfl, hx, h2⟩
+
+/-! ## Complete development -/
+
+def dev : Tm → Tm
+  | S => S
+  | K => K
+  | app (app K x) _ => dev x
+  | app (app (app S x) y) z => app (app (dev x) (dev z)) (app (dev y) (dev z))
+  | app t u => app (dev t) (dev u)
+
+theorem dev_S : dev S = S unfolding dev := rfl
+theorem dev_K : dev K = K unfolding dev := rfl
+theorem dev_Ku (u : Tm) : dev (app K u) = app K (dev u) unfolding dev := rfl
+theorem dev_Su (u : Tm) : dev (app S u) = app S (dev u) unfolding dev := rfl
+theorem dev_Kxy (x y : Tm) : dev (app (app K x) y) = dev x unfolding dev := rfl
+theorem dev_Sxy (x y : Tm) : dev (app (app S x) y) = app (app S (dev x)) (dev y) unfolding dev := rfl
+theorem dev_Sxyz (x y z : Tm) : dev (app (app (app S x) y) z) = app (app (dev x) (dev z)) (app (dev y) (dev z))
+    unfolding dev := rfl
+theorem dev_SS (u : Tm) : dev (app S S) = app S S unfolding dev := rfl
+theorem dev_app4 (e f d b u : Tm) : dev (app (app (app (app e f) d) b) u) = app (dev (app (app (app e f) d) b)) (dev u)
+    unfolding dev := rfl
+theorem dev_appK3 (a b u : Tm) : dev (app (app (app K a) b) u) = app (dev (app (app K a) b)) (dev u) unfolding dev := rfl
+
+/-- **Takahashi's lemma.** -/
+theorem par_dev {t u : Tm} (h : Par t u) : Par u (dev t) := by
+  induction h with
+  | S => rw [dev_S]; exact Par.S
+  | K => rw [dev_K]; exact Par.K
+  | k y _ ih => rw [dev_Kxy]; exact ih
+  | s _ _ _ ih1 ih2 ih3 => rw [dev_Sxyz]; exact Par.app (Par.app ih1 ih3) (Par.app ih2 ih3)
+  | @app t t' u u' h1 _ ih1 ih2 =>
+    cases t with
+    | S => rw [dev_Su]; rw [inv_S h1]; exact Par.app Par.S ih2
+    | K => rw [dev_Ku]; rw [inv_K h1]; exact Par.app Par.K ih2
+    | app a b =>
+      cases a with
+      | S =>
+        rw [dev_Sxy]
+        obtain ⟨b', e, _⟩ := inv_Sx h1
+        rw [e] at ih1
+        rw [e]
+        rw [dev_Su] at ih1
+        obtain ⟨b'', e2, hb⟩ := inv_Sx ih1
+        cases e2
+        exact Par.app (Par.app Par.S hb) ih2
+      | K =>
+        rw [dev_Kxy]
+        obtain ⟨b', e, _⟩ := inv_Kx h1
+        rw [e] at ih1
+        rw [e]
+        rw [dev_Ku] at ih1
+        obtain ⟨b'', e2, hb⟩ := inv_Kx ih1
+        cases e2
+        exact Par.k u' hb
+      | app c d =>
+        cases c with
+        | S =>
+          rw [dev_Sxyz]
+          obtain ⟨d', b', e, _, _⟩ := inv_Sxy h1
+          rw [e] at ih1
+          rw [e]
+          rw [dev_Sxy] at ih1
+          obtain ⟨d'', b'', e2, hd, hb⟩ := inv_Sxy ih1
+          cases e2
+          exact Par.s hd hb ih2
+        | K => rw [dev_appK3]; exact Par.app ih1 ih2
+        | app e f => rw [dev_app4]; exact Par.app ih1 ih2
+
+theorem diamond {t u v : Tm} (h1 : Par t u) (h2 : Par t v) : ∃ w, Par u w ∧ Par v w :=
+  ⟨dev t, par_dev h1, par_dev h2⟩
+
+/-! ## Confluence -/
+
+inductive Pars : Tm → Tm → Prop where
+  | refl (t : Tm) : Pars t t
+  | head {t u v : Tm} : Par t u → Pars u v → Pars t v
+
+theorem strip {t u v : Tm} (h1 : Par t u) (h2 : Pars t v) : ∃ w, Pars u w ∧ Par v w := by
+  induction h2 generalizing u with
+  | refl _ => intro h1; exact ⟨u, Pars.refl u, h1⟩
+  | head p _ ih =>
+    intro h1
+    obtain ⟨m, hu, hm⟩ := diamond h1 p
+    obtain ⟨w, hw1, hw2⟩ := ih hm
+    exact ⟨w, Pars.head hu hw1, hw2⟩
+
+theorem pars_confluent {t u v : Tm} (h1 : Pars t u) (h2 : Pars t v) : ∃ w, Pars u w ∧ Pars v w := by
+  induction h1 generalizing v with
+  | refl _ => intro h2; exact ⟨v, h2, Pars.refl v⟩
+  | head p _ ih =>
+    intro h2
+    obtain ⟨m, hm1, hm2⟩ := strip p h2
+    obtain ⟨w, hw1, hw2⟩ := ih hm1
+    exact ⟨w, hw1, Pars.head hm2 hw2⟩
+
+theorem steps_pars {t u : Tm} (h : Steps t u) : Pars t u := by
+  induction h with
+  | refl t => exact Pars.refl t
+  | head s _ ih => exact Pars.head (step_par s) ih
+
+theorem pars_steps {t u : Tm} (h : Pars t u) : Steps t u := by
+  induction h with
+  | refl t => exact Steps.refl t
+  | head p _ ih => exact steps_trans (par_steps p) ih
+
+/-- **Church–Rosser.** -/
+theorem church_rosser {t u v : Tm} (h1 : Steps t u) (h2 : Steps t v) : ∃ w, Steps u w ∧ Steps v w := by
+  obtain ⟨w, a, b⟩ := pars_confluent (steps_pars h1) (steps_pars h2)
+  exact ⟨w, pars_steps a, pars_steps b⟩
+
+abbrev Normal (t : Tm) : Prop := ∀ u, ¬ Step t u
+
+theorem normal_steps' {t u : Tm} (h : Steps t u) : Normal t → u = t := by
+  induction h with
+  | refl _ => exact fun _ => rfl
+  | head s _ _ => exact fun n => (n _ s).elim
+
+theorem normal_steps {t u : Tm} (n : Normal t) (h : Steps t u) : u = t := normal_steps' h n
+
+/-- **Normal forms are unique.** -/
+theorem nf_unique {t u v : Tm} (h1 : Steps t u) (h2 : Steps t v) (n1 : Normal u) (n2 : Normal v) : u = v := by
+  obtain ⟨w, a, b⟩ := church_rosser h1 h2
+  exact (normal_steps n1 a).symm.trans (normal_steps n2 b)
+
+/-! ## A reducer (leftmost-outermost) -/
+
+def step? : Tm → Option Tm
+  | app (app K x) _ => some x
+  | app (app (app S x) y) z => some (app (app x z) (app y z))
+  | app t u => match step? t with
+    | some t' => some (app t' u)
+    | none => (step? u).map (app t)
+  | _ => none
+
+def run : Nat → Tm → Tm
+  | 0, t => t
+  | n + 1, t => match step? t with
+    | some t' => run n t'
+    | none => t
+
+end CL
+end Leecs

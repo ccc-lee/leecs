@@ -73,6 +73,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.40 | LTL：在最終週期（lasso）字上可判定，判定程序證明正確 | ✅ |
 | v0.41 | 算術電路：NAND 萬用、全加器、漣波進位加法器、移位相加乘法器、二補數減法 | ✅ |
 | v0.42 | Minimax 與 alpha-beta 剪枝：alpha-beta 等於夾在視窗內的 minimax 值 | ✅ |
+| v0.43 | 組合邏輯 SK：Church–Rosser（平行歸約與完全展開）、正規形唯一 | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -497,12 +498,18 @@ DFS、最小生成樹、Dijkstra 留作待做。
 `Algo.AlphaBeta`：二元賽局樹。**`ab_spec`**（fail-hard alpha-beta 在視窗 `[α, β]` 中回傳夾住的 minimax 值）、
 **`ab_root`**（視窗 `[0, B]` 時恰為 minimax 值）。測試：深度 10 的樹只讀 307／1024 個葉子。
 
+## 組合邏輯與 Church–Rosser（v0.43 已完成）
+
+`Computability.CL`：S、K 與應用，弱歸約。`skk`（`S K K` 是恆等）；平行歸約 `Par`、完全展開 `dev`，**`par_dev`**（Takahashi：`Par t u → Par u (dev t)`）、
+菱形性質、strip 引理，**`church_rosser`**（弱歸約匯合）、**`nf_unique`**（正規形唯一）。測試：最外與最內策略得到相同正規形。
+λ 演算本身的 Church–Rosser（de Bruijn 代換引理）未做。
+
 ## 尚未做的主題（截至 v0.30）
 
 以下主題有價值，但證明量大或已由其他函式庫涵蓋，暫不實作：
 - 演算法：KMP 與 Dijkstra 的最優性證明、DFS、Kruskal 的最優性（交換論證）、Prim。
 - 邏輯：一階 resolution 的完備性（Herbrand 定理、提升引理）、Skolem 化；HOL 本身；STLC 小步語意的強正規化（v0.39 已證環境語意的正規化）、System F 的正規化與保持性。
-- 可計算性：μ-遞迴 ＝ 圖靈機（Ct `MuEqTuring`）；s-m-n 與遞迴定理對圖靈機的構造（v0.21 以公理化系統代替）。
+- 可計算性：λ 演算的 Church–Rosser（v0.43 已證組合邏輯）；μ-遞迴 ＝ 圖靈機（Ct `MuEqTuring`）；s-m-n 與遞迴定理對圖靈機的構造（v0.21 以公理化系統代替）。
 - 驗證：Kripke 結構上的 LTL 模型檢查（Büchi 自動機）；Hoare 全正確性的完備性。
 - 數論：一般的歐拉定理（v0.38 已證費馬小定理與 RSA 正確性）。
 - ZFC：冪集、分離、正則、替換、選擇在 HF 中以句子形式成立。

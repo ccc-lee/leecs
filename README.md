@@ -65,6 +65,7 @@ lee test         # run tests/
 | `Leecs.Verify.LTL` | LTL | decidable on lasso words, checker proved correct |
 | `Leecs.Hardware.Adder` | arithmetic circuits | NAND universality, ripple-carry adder, shift-and-add multiplier, two's complement |
 | `Leecs.Algo.AlphaBeta` | minimax and alpha-beta | alpha-beta returns the minimax value clamped to the window |
+| `Leecs.Computability.CL` | combinatory logic SK | Church–Rosser by parallel reduction and complete development; unique normal forms |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

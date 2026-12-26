@@ -1,0 +1,45 @@
+-- Combinatory logic: two reduction strategies reach the same normal form (Church–Rosser).
+import Leecs.Computability.CL
+
+open Leecs Leecs.CL Leecs.CL.Tm
+
+def show' : Tm → String
+  | S => "S"
+  | K => "K"
+  | app t u => match u with
+    | app _ _ => s!"{show' t}({show' u})"
+    | _ => s!"{show' t}{show' u}"
+
+/-- Innermost (rightmost) strategy. -/
+def stepIn? : Tm → Option Tm
+  | app t u => match stepIn? u with
+    | some u' => some (app t u')
+    | none => match stepIn? t with
+      | some t' => some (app t' u)
+      | none => step? (app t u)
+  | _ => none
+
+def runIn : Nat → Tm → Tm
+  | 0, t => t
+  | n + 1, t => match stepIn? t with
+    | some t' => runIn n t'
+    | none => t
+
+def I : Tm := app (app S K) K
+def B : Tm := app (app S (app K S)) K
+/-- `B K I S K`: should behave as `K (I S) K = I S = S`. -/
+def t1 : Tm := app (app (app (app B K) I) S) K
+/-- `S I I (K K)` style term with redexes inside arguments. -/
+def t2 : Tm := app (app (app S (app K (app I K))) (app I S)) (app (app K S) K)
+
+def lines : List String :=
+  [s!"I = {show' I}, I K →* {show' (run 10 (app I K))}",
+   s!"B = {show' B}; B K I S K: outermost {show' (run 50 t1)}, innermost {show' (runIn 50 t1)}",
+   s!"{show' t2}: outermost {show' (run 50 t2)}, innermost {show' (runIn 50 t2)}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: I = SKK, I K →* K
+-- expect: B = S(KS)K; B K I S K: outermost S, innermost S
+-- expect: S(K(SKKK))(SKKS)(KSK): outermost K(SS), innermost K(SS)

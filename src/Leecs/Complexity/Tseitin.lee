@@ -1,0 +1,361 @@
+/-! # The Tseitin transformation
+
+Turns a propositional formula into CNF of linear size by naming every
+subformula with a fresh variable `x` and adding clauses for `x ↔ (p ∘ q)`.
+- `ts_sound`: any assignment satisfying the clauses gives each name the value
+  of its subformula;
+- `ts_complete`: every assignment of the original variables extends to one
+  satisfying the clauses;
+- **`equisat`**: `φ` is satisfiable iff `tseitin φ` is. -/
+import Std.Arith
+import Std.ListLemmas
+import Leecs.Complexity.SAT
+import Leecs.Logic.Prop
+
+namespace Leecs
+namespace Tseitin
+
+open Leecs.SAT (Lit CNF Clause litVal clauseVal upd bnot band bor beqv litVal_eq)
+open Leecs.Logic (Form bimp)
+open Leecs.Logic.Form
+
+structure Out where
+  x : Nat
+  next : Nat
+  cs : CNF
+
+def pl (v : Nat) : Lit := ⟨v, true⟩
+def mi (v : Nat) : Lit := ⟨v, false⟩
+
+/-- `x ↔ (p → q)` -/
+def defImp (x p q : Nat) : CNF := [[mi x, mi p, pl q], [pl x, pl p], [pl x, mi q]]
+/-- `x ↔ (p ∧ q)` -/
+def defAnd (x p q : Nat) : CNF := [[mi x, pl p], [mi x, pl q], [pl x, mi p, mi q]]
+/-- `x ↔ (p ∨ q)` -/
+def defOr (x p q : Nat) : CNF := [[mi x, pl p, pl q], [pl x, mi p], [pl x, mi q]]
+
+def fin (defs : Nat → Nat → Nat → CNF) (ra rb : Out) : Out :=
+  ⟨rb.next, rb.next + 1, defs rb.next ra.x rb.x ++ (ra.cs ++ rb.cs)⟩
+
+def bin (defs : Nat → Nat → Nat → CNF) (ra : Out) (tb : Nat → Out) : Out := fin defs ra (tb ra.next)
+
+/-- Name every subformula, starting fresh names at `n`. -/
+def ts : Form → Nat → Out
+  | var v, n => ⟨v, n, []⟩
+  | bot, n => ⟨n, n + 1, [[mi n]]⟩
+  | imp a b, n => bin defImp (ts a n) (ts b)
+  | conj a b, n => bin defAnd (ts a n) (ts b)
+  | disj a b, n => bin defOr (ts a n) (ts b)
+
+theorem ts_var (v n : Nat) : ts (var v) n = ⟨v, n, []⟩ := by rw [ts]
+theorem ts_bot (n : Nat) : ts bot n = ⟨n, n + 1, [[mi n]]⟩ := by rw [ts]
+theorem ts_imp (a b : Form) (n : Nat) : ts (imp a b) n = fin defImp (ts a n) (ts b (ts a n).next) unfolding bin := by
+  rw [ts]; exact rfl
+theorem ts_conj (a b : Form) (n : Nat) : ts (conj a b) n = fin defAnd (ts a n) (ts b (ts a n).next) unfolding bin := by
+  rw [ts]; exact rfl
+theorem ts_disj (a b : Form) (n : Nat) : ts (disj a b) n = fin defOr (ts a n) (ts b (ts a n).next) unfolding bin := by
+  rw [ts]; exact rfl
+
+theorem fin_x (d : Nat → Nat → Nat → CNF) (ra rb : Out) : (fin d ra rb).x = rb.next unfolding fin := rfl
+theorem fin_next (d : Nat → Nat → Nat → CNF) (ra rb : Out) : (fin d ra rb).next = rb.next + 1 unfolding fin := rfl
+theorem fin_cs (d : Nat → Nat → Nat → CNF) (ra rb : Out) : (fin d ra rb).cs = d rb.next ra.x rb.x ++ (ra.cs ++ rb.cs)
+    unfolding fin := rfl
+
+/-! ## Evaluation facts -/
+
+theorem eval_nil (τ : Nat → Bool) : SAT.eval τ [] = true := by rw [SAT.eval]
+theorem eval_cons (τ : Nat → Bool) (c : Clause) (φ : CNF) : SAT.eval τ (c :: φ) = band (clauseVal τ c) (SAT.eval τ φ) := by
+  rw [SAT.eval]
+
+theorem eval_append (τ : Nat → Bool) : (A B : CNF) → SAT.eval τ (A ++ B) = band (SAT.eval τ A) (SAT.eval τ B)
+  | [], B => by rw [List.nil_append, eval_nil, SAT.band_true]
+  | c :: A, B => by
+    rw [List.cons_append, eval_cons, eval_cons, eval_append τ A B]
+    cases clauseVal τ c <;> cases SAT.eval τ A <;> cases SAT.eval τ B <;> decide
+
+theorem cv_nil (τ : Nat → Bool) : clauseVal τ [] = false := by rw [clauseVal]
+theorem cv_cons (τ : Nat → Bool) (l : Lit) (c : Clause) : clauseVal τ (l :: c) = bor (litVal τ l) (clauseVal τ c) := by
+  rw [clauseVal]
+theorem lv_pl (τ : Nat → Bool) (v : Nat) : litVal τ (pl v) = τ v unfolding pl := by
+  rw [litVal_eq]
+  show beqv true (τ v) = τ v
+  cases τ v <;> decide
+theorem lv_mi (τ : Nat → Bool) (v : Nat) : litVal τ (mi v) = bnot (τ v) unfolding mi := by
+  rw [litVal_eq]
+  show beqv false (τ v) = bnot (τ v)
+  cases τ v <;> decide
+
+theorem band_t (x y : Bool) : band x y = true ↔ x = true ∧ y = true := by
+  cases x
+  · rw [SAT.band_false]; exact ⟨fun e => (Bool.false_ne_true e).elim, fun h => h.1⟩
+  · rw [SAT.band_true]; exact ⟨fun h => ⟨rfl, h⟩, fun h => h.2⟩
+
+theorem defImp_eval (τ : Nat → Bool) (x p q : Nat) :
+    SAT.eval τ (defImp x p q) = beqv (τ x) (bimp (τ p) (τ q)) unfolding defImp := by
+  rw [eval_cons, eval_cons, eval_cons, eval_nil, cv_cons, cv_cons, cv_cons, cv_nil, cv_cons, cv_cons, cv_nil, cv_cons,
+    cv_cons, cv_nil, lv_pl, lv_pl, lv_pl, lv_mi, lv_mi, lv_mi]
+  generalize τ x = X
+  generalize τ p = P
+  generalize τ q = Q
+  cases X <;> cases P <;> cases Q <;> decide
+
+theorem defAnd_eval (τ : Nat → Bool) (x p q : Nat) :
+    SAT.eval τ (defAnd x p q) = beqv (τ x) (band (τ p) (τ q)) unfolding defAnd := by
+  rw [eval_cons, eval_cons, eval_cons, eval_nil, cv_cons, cv_cons, cv_nil, cv_cons, cv_cons, cv_nil, cv_cons,
+    cv_cons, cv_cons, cv_nil, lv_pl, lv_pl, lv_pl, lv_mi, lv_mi, lv_mi]
+  generalize τ x = X
+  generalize τ p = P
+  generalize τ q = Q
+  cases X <;> cases P <;> cases Q <;> decide
+
+theorem defOr_eval (τ : Nat → Bool) (x p q : Nat) :
+    SAT.eval τ (defOr x p q) = beqv (τ x) (bor (τ p) (τ q)) unfolding defOr := by
+  rw [eval_cons, eval_cons, eval_cons, eval_nil, cv_cons, cv_cons, cv_cons, cv_nil, cv_cons, cv_cons, cv_nil, cv_cons,
+    cv_cons, cv_nil, lv_pl, lv_pl, lv_pl, lv_mi, lv_mi, lv_mi]
+  generalize τ x = X
+  generalize τ p = P
+  generalize τ q = Q
+  cases X <;> cases P <;> cases Q <;> decide
+
+theorem beqv_t (a b : Bool) (h : beqv a b = true) : a = b := by
+  cases a <;> cases b
+  · rfl
+  · rw [SAT.beqv, SAT.bnot] at h; exact (Bool.false_ne_true h).elim
+  · rw [SAT.beqv] at h; exact (Bool.false_ne_true h).elim
+  · rfl
+
+/-! ## The combining step, once for all connectives -/
+
+/-- Clauses whose value depends only on the variables below `m`. -/
+abbrev Dep (m : Nat) (C : CNF) : Prop := ∀ τ τ' : Nat → Bool, (∀ y, y < m → τ y = τ' y) → SAT.eval τ C = SAT.eval τ' C
+
+theorem fin_sound (defs : Nat → Nat → Nat → CNF) (op : Bool → Bool → Bool)
+    (hd : ∀ τ x p q, SAT.eval τ (defs x p q) = beqv (τ x) (op (τ p) (τ q))) (ra rb : Out) (τ : Nat → Bool)
+    (h : SAT.eval τ (fin defs ra rb).cs = true) :
+    τ (fin defs ra rb).x = op (τ ra.x) (τ rb.x) ∧ SAT.eval τ ra.cs = true ∧ SAT.eval τ rb.cs = true := by
+  rw [fin_cs, eval_append, eval_append, hd] at h
+  obtain ⟨h1, h2⟩ := (band_t _ _).mp h
+  obtain ⟨h3, h4⟩ := (band_t _ _).mp h2
+  rw [fin_x]
+  exact ⟨beqv_t _ _ h1, h3, h4⟩
+
+theorem fin_bounds (defs : Nat → Nat → Nat → CNF) (op : Bool → Bool → Bool)
+    (hd : ∀ τ x p q, SAT.eval τ (defs x p q) = beqv (τ x) (op (τ p) (τ q))) (ra rb : Out) (n : Nat)
+    (ha : n ≤ ra.next ∧ ra.x < ra.next ∧ Dep ra.next ra.cs)
+    (hb : ra.next ≤ rb.next ∧ rb.x < rb.next ∧ Dep rb.next rb.cs) :
+    n ≤ (fin defs ra rb).next ∧ (fin defs ra rb).x < (fin defs ra rb).next ∧ Dep (fin defs ra rb).next (fin defs ra rb).cs
+    unfolding Dep := by
+  rw [fin_next, fin_x, fin_cs]
+  refine ⟨by omega, by omega, fun τ τ' ag => ?_⟩
+  rw [eval_append, eval_append, eval_append, eval_append, hd, hd,
+    ag rb.next (by omega), ag ra.x (by omega), ag rb.x (by omega),
+    ha.2.2 τ τ' (fun y hy => ag y (by omega)), hb.2.2 τ τ' (fun y hy => ag y (by omega))]
+
+theorem fin_complete (defs : Nat → Nat → Nat → CNF) (op : Bool → Bool → Bool)
+    (hd : ∀ τ x p q, SAT.eval τ (defs x p q) = beqv (τ x) (op (τ p) (τ q))) (ra rb : Out) (n : Nat) (σ τa τb : Nat → Bool)
+    (ha : n ≤ ra.next ∧ ra.x < ra.next ∧ Dep ra.next ra.cs)
+    (hb : ra.next ≤ rb.next ∧ rb.x < rb.next ∧ Dep rb.next rb.cs)
+    (ag_a : ∀ y, y < n → τa y = σ y) (sa : SAT.eval τa ra.cs = true)
+    (ag_b : ∀ y, y < ra.next → τb y = τa y) (sb : SAT.eval τb rb.cs = true) :
+    ∃ τ : Nat → Bool, (∀ y, y < n → τ y = σ y) ∧ SAT.eval τ (fin defs ra rb).cs = true unfolding Dep := by
+  refine ⟨upd τb rb.next (op (τb ra.x) (τb rb.x)), fun y hy => ?_, ?_⟩
+  · rw [SAT.upd, if_neg (by omega), ag_b y (by omega), ag_a y hy]
+  · rw [fin_cs, eval_append, eval_append, hd, SAT.upd, SAT.upd, SAT.upd, if_pos rfl, if_neg (by omega),
+      if_neg (by omega), SAT.beqv_self,
+      ha.2.2 _ τa (fun y hy => by rw [SAT.upd, if_neg (by omega), ag_b y hy]),
+      hb.2.2 _ τb (fun y hy => by rw [SAT.upd, if_neg (by omega)]), sa, sb]
+    decide
+
+/-! ## Correctness of `ts` -/
+
+/-- Every variable of `a` is below `n`. -/
+def Below (n : Nat) : Form → Prop
+  | var v => v < n
+  | bot => True
+  | imp a b => Below n a ∧ Below n b
+  | conj a b => Below n a ∧ Below n b
+  | disj a b => Below n a ∧ Below n b
+
+theorem below_mono {n m : Nat} (h : n ≤ m) : (a : Form) → Below n a → Below m a
+  | var v, k => by rw [Below] at k ⊢; omega
+  | bot, _ => by rw [Below]; trivial
+  | imp a b, k => by rw [Below] at k ⊢; exact ⟨below_mono h a k.1, below_mono h b k.2⟩
+  | conj a b, k => by rw [Below] at k ⊢; exact ⟨below_mono h a k.1, below_mono h b k.2⟩
+  | disj a b, k => by rw [Below] at k ⊢; exact ⟨below_mono h a k.1, below_mono h b k.2⟩
+
+theorem imp_eval (τ : Nat → Bool) (x p q : Nat) : SAT.eval τ (defImp x p q) = beqv (τ x) (bimp (τ p) (τ q)) :=
+  defImp_eval τ x p q
+
+/-- **Soundness**: satisfying the clauses forces each name to its subformula's value. -/
+theorem ts_sound : (a : Form) → (n : Nat) → (τ : Nat → Bool) → SAT.eval τ (ts a n).cs = true →
+    τ (ts a n).x = Logic.eval τ a
+  | var v, n, τ, _ => by rw [ts_var, Logic.eval_var]
+  | bot, n, τ, h => by
+    rw [ts_bot] at h ⊢
+    rw [Logic.eval_bot]
+    show τ n = false
+    have h' : SAT.eval τ [[mi n]] = true := h
+    rw [eval_cons, eval_nil, cv_cons, cv_nil, lv_mi] at h'
+    cases e : τ n with
+    | false => rfl
+    | true =>
+      rw [e] at h'
+      have k : band (bor (bnot true) false) true = false := by decide
+      rw [k] at h'
+      exact (Bool.false_ne_true h').elim
+  | imp a b, n, τ, h => by
+    rw [ts_imp] at h ⊢
+    obtain ⟨e, ha, hb⟩ := fin_sound defImp bimp defImp_eval _ _ τ h
+    rw [e, ts_sound a n τ ha, ts_sound b _ τ hb, Logic.eval_imp]
+  | conj a b, n, τ, h => by
+    rw [ts_conj] at h ⊢
+    obtain ⟨e, ha, hb⟩ := fin_sound defAnd band defAnd_eval _ _ τ h
+    rw [e, ts_sound a n τ ha, ts_sound b _ τ hb, Logic.eval_and]
+  | disj a b, n, τ, h => by
+    rw [ts_disj] at h ⊢
+    obtain ⟨e, ha, hb⟩ := fin_sound defOr bor defOr_eval _ _ τ h
+    rw [e, ts_sound a n τ ha, ts_sound b _ τ hb, Logic.eval_or]
+
+theorem ts_bounds : (a : Form) → (n : Nat) → Below n a →
+    n ≤ (ts a n).next ∧ (ts a n).x < (ts a n).next ∧ Dep (ts a n).next (ts a n).cs
+  | var v, n, h => by
+    rw [Below] at h
+    rw [ts_var]
+    refine ⟨Nat.le_refl _, h, ?_⟩
+    intro τ τ' _
+    show SAT.eval τ [] = SAT.eval τ' []
+    rw [eval_nil, eval_nil]
+  | bot, n, _ => by
+    rw [ts_bot]
+    show n ≤ n + 1 ∧ n < n + 1 ∧ Dep (n + 1) [[mi n]]
+    refine ⟨by omega, by omega, fun τ τ' ag => ?_⟩
+    rw [eval_cons, eval_cons, eval_nil, eval_nil, cv_cons, cv_cons, cv_nil, cv_nil, lv_mi, lv_mi, ag n (by omega)]
+  | imp a b, n, h => by
+    rw [Below] at h
+    have ha := ts_bounds a n h.1
+    rw [ts_imp]
+    exact fin_bounds defImp bimp defImp_eval _ _ n ha (ts_bounds b _ (below_mono ha.1 b h.2))
+  | conj a b, n, h => by
+    rw [Below] at h
+    have ha := ts_bounds a n h.1
+    rw [ts_conj]
+    exact fin_bounds defAnd band defAnd_eval _ _ n ha (ts_bounds b _ (below_mono ha.1 b h.2))
+  | disj a b, n, h => by
+    rw [Below] at h
+    have ha := ts_bounds a n h.1
+    rw [ts_disj]
+    exact fin_bounds defOr bor defOr_eval _ _ n ha (ts_bounds b _ (below_mono ha.1 b h.2))
+
+/-- **Completeness**: any assignment extends to one satisfying the clauses. -/
+theorem ts_complete : (a : Form) → (n : Nat) → Below n a → (σ : Nat → Bool) →
+    ∃ τ : Nat → Bool, (∀ y, y < n → τ y = σ y) ∧ SAT.eval τ (ts a n).cs = true
+  | var v, n, _, σ => ⟨σ, fun _ _ => rfl, by rw [ts_var]; exact eval_nil σ⟩
+  | bot, n, _, σ => by
+    refine ⟨upd σ n false, fun y hy => by rw [SAT.upd, if_neg (by omega)], ?_⟩
+    rw [ts_bot]
+    show SAT.eval (upd σ n false) [[mi n]] = true
+    rw [eval_cons, eval_nil, cv_cons, cv_nil, lv_mi, SAT.upd, if_pos rfl]
+    decide
+  | imp a b, n, h, σ => by
+    rw [Below] at h
+    have ha := ts_bounds a n h.1
+    obtain ⟨τa, ag_a, sa⟩ := ts_complete a n h.1 σ
+    obtain ⟨τb, ag_b, sb⟩ := ts_complete b _ (below_mono ha.1 b h.2) τa
+    rw [ts_imp]
+    exact fin_complete defImp bimp defImp_eval _ _ n σ τa τb ha (ts_bounds b _ (below_mono ha.1 b h.2)) ag_a sa ag_b sb
+  | conj a b, n, h, σ => by
+    rw [Below] at h
+    have ha := ts_bounds a n h.1
+    obtain ⟨τa, ag_a, sa⟩ := ts_complete a n h.1 σ
+    obtain ⟨τb, ag_b, sb⟩ := ts_complete b _ (below_mono ha.1 b h.2) τa
+    rw [ts_conj]
+    exact fin_complete defAnd band defAnd_eval _ _ n σ τa τb ha (ts_bounds b _ (below_mono ha.1 b h.2)) ag_a sa ag_b sb
+  | disj a b, n, h, σ => by
+    rw [Below] at h
+    have ha := ts_bounds a n h.1
+    obtain ⟨τa, ag_a, sa⟩ := ts_complete a n h.1 σ
+    obtain ⟨τb, ag_b, sb⟩ := ts_complete b _ (below_mono ha.1 b h.2) τa
+    rw [ts_disj]
+    exact fin_complete defOr bor defOr_eval _ _ n σ τa τb ha (ts_bounds b _ (below_mono ha.1 b h.2)) ag_a sa ag_b sb
+
+/-! ## The transformation -/
+
+def mx (a b : Nat) : Nat := if a ≤ b then b else a
+
+theorem mx_eq (a b : Nat) : mx a b = if a ≤ b then b else a unfolding mx := rfl
+
+theorem mx_l (a b : Nat) : a ≤ mx a b := by
+  rw [mx_eq]
+  by_cases h : a ≤ b
+  · rw [if_pos h]; exact h
+  · rw [if_neg h]; omega
+theorem mx_r (a b : Nat) : b ≤ mx a b := by
+  rw [mx_eq]
+  by_cases h : a ≤ b
+  · rw [if_pos h]; omega
+  · rw [if_neg h]; omega
+
+def maxV : Form → Nat
+  | var v => v
+  | bot => 0
+  | imp a b => mx (maxV a) (maxV b)
+  | conj a b => mx (maxV a) (maxV b)
+  | disj a b => mx (maxV a) (maxV b)
+
+theorem below_maxV : (a : Form) → (m : Nat) → maxV a < m → Below m a
+  | var v, m, h => by rw [maxV] at h; rw [Below]; exact h
+  | bot, m, _ => by rw [Below]; trivial
+  | imp a b, m, h => by
+    rw [maxV] at h; rw [Below]
+    exact ⟨below_maxV a m (by have := mx_l (maxV a) (maxV b); omega),
+      below_maxV b m (by have := mx_r (maxV a) (maxV b); omega)⟩
+  | conj a b, m, h => by
+    rw [maxV] at h; rw [Below]
+    exact ⟨below_maxV a m (by have := mx_l (maxV a) (maxV b); omega),
+      below_maxV b m (by have := mx_r (maxV a) (maxV b); omega)⟩
+  | disj a b, m, h => by
+    rw [maxV] at h; rw [Below]
+    exact ⟨below_maxV a m (by have := mx_l (maxV a) (maxV b); omega),
+      below_maxV b m (by have := mx_r (maxV a) (maxV b); omega)⟩
+
+theorem eval_congr (σ τ : Nat → Bool) : (a : Form) → (n : Nat) → Below n a → (∀ y, y < n → τ y = σ y) →
+    Logic.eval τ a = Logic.eval σ a
+  | var v, n, h, ag => by rw [Below] at h; rw [Logic.eval_var, Logic.eval_var, ag v h]
+  | bot, _, _, _ => by rw [Logic.eval_bot, Logic.eval_bot]
+  | imp a b, n, h, ag => by
+    rw [Below] at h
+    rw [Logic.eval_imp, Logic.eval_imp, eval_congr σ τ a n h.1 ag, eval_congr σ τ b n h.2 ag]
+  | conj a b, n, h, ag => by
+    rw [Below] at h
+    rw [Logic.eval_and, Logic.eval_and, eval_congr σ τ a n h.1 ag, eval_congr σ τ b n h.2 ag]
+  | disj a b, n, h, ag => by
+    rw [Below] at h
+    rw [Logic.eval_or, Logic.eval_or, eval_congr σ τ a n h.1 ag, eval_congr σ τ b n h.2 ag]
+
+def top (r : Out) : CNF := [pl r.x] :: r.cs
+
+/-- **The Tseitin CNF of `φ`.** -/
+def tseitin (φ : Form) : CNF := top (ts φ (maxV φ + 1))
+
+theorem top_eval (τ : Nat → Bool) (r : Out) : SAT.eval τ (top r) = band (τ r.x) (SAT.eval τ r.cs) unfolding top := by
+  rw [eval_cons, cv_cons, cv_nil, lv_pl]
+  cases τ r.x
+  · rw [SAT.bor_false]
+  · rw [SAT.bor_true]
+
+/-- **Equisatisfiability.** -/
+theorem equisat (φ : Form) : (∃ σ, Logic.eval σ φ = true) ↔ (∃ τ, SAT.eval τ (tseitin φ) = true) unfolding tseitin := by
+  have hb := below_maxV φ (maxV φ + 1) (by omega)
+  constructor
+  · intro ⟨σ, hσ⟩
+    obtain ⟨τ, ag, sat⟩ := ts_complete φ _ hb σ
+    refine ⟨τ, ?_⟩
+    rw [top_eval, ts_sound φ _ τ sat, eval_congr σ τ φ _ hb ag, hσ, sat]
+    decide
+  · intro ⟨τ, h⟩
+    rw [top_eval] at h
+    obtain ⟨h1, h2⟩ := (band_t _ _).mp h
+    exact ⟨τ, by rw [← ts_sound φ _ τ h2]; exact h1⟩
+
+end Tseitin
+end Leecs

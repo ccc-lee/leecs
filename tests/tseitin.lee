@@ -1,0 +1,28 @@
+-- Tseitin: linear-size CNF, solved by the DPLL solver.
+import Leecs.Complexity.Tseitin
+
+open Leecs Leecs.Logic Leecs.Logic.Form
+
+def nn (a : Form) : Form := imp a bot
+
+/-- (x0 ∨ x1) ∧ ¬x0 : satisfiable, with x1 true. -/
+def f1 : Form := conj (disj (var 0) (var 1)) (nn (var 0))
+/-- x0 ∧ ¬x0 : unsatisfiable. -/
+def f2 : Form := conj (var 0) (nn (var 0))
+/-- Peirce's law negated: ¬(((x0 → x1) → x0) → x0) : unsatisfiable. -/
+def f3 : Form := nn (imp (imp (imp (var 0) (var 1)) (var 0)) (var 0))
+
+def show1 (φ : Form) : String :=
+  let c := Tseitin.tseitin φ
+  match SAT.solve c with
+  | some σ => s!"clauses {c.length}: sat, x0={σ 0} x1={σ 1}, φ={Logic.eval σ φ}"
+  | none => s!"clauses {c.length}: unsat"
+
+def lines : List String := [show1 f1, show1 f2, show1 f3]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: clauses 11: sat, x0=false x1=true, φ=true
+-- expect: clauses 8: unsat
+-- expect: clauses 14: unsat

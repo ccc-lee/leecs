@@ -52,6 +52,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.19 | M3i 剖析：CYK、LL(1)/遞迴下降，與文法語意等價 | ✅ |
 | v0.20 | 形式化驗證（移植 Ct）：Kripke 結構、LTL 歸納不變式、CTL 模型檢查與 `sat_iff` | ✅ |
 | v0.21 | 可計算性補充：Kleene 第二遞迴定理（可接受編號系統）、quine、Rice 定理及其推論 | ✅ |
+| v0.22 | Tseitin 轉換：線性大小 CNF 與可滿足性等價 `equisat` | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -262,7 +263,7 @@ Gödel 編號 `encode`／`decode`（**`decode_encode`**）、一元位元編碼�
 **`res_sound`**、**`refutation_sound`**；Davis–Putnam 提升 **`res_lift`** 與 **`refutation_complete`**；
 **`valid_iff_refutable`**（`a` 有效 ⟺ `¬a` 的子句推出空子句）；飽和式證明器 `proveRes` 與 **`proveRes_sound`**。
 DPLL 見 v0.9 的 `Complexity.SAT`（可靠＋完備），相繼式證明搜尋見 `Logic.LK`（等同語意 tableau）。
-待做：Tseitin 轉換（可滿足性等價）。
+**v0.22 已完成** `Complexity.Tseitin`：為每個子公式命名新變數，`ts_sound`（滿足子句則名字取子公式的值）、`ts_complete`（原指派可延伸為滿足子句的指派）、**`equisat`**（`φ` 可滿足 ⟺ `tseitin φ` 可滿足），子句數為公式大小的線性倍。
 - NNF、CNF（分配律展開，證明等價）、Tseitin 轉換（證明可滿足性等價）。
 - **Resolution + 反證法**：要證 `A`，把 `¬A` 轉成 CNF，推出空子句；**可靠性**（推出空子句 → 不可滿足）與
   **完備性**（不可滿足 → 可推出空子句，以 Davis–Putnam 變數消去證明）。

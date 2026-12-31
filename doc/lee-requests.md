@@ -34,3 +34,21 @@ lee 2.12.0：沒有 instance。
 ### 3. `DecidableEq (α × β)`
 
 `doc/repro/r3_prod_deceq.lee`：`example : Decidable ((1, 2) = (1, 2)) := inferInstance` 失敗。
+
+### 4. `rw … at *` 在 `cases` 之後 panic
+
+`doc/repro/r4_rw_at_star_panic.lee`：
+
+```lean
+inductive Step : Nat → Nat → Prop where
+  | inc {s : Nat} : s = 0 → Step s (s + 1)
+
+theorem t (a b : Nat) (h : Step a b) (i : a + 1 = 1) : b = 1 := by
+  cases h with
+  | inc hp =>
+    rw [hp] at *
+    exact i
+```
+
+lee 2.49.0：`thread '<unnamed>' panicked at crates/lee-elab/src/meta.rs:203:18: not a local`。
+（leecs 的 `OS.Semaphore` 改成逐一列出假設 `simp only [...] at i1 i2 i3` 避開。）

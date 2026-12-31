@@ -1,0 +1,154 @@
+/-! # Multiversion concurrency control: snapshot isolation
+
+The store keeps every committed version `(item, value, commit time)`. A
+transaction started at time `s` reads the newest version committed at or
+before `s` (its snapshot) and buffers its writes. It may commit at time
+`c > s` only if no item it writes got a version committed after `s`
+(first committer wins; Berenson et al. 1995).
+- **`snapshot_stable`**: a commit at time `c > s` does not change what any
+  read at time `s` sees, so a transaction's reads are repeatable;
+- `History`: transactions committed one after another under the rule, with
+  increasing commit times;
+- **`no_lost_update`**: two committed transactions that overlap in time (one
+  started before the other committed) wrote disjoint sets of items;
+- snapshot isolation is not serializability: the test shows write skew. -/
+import Std.Arith
+import Std.List
+
+namespace Leecs
+namespace MVCC
+
+structure Ver where
+  item : Nat
+  val : Nat
+  ts : Nat
+
+abbrev Store := List Ver
+
+/-- Newest version of `i` with time `≤ s` (the store keeps newest first). -/
+def read (i s : Nat) : Store → Nat
+  | [] => 0
+  | v :: st => if v.item = i ∧ v.ts ≤ s then v.val else read i s st
+
+structure Txn where
+  start : Nat
+  commit : Nat
+  writes : List (Nat × Nat)
+
+def wr : List (Nat × Nat) → Nat → Bool
+  | [], _ => false
+  | (j, _) :: ws, i => (j == i) || wr ws i
+
+/-- An item of the write set got a version after the start. -/
+def conflict : Store → Txn → Bool
+  | [], _ => false
+  | v :: rest, t => (decide (t.start < v.ts) && wr t.writes v.item) || conflict rest t
+
+def install (c : Nat) : List (Nat × Nat) → Store
+  | [] => []
+  | (i, x) :: ws => ⟨i, x, c⟩ :: install c ws
+
+def apply (st : Store) (t : Txn) : Store := install t.commit t.writes ++ st
+
+theorem apply_def (st : Store) (t : Txn) : apply st t = install t.commit t.writes ++ st unfolding apply := rfl
+
+theorem read_nil (i s : Nat) : read i s [] = 0 := by rw [read]
+theorem read_cons (i s : Nat) (v : Ver) (st : Store) :
+    read i s (v :: st) = if v.item = i ∧ v.ts ≤ s then v.val else read i s st := by rw [read]
+
+theorem read_install (i s c : Nat) (hc : s < c) : (ws : List (Nat × Nat)) → (st : Store) →
+    read i s (install c ws ++ st) = read i s st
+  | [], st => by rw [install, List.nil_append]
+  | (j, x) :: ws, st => by
+    rw [install, List.cons_append, read_cons]
+    have n : ¬ ((⟨j, x, c⟩ : Ver).item = i ∧ (⟨j, x, c⟩ : Ver).ts ≤ s) := fun h => by
+      have : (⟨j, x, c⟩ : Ver).ts = c := rfl
+      omega
+    rw [if_neg n]
+    exact read_install i s c hc ws st
+
+/-- **Later commits do not disturb a snapshot.** -/
+theorem snapshot_stable (st : Store) (t : Txn) (i s : Nat) (h : s < t.commit) :
+    read i s (apply st t) = read i s st unfolding apply :=
+  read_install i s t.commit h t.writes st
+
+/-! ## Histories -/
+
+/-- Commits in order; each passes the check and commits after it started and after the previous commit. -/
+inductive History : Store → List Txn → Prop where
+  | nil : History [] []
+  | cons {st : Store} {ts : List Txn} (t : Txn) : History st ts → t.start < t.commit →
+      (∀ u, u ∈ ts → u.commit < t.commit) → conflict st t = false → History (apply st t) (t :: ts)
+
+theorem mem_install (c i x : Nat) : (ws : List (Nat × Nat)) → (i, x) ∈ ws → (⟨i, x, c⟩ : Ver) ∈ install c ws
+  | [], m => by cases m
+  | (j, y) :: ws, m => by
+    rw [install]
+    cases List.mem_cons.mp m with
+    | inl e => cases e; exact List.mem_cons_self _ _
+    | inr k => exact List.mem_cons_of_mem _ (mem_install c i x ws k)
+
+/-- Every write of a committed transaction is in the store with its commit time. -/
+theorem written (st : Store) (ts : List Txn) (h : History st ts) :
+    ∀ u, u ∈ ts → ∀ i x, (i, x) ∈ u.writes → (⟨i, x, u.commit⟩ : Ver) ∈ st := by
+  induction h with
+  | nil => intro u m; cases m
+  | @cons st ts t _ _ _ _ ih =>
+    intro u m i x w
+    rw [apply_def]
+    cases List.mem_cons.mp m with
+    | inl e => rw [e] at w; rw [e]; exact List.mem_append_left _ (mem_install _ _ _ _ w)
+    | inr k => exact List.mem_append_right _ (ih u k i x w)
+
+theorem beq_self (n : Nat) : (n == n) = true := Nat.beq_refl n
+
+theorem wr_of (i x : Nat) : (ws : List (Nat × Nat)) → (i, x) ∈ ws → wr ws i = true
+  | [], m => by cases m
+  | (j, y) :: ws, m => by
+    rw [wr]
+    cases List.mem_cons.mp m with
+    | inl e => cases e; rw [beq_self]
+    | inr k => rw [wr_of i x ws k]; cases (j == i) <;> rfl
+
+theorem dec_t {p : Prop} [d : Decidable p] (h : p) : decide p = true := by
+  cases d with
+  | isTrue _ => rfl
+  | isFalse n => exact (n h).elim
+
+theorem conflict_of (t : Txn) (v : Ver) (hv : t.start < v.ts) (hw : wr t.writes v.item = true) :
+    (st : Store) → v ∈ st → conflict st t = true
+  | [], m => by cases m
+  | u :: st, m => by
+    rw [conflict]
+    cases List.mem_cons.mp m with
+    | inl e =>
+      rw [← e, dec_t hv, hw]
+    | inr k => rw [conflict_of t v hv hw st k]; cases (decide (t.start < u.ts) && wr t.writes u.item) <;> rfl
+
+/-- **No lost updates.** -/
+theorem no_lost_update (st : Store) (ts : List Txn) (h : History st ts) :
+    ∀ t u, t ∈ ts → u ∈ ts → u.commit < t.commit → t.start < u.commit →
+      ∀ i x y, (i, x) ∈ t.writes → (i, y) ∈ u.writes → False := by
+  induction h with
+  | nil => intro t u m; cases m
+  | @cons st ts t0 hist hs hc ok ih =>
+    intro t u mt mu lt ov i x y wt wu
+    cases List.mem_cons.mp mt with
+    | inl et =>
+      cases List.mem_cons.mp mu with
+      | inl eu => rw [et, eu] at lt; omega
+      | inr ku =>
+        rw [et] at ov wt
+        have vin := written st ts hist u ku i y wu
+        have : conflict st t0 = true := conflict_of t0 ⟨i, y, u.commit⟩ ov (wr_of i x t0.writes wt) st vin
+        rw [ok] at this; cases this
+    | inr kt =>
+      cases List.mem_cons.mp mu with
+      | inl eu =>
+        rw [eu] at lt
+        have := hc t kt
+        omega
+      | inr ku => exact ih t u kt ku lt ov i x y wt wu
+
+end MVCC
+end Leecs

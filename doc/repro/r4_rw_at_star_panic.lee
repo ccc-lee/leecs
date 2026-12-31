@@ -1,0 +1,8 @@
+inductive Step : Nat → Nat → Prop where
+  | inc {s : Nat} : s = 0 → Step s (s + 1)
+
+theorem t (a b : Nat) (h : Step a b) (i : a + 1 = 1) : b = 1 := by
+  cases h with
+  | inc hp =>
+    rw [hp] at *
+    exact i

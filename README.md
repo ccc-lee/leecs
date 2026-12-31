@@ -133,6 +133,7 @@ lee test         # run tests/
 | `Leecs.Compiler.CSE` | CSE | available expressions on basic blocks; semantics preserved |
 | `Leecs.OS.VM` | virtual memory | two-level page tables, TLB consistency, isolation |
 | `Leecs.OS.Semaphore` | semaphores | bounded buffer: no overflow, mutual exclusion, FIFO, no deadlock |
+| `Leecs.Database.MVCC` | MVCC | snapshot isolation: stable snapshots, no lost updates; write skew shown |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

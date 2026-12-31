@@ -1,0 +1,31 @@
+-- Snapshot isolation: repeatable reads, first committer wins, and the write-skew anomaly.
+import Leecs.Database.MVCC
+
+open Leecs Leecs.MVCC
+
+-- items: 0 = x, 1 = y (two doctors on call; the rule is x + y ≥ 1)
+def st0 : Store := [⟨0, 1, 1⟩, ⟨1, 1, 1⟩]
+
+-- lost update attempt: T1 and T2 both start at 2 and write x
+def t1 : Txn := ⟨2, 3, [(0, 1)]⟩
+def t2 : Txn := ⟨2, 4, [(0, 2)]⟩
+def st1 : Store := apply st0 t1
+
+-- write skew: both read x = y = 1 at time 5, each takes one doctor off call
+def a : Txn := ⟨5, 6, [(0, 0)]⟩
+def b : Txn := ⟨5, 7, [(1, 0)]⟩
+def st2 : Store := apply st1 a
+
+def lines : List String :=
+  [s!"T1 commits: conflict {conflict st0 t1}; T2 (same item, overlapping) conflict {conflict st1 t2} → aborted",
+   s!"snapshot at 2 still reads x = {read 0 2 st1}; at 3 reads x = {read 0 3 st1}",
+   s!"write skew: A conflict {conflict st1 a}, B conflict {conflict st2 b}; both commit",
+   s!"afterwards x + y = {read 0 9 (apply st2 b) + read 1 9 (apply st2 b)} (each saw x + y = {read 0 5 st1 + read 1 5 st1})"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: T1 commits: conflict false; T2 (same item, overlapping) conflict true → aborted
+-- expect: snapshot at 2 still reads x = 1; at 3 reads x = 1
+-- expect: write skew: A conflict false, B conflict false; both commit
+-- expect: afterwards x + y = 0 (each saw x + y = 2)

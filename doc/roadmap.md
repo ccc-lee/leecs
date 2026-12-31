@@ -140,6 +140,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.107 | 演算法：A* 搜尋，一致啟發函數下的最佳性 | ✅ |
 | v0.108 | 編碼：CRC 循環冗餘檢查，線性與單位元錯誤偵測 | ✅ |
 | v0.109 | 分散式：向量時鐘與強時鐘條件 | ✅ |
+| v0.110 | 演算法：Miller–Rabin 質數測試，質數必定通過 | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -866,6 +867,10 @@ Bloom 過濾器（m 個位元，每個雜湊函數設一位）：**`bloom_no_fal
 ## 向量時鐘（v0.109 已完成）
 
 `Distributed.VectorClock`：沿用 `Distributed.Lamport` 的執行、事件與 happens-before。每個行程保存一個向量，每個行程一格（Fidge 1988、Mattern 1989）：行程 p 的事件先與收到訊息所帶的向量逐項取最大值，再把第 p 格加一；送出時附上新向量。`invC`/`invM`（行程的向量是其最新事件的向量或零，訊息的向量是其送出事件的向量或零）；**`vc_order`**（i 先於 j 則 V i ≤ V j，且在 j 的行程那格嚴格小於）；**`vc_complete`**（只看一格就能判定：i 的行程 p 上 V i p ≤ V j p 推得 i = j 或 i 先於 j）；**`strong_clock`**（i ≠ j 時，i 先於 j 恰好等價於 V i ≤ V j；Lamport 純量時鐘只有單一方向）。測試：三個行程的執行中有 11 對並行事件。
+
+## Miller–Rabin 質數測試（v0.110 已完成）
+
+`Algo.MillerRabin`：奇數 n 寫成 n − 1 = d·2^s；除非 a^d ≡ 1 或某個 r < s 有 a^(d·2^r) ≡ −1 (mod n)，否則底數 a 證明 n 是合數（Miller 1976、Rabin 1980）。**`sqrt_one`**（模質數時 1 的平方根只有 ±1）；`seqX_spec`（反覆平方得到 a^(d·2^r) mod n）；**`mr_prime`**（質數對任何不被它整除的底數都通過測試，不會誤判為合數）；`twos_spec`（`twos` 正確分出 2 的次方）。測試：2..1999 與試除法一致；Carmichael 數 561、1105 騙過 Fermat 測試，但 Miller–Rabin 找到見證。
 
 ## 尚未做的主題（截至 v0.30）
 

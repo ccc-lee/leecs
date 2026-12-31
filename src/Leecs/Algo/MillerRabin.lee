@@ -1,0 +1,151 @@
+/-! # The Miller–Rabin primality test
+
+For odd `n` write `n - 1 = d · 2^s` with `d` odd. A base `a` *witnesses* that
+`n` is composite unless `a^d ≡ 1` or `a^(d·2^r) ≡ -1 (mod n)` for some `r < s`
+(Miller 1976, Rabin 1980).
+- **`sqrt_one`**: modulo a prime, the only square roots of 1 are `±1`;
+- `seqX_spec`: repeated squaring gives `a^(d·2^r) mod n`;
+- **`mr_prime`**: a prime never fails the test, for any base it does not
+  divide (no false "composite" answers);
+- `twos_spec`: `twos` splits off the powers of two;
+- the test checks the Carmichael numbers 561 and 1105 (which fool the Fermat
+  test for every coprime base) and finds witnesses. -/
+import Std.Arith
+import Std.Nat
+import Std.Gcd
+import Std.Ring
+import Leecs.Algo.NumTheory
+import Leecs.Algo.Fermat
+import Leecs.Crypto.PublicKey
+
+namespace Leecs
+namespace MillerRabin
+
+open Leecs.NumTheory (mul_mod powMod powMod_spec)
+open Leecs.Fermat (Prime coprime_lt dvd_sub_of_mod)
+open Leecs.PublicKey (fermat_one)
+
+/-- **Square roots of one modulo a prime.** -/
+theorem sqrt_one (p x : Nat) (hp : Prime p) (hx : x < p) (h : x * x % p = 1) : x = 1 ∨ x = p - 1 := by
+  have h2 := hp.1
+  have hp1 : 1 ≤ p := by omega
+  cases x with
+  | zero => rw [Nat.mul_zero, Nat.mod_eq_of_lt 0 p (by omega)] at h; omega
+  | succ y =>
+    cases y with
+    | zero => exact Or.inl rfl
+    | succ z =>
+      have d := dvd_sub_of_mod p ((z + 2) * (z + 2)) 1 hp1 (by
+        have : (z + 2) * (z + 2) = z * z + 4 * z + 4 := by ring
+        omega) (by rw [Nat.mod_eq_of_lt 1 p (by omega)]; exact h)
+      have e : (z + 2) * (z + 2) - 1 = (z + 1) * (z + 3) := by
+        have : (z + 2) * (z + 2) = (z + 1) * (z + 3) + 1 := by ring
+        omega
+      rw [e] at d
+      have cop := coprime_lt p (z + 1) hp (by omega) (by omega)
+      have d3 := Nat.dvd_of_dvd_mul_coprime cop d
+      have le := Nat.le_of_dvd (by omega) d3
+      exact Or.inr (by omega)
+
+/-! ## The test -/
+
+def seqX (n x : Nat) : Nat → Nat
+  | 0 => x
+  | r + 1 => seqX n x r * seqX n x r % n
+
+def anyR (q : Nat → Bool) : Nat → Bool
+  | 0 => false
+  | s + 1 => anyR q s || q s
+
+/-- The test for `n - 1 = d · 2^s` and base `a`: `true` means "probably prime". -/
+def test (n a s d : Nat) : Bool :=
+  powMod a d n == 1 || anyR (fun r => seqX n (powMod a d n) r == n - 1) s
+
+theorem seqX_zero (n x : Nat) : seqX n x 0 = x := by rw [seqX]
+theorem seqX_succ (n x r : Nat) : seqX n x (r + 1) = seqX n x r * seqX n x r % n := by rw [seqX]
+
+theorem seqX_spec (n a d : Nat) (hn : 1 ≤ n) : (r : Nat) → seqX n (a ^ d % n) r = a ^ (d * 2 ^ r) % n
+  | 0 => by rw [seqX_zero, Nat.pow_zero_eq, Nat.mul_one]
+  | r + 1 => by
+    rw [seqX_succ, seqX_spec n a d hn r, ← mul_mod _ _ _ hn, ← Nat.pow_add, Nat.pow_succ_eq,
+      show d * 2 ^ r + d * 2 ^ r = d * (2 ^ r * 2) by ring]
+
+theorem anyR_of (q : Nat → Bool) (r : Nat) (hq : q r = true) : (s : Nat) → r < s → anyR q s = true
+  | 0, h => by omega
+  | s + 1, h => by
+    rw [anyR]
+    by_cases e : r = s
+    · rw [← e, hq]; cases anyR q r <;> rfl
+    · rw [anyR_of q r hq s (by omega)]
+
+theorem beq_of {a b : Nat} (h : a = b) : (a == b) = true := by rw [h]; exact Nat.beq_refl b
+
+/-- Going down from an index where the sequence is 1. -/
+theorem descend (p x : Nat) (hp : Prime p) (hx : x < p) : (k : Nat) → seqX p x k = 1 →
+    x = 1 ∨ ∃ r, r < k ∧ seqX p x r = p - 1
+  | 0, h => by rw [seqX_zero] at h; exact Or.inl h
+  | k + 1, h => by
+    rw [seqX_succ] at h
+    have lt : seqX p x k < p := by
+      cases k with
+      | zero => rw [seqX_zero]; exact hx
+      | succ k' => rw [seqX_succ]; exact Nat.mod_lt _ p (by have := hp.1; omega)
+    cases sqrt_one p _ hp lt h with
+    | inl one =>
+      cases descend p x hp hx k one with
+      | inl e => exact Or.inl e
+      | inr ex =>
+        obtain ⟨r, hr, e⟩ := ex
+        exact Or.inr ⟨r, by omega, e⟩
+    | inr m1 => exact Or.inr ⟨k, by omega, m1⟩
+
+/-- **Primes always pass.** -/
+theorem mr_prime (n a s d : Nat) (hp : Prime n) (h3 : 3 ≤ n) (ha : a % n ≠ 0) (hd : n - 1 = d * 2 ^ s) :
+    test n a s d = true unfolding test := by
+  have hn : 1 ≤ n := by omega
+  have q2 : n = (n - 2) + 2 := by omega
+  have ferm : a ^ (n - 1) % n = 1 := by
+    have := fermat_one (n - 2) a (by rw [← q2]; exact hp) (by rw [← q2]; exact ha)
+    rw [← q2, show n - 2 + 1 = n - 1 by omega, Nat.mod_eq_of_lt 1 n (by omega)] at this
+    exact this
+  have top : seqX n (a ^ d % n) s = 1 := by rw [seqX_spec n a d hn, ← hd]; exact ferm
+  show (powMod a d n == 1 || anyR (fun r => seqX n (powMod a d n) r == n - 1) s) = true
+  rw [powMod_spec _ _ _ hn]
+  cases descend n (a ^ d % n) hp (Nat.mod_lt _ n hn) s top with
+  | inl e => rw [e]; rfl
+  | inr ex =>
+    obtain ⟨r, hr, e⟩ := ex
+    have : anyR (fun r => seqX n (a ^ d % n) r == n - 1) s = true := anyR_of _ r (beq_of e) s hr
+    rw [this]; cases (a ^ d % n == 1) <;> rfl
+
+/-! ## Splitting off powers of two -/
+
+def twos : Nat → Nat → Nat × Nat
+  | 0, m => (0, m)
+  | f + 1, m => if m % 2 = 0 ∧ 0 < m then ((twos f (m / 2)).1 + 1, (twos f (m / 2)).2) else (0, m)
+
+theorem twos_spec : (f m : Nat) → m = (twos f m).2 * 2 ^ (twos f m).1
+  | 0, m => by rw [twos]; show m = m * 2 ^ 0; rw [Nat.pow_zero_eq, Nat.mul_one]
+  | f + 1, m => by
+    rw [twos]
+    by_cases c : m % 2 = 0 ∧ 0 < m
+    · rw [if_pos c]
+      show m = (twos f (m / 2)).2 * 2 ^ ((twos f (m / 2)).1 + 1)
+      have ih := twos_spec f (m / 2)
+      have dm := Nat.div_add_mod m 2
+      rw [Nat.pow_succ_eq, ← Nat.mul_assoc, ← ih]
+      omega
+    · rw [if_neg c]; show m = m * 2 ^ 0; rw [Nat.pow_zero_eq, Nat.mul_one]
+
+/-- Miller–Rabin with a list of bases. -/
+def isProbablePrime (n : Nat) (bases : List Nat) : Bool :=
+  let sd := twos n (n - 1)
+  bases.all (fun a => a % n == 0 || test n a sd.1 sd.2)
+
+/-- With the computed split, primes pass every base. -/
+theorem mr_prime' (n a : Nat) (hp : Prime n) (h3 : 3 ≤ n) (ha : a % n ≠ 0) :
+    test n a (twos n (n - 1)).1 (twos n (n - 1)).2 = true :=
+  mr_prime n a _ _ hp h3 ha (twos_spec n (n - 1))
+
+end MillerRabin
+end Leecs

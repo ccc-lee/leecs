@@ -1,0 +1,280 @@
+/-! # Go-Back-N: a sliding window with sequence numbers mod `M`
+
+The sender may have up to `W` unacknowledged frames in flight; frames and
+acknowledgements carry sequence numbers mod `M`. Both channels are FIFO and may
+lose any frame. The sender keeps `base` (oldest unacked) and `nxt` (next to send);
+on a timeout it goes back to `base` and resends. The receiver accepts only the
+frame whose number is the one it expects, and acknowledges cumulatively.
+
+For the proof the channels hold absolute indices (a ghost); the protocol reads
+only what is on the wire: `i % M` and `msg i` for a frame, `r % M` for an ack.
+- `mod_inj`: two numbers less than `M` apart with equal residues are equal;
+- `Inv` is an inductive invariant (`inv_step`): frames in flight have index
+  in `[r - W, base + W)` with each frame less than `W` before every later one,
+  acks are sorted and lie in `[base, r]`, and `base ≤ r ≤ base + W`;
+- **`accept_iff`**: with `W < M`, the receiver's test `i % M = r % M` holds
+  exactly when the frame is the next one (`i = r`): old retransmissions are
+  never mistaken for new frames;
+- **`ack_decode`**: the sender recovers the absolute ack from its residue;
+- **`gbn_safe`**: the receiver's output is always `msg 0, …, msg (r-1)`. -/
+import Std.Arith
+import Std.List
+
+namespace Leecs
+namespace GoBackN
+
+theorem mod_inj (M x y : Nat) (hM : 1 ≤ M) (h : x % M = y % M) (hxy : x ≤ y) (hy : y < x + M) : x = y := by
+  have ex := Nat.div_add_mod x M
+  have ey := Nat.div_add_mod y M
+  by_cases c : y / M ≤ x / M
+  · have := Nat.mul_le_mul_left M c
+    omega
+  · have c' : x / M + 1 ≤ y / M := by omega
+    have := Nat.mul_le_mul_left M c'
+    have e : M * (x / M + 1) = M * (x / M) + M := Nat.mul_succ M (x / M)
+    omega
+
+/-- Two numbers within distance `W < M` with equal residues are equal. -/
+theorem near_eq (M W x y : Nat) (hW : W < M) (h : x % M = y % M) (h1 : y ≤ x + W) (h2 : x ≤ y + W) : x = y := by
+  by_cases c : x ≤ y
+  · exact mod_inj M x y (by omega) h c (by omega)
+  · exact (mod_inj M y x (by omega) h.symm (by omega) (by omega)).symm
+
+/-! ## State and steps -/
+
+structure St where
+  base : Nat
+  nxt : Nat
+  r : Nat
+  out : List Nat
+  data : List Nat
+  acks : List Nat
+
+def pre (msg : Nat → Nat) : Nat → List Nat
+  | 0 => []
+  | k + 1 => pre msg k ++ [msg k]
+
+theorem pre_succ (msg : Nat → Nat) (k : Nat) : pre msg (k + 1) = pre msg k ++ [msg k] := by rw [pre]
+
+/-- The sender's decoding of an ack residue `q`: the `k ≤ W` with `(base + k) % M = q`. -/
+def idx (M b q : Nat) : Nat → Nat
+  | 0 => 0
+  | k + 1 => if (b + k) % M = q then k else idx M b q k
+
+def maxN (a b : Nat) : Nat := if a ≤ b then b else a
+
+inductive Step (M W : Nat) (msg : Nat → Nat) : St → St → Prop where
+  | send (s : St) : s.nxt < s.base + W →
+      Step M W msg s ⟨s.base, s.nxt + 1, s.r, s.out, s.data ++ [s.nxt], s.acks⟩
+  | timeout (s : St) : Step M W msg s ⟨s.base, s.base, s.r, s.out, s.data, s.acks⟩
+  | loseD (s : St) (l1 l2 : List Nat) (i : Nat) : s.data = l1 ++ i :: l2 →
+      Step M W msg s ⟨s.base, s.nxt, s.r, s.out, l1 ++ l2, s.acks⟩
+  | accept (s : St) (i : Nat) (l : List Nat) : s.data = i :: l → i % M = s.r % M →
+      Step M W msg s ⟨s.base, s.nxt, s.r + 1, s.out ++ [msg i], l, s.acks ++ [s.r + 1]⟩
+  | reject (s : St) (i : Nat) (l : List Nat) : s.data = i :: l → ¬ (i % M = s.r % M) →
+      Step M W msg s ⟨s.base, s.nxt, s.r, s.out, l, s.acks ++ [s.r]⟩
+  | loseA (s : St) (l1 l2 : List Nat) (a : Nat) : s.acks = l1 ++ a :: l2 →
+      Step M W msg s ⟨s.base, s.nxt, s.r, s.out, s.data, l1 ++ l2⟩
+  | ack (s : St) (a : Nat) (l : List Nat) : s.acks = a :: l →
+      Step M W msg s ⟨s.base + idx M s.base (a % M) (W + 1), maxN s.nxt (s.base + idx M s.base (a % M) (W + 1)),
+        s.r, s.out, s.data, l⟩
+
+def init : St := ⟨0, 0, 0, [], [], []⟩
+
+inductive Reach (M W : Nat) (msg : Nat → Nat) : St → Prop where
+  | init : Reach M W msg init
+  | step {s t : St} : Reach M W msg s → Step M W msg s t → Reach M W msg t
+
+/-! ## List predicates -/
+
+/-- Each frame is less than `W` ahead of… every later frame is more than `-W` behind. -/
+def Chain (W : Nat) : List Nat → Prop
+  | [] => True
+  | j :: l => (∀ i, i ∈ l → j < i + W) ∧ Chain W l
+
+/-- Sorted (nondecreasing). -/
+def Sorted : List Nat → Prop
+  | [] => True
+  | a :: l => (∀ x, x ∈ l → a ≤ x) ∧ Sorted l
+
+theorem chain_cons (W j : Nat) (l : List Nat) : Chain W (j :: l) ↔ (∀ i, i ∈ l → j < i + W) ∧ Chain W l unfolding Chain := Iff.rfl
+theorem chain_nil (W : Nat) : Chain W [] unfolding Chain := trivial
+theorem sorted_cons (a : Nat) (l : List Nat) : Sorted (a :: l) ↔ (∀ x, x ∈ l → a ≤ x) ∧ Sorted l unfolding Sorted := Iff.rfl
+theorem sorted_nil : Sorted [] unfolding Sorted := trivial
+
+theorem chain_snoc (W : Nat) (x : Nat) : (l : List Nat) → Chain W l → (∀ j, j ∈ l → j < x + W) → Chain W (l ++ [x])
+  | [], _, _ => by rw [List.nil_append]; exact (chain_cons W x []).mpr ⟨fun i m => by cases m, chain_nil W⟩
+  | j :: l, h, hx => by
+    have h' := (chain_cons W j l).mp h
+    rw [List.cons_append]
+    refine (chain_cons W j _).mpr ⟨fun i m => ?_, chain_snoc W x l h'.2 (fun j' m' => hx j' (List.mem_cons_of_mem j m'))⟩
+    cases List.mem_append.mp m with
+    | inl k => exact h'.1 i k
+    | inr k =>
+      cases List.mem_cons.mp k with
+      | inl e => rw [e]; exact hx j (List.mem_cons_self j l)
+      | inr e => cases e
+
+theorem chain_remove (W : Nat) (i : Nat) (l2 : List Nat) : (l1 : List Nat) → Chain W (l1 ++ i :: l2) → Chain W (l1 ++ l2)
+  | [], h => by rw [List.nil_append] at h ⊢; exact ((chain_cons W i l2).mp h).2
+  | j :: l1, h => by
+    rw [List.cons_append] at h ⊢
+    have h' := (chain_cons W j _).mp h
+    refine (chain_cons W j _).mpr ⟨fun x m => h'.1 x ?_, chain_remove W i l2 l1 h'.2⟩
+    cases List.mem_append.mp m with
+    | inl k => exact List.mem_append.mpr (Or.inl k)
+    | inr k => exact List.mem_append.mpr (Or.inr (List.mem_cons_of_mem i k))
+
+theorem sorted_snoc (x : Nat) : (l : List Nat) → Sorted l → (∀ j, j ∈ l → j ≤ x) → Sorted (l ++ [x])
+  | [], _, _ => by rw [List.nil_append]; exact (sorted_cons x []).mpr ⟨fun i m => by cases m, sorted_nil⟩
+  | j :: l, h, hx => by
+    have h' := (sorted_cons j l).mp h
+    rw [List.cons_append]
+    refine (sorted_cons j _).mpr ⟨fun i m => ?_, sorted_snoc x l h'.2 (fun j' m' => hx j' (List.mem_cons_of_mem j m'))⟩
+    cases List.mem_append.mp m with
+    | inl k => exact h'.1 i k
+    | inr k =>
+      cases List.mem_cons.mp k with
+      | inl e => rw [e]; exact hx j (List.mem_cons_self j l)
+      | inr e => cases e
+
+theorem sorted_remove (i : Nat) (l2 : List Nat) : (l1 : List Nat) → Sorted (l1 ++ i :: l2) → Sorted (l1 ++ l2)
+  | [], h => by rw [List.nil_append] at h ⊢; exact ((sorted_cons i l2).mp h).2
+  | j :: l1, h => by
+    rw [List.cons_append] at h ⊢
+    have h' := (sorted_cons j _).mp h
+    refine (sorted_cons j _).mpr ⟨fun x m => h'.1 x ?_, sorted_remove i l2 l1 h'.2⟩
+    cases List.mem_append.mp m with
+    | inl k => exact List.mem_append.mpr (Or.inl k)
+    | inr k => exact List.mem_append.mpr (Or.inr (List.mem_cons_of_mem i k))
+
+theorem mem_remove (i x : Nat) (l1 l2 : List Nat) (m : x ∈ l1 ++ l2) : x ∈ l1 ++ i :: l2 := by
+  cases List.mem_append.mp m with
+  | inl k => exact List.mem_append.mpr (Or.inl k)
+  | inr k => exact List.mem_append.mpr (Or.inr (List.mem_cons_of_mem i k))
+
+theorem mem_snoc (x y : Nat) (l : List Nat) (m : y ∈ l ++ [x]) : y ∈ l ∨ y = x := by
+  cases List.mem_append.mp m with
+  | inl k => exact Or.inl k
+  | inr k =>
+    cases List.mem_cons.mp k with
+    | inl e => exact Or.inr e
+    | inr e => cases e
+
+/-! ## Decoding acks -/
+
+theorem idx_spec (M b q d : Nat) : (n : Nat) → d < n → (b + d) % M = q →
+    (∀ k, k < n → (b + k) % M = q → k = d) → idx M b q n = d
+  | 0, hd, _, _ => by omega
+  | n + 1, hd, hq, hu => by
+    rw [idx]
+    by_cases c : (b + n) % M = q
+    · rw [if_pos c]; exact hu n (by omega) c
+    · rw [if_neg c]
+      have dn : d < n := by
+        by_cases e : d = n
+        · rw [e] at hq; exact (c hq).elim
+        · omega
+      exact idx_spec M b q d n dn hq (fun k hk hk' => hu k (by omega) hk')
+
+/-- **The sender decodes an ack**: an ack in `[base, base + W]` is recovered from its residue. -/
+theorem ack_decode (M W b a : Nat) (hW : W < M) (h1 : b ≤ a) (h2 : a ≤ b + W) :
+    b + idx M b (a % M) (W + 1) = a := by
+  have e : idx M b (a % M) (W + 1) = a - b := by
+    refine idx_spec M b (a % M) (a - b) (W + 1) (by omega) (by rw [show b + (a - b) = a by omega]) ?_
+    intro k hk hq
+    have := near_eq M W (b + k) a hW hq (by omega) (by omega)
+    omega
+  rw [e]; omega
+
+/-! ## The invariant -/
+
+abbrev Inv (M W : Nat) (msg : Nat → Nat) (s : St) : Prop :=
+  s.out = pre msg s.r ∧ s.base ≤ s.r ∧ s.r ≤ s.base + W ∧ s.base ≤ s.nxt ∧ s.nxt ≤ s.base + W ∧
+  (∀ i, i ∈ s.data → s.r ≤ i + W ∧ i < s.base + W) ∧ Chain W s.data ∧
+  (∀ a, a ∈ s.acks → s.base ≤ a ∧ a ≤ s.r) ∧ Sorted s.acks
+
+/-- **The receiver's test is exact.** -/
+theorem accept_iff (M W : Nat) (msg : Nat → Nat) (hW : W < M) (s : St) (iv : Inv M W msg s) (i : Nat) (m : i ∈ s.data) :
+    i % M = s.r % M ↔ i = s.r := by
+  obtain ⟨_, _, hr, _, _, hd, _⟩ := iv
+  obtain ⟨d1, d2⟩ := hd i m
+  exact ⟨fun h => near_eq M W i s.r hW h (by omega) (by omega), fun e => by rw [e]⟩
+
+theorem maxN_ge_l (a b : Nat) : a ≤ maxN a b := by
+  rw [maxN]; by_cases c : a ≤ b
+  · rw [if_pos c]; exact c
+  · rw [if_neg c]; omega
+theorem maxN_ge_r (a b : Nat) : b ≤ maxN a b := by
+  rw [maxN]; by_cases c : a ≤ b
+  · rw [if_pos c]; omega
+  · rw [if_neg c]; omega
+theorem maxN_le (a b c : Nat) (ha : a ≤ c) (hb : b ≤ c) : maxN a b ≤ c := by
+  rw [maxN]; by_cases d : a ≤ b
+  · rw [if_pos d]; exact hb
+  · rw [if_neg d]; exact ha
+
+theorem inv_step (M W : Nat) (msg : Nat → Nat) (hW : W < M) (s t : St) (h : Step M W msg s t) (iv : Inv M W msg s) :
+    Inv M W msg t := by
+  have acc := accept_iff M W msg hW s iv
+  obtain ⟨o, br, rb, bn, nb, hd, ch, ha, so⟩ := iv
+  cases h with
+  | send _ g =>
+    refine ⟨o, br, rb, show s.base ≤ s.nxt + 1 by omega, show s.nxt + 1 ≤ s.base + W by omega, fun i m => ?_, chain_snoc W s.nxt s.data ch (fun j m => by have := (hd j m).2; omega), ha, so⟩
+    cases mem_snoc _ _ _ m with
+    | inl k => exact hd i k
+    | inr e => rw [e]; omega
+  | timeout _ => exact ⟨o, br, rb, Nat.le_refl _, show s.base ≤ s.base + W by omega, hd, ch, ha, so⟩
+  | loseD _ l1 l2 i e =>
+    rw [e] at hd ch
+    exact ⟨o, br, rb, bn, nb, fun x m => hd x (mem_remove i x l1 l2 m), chain_remove W i l2 l1 ch, ha, so⟩
+  | accept _ i l e q =>
+    have mi : i ∈ s.data := by rw [e]; exact List.mem_cons_self i l
+    have ir : i = s.r := (acc i mi).mp q
+    have hi := hd i mi
+    rw [e] at hd ch
+    have ch' := (chain_cons W i l).mp ch
+    refine ⟨?_, show s.base ≤ s.r + 1 by omega, show s.r + 1 ≤ s.base + W by omega, bn, nb, fun x m => ?_, ch'.2, fun a m => ?_, sorted_snoc _ s.acks so (fun j m => by have := (ha j m).2; omega)⟩
+    · show s.out ++ [msg i] = pre msg (s.r + 1)
+      rw [pre_succ, o, ir]
+    · have := ch'.1 x m
+      have := (hd x (List.mem_cons_of_mem i m)).2
+      exact ⟨show s.r + 1 ≤ x + W by omega, this⟩
+    · cases mem_snoc _ _ _ m with
+      | inl k => have := ha a k; exact ⟨this.1, show a ≤ s.r + 1 by omega⟩
+      | inr k => rw [k]; exact ⟨show s.base ≤ s.r + 1 by omega, Nat.le_refl _⟩
+  | reject _ i l e _ =>
+    rw [e] at hd ch
+    have ch' := (chain_cons W i l).mp ch
+    refine ⟨o, br, rb, bn, nb, fun x m => hd x (List.mem_cons_of_mem i m), ch'.2, fun a m => ?_, sorted_snoc _ s.acks so (fun j m => (ha j m).2)⟩
+    cases mem_snoc _ _ _ m with
+    | inl k => exact ha a k
+    | inr k => rw [k]; exact ⟨br, Nat.le_refl _⟩
+  | loseA _ l1 l2 a e =>
+    rw [e] at ha so
+    exact ⟨o, br, rb, bn, nb, hd, ch, fun x m => ha x (mem_remove a x l1 l2 m), sorted_remove a l2 l1 so⟩
+  | ack _ a l e =>
+    have ma : a ∈ s.acks := by rw [e]; exact List.mem_cons_self a l
+    obtain ⟨a1, a2⟩ := ha a ma
+    rw [ack_decode M W s.base a hW a1 (by omega)]
+    rw [e] at ha so
+    have so' := (sorted_cons a l).mp so
+    refine ⟨o, a2, show s.r ≤ a + W by omega, maxN_ge_r _ _, maxN_le _ _ _ (show s.nxt ≤ a + W by omega) (show a ≤ a + W by omega), fun i m => ?_, ch, fun x m => ?_, so'.2⟩
+    · have := hd i m; exact ⟨this.1, show i < a + W by omega⟩
+    · exact ⟨so'.1 x m, (ha x (List.mem_cons_of_mem a m)).2⟩
+
+theorem inv_init (M W : Nat) (msg : Nat → Nat) : Inv M W msg init unfolding init := by
+  refine ⟨show ([] : List Nat) = pre msg 0 by rw [pre], Nat.le_refl _, show 0 ≤ 0 + W by omega, Nat.le_refl _, show 0 ≤ 0 + W by omega, fun i m => by cases m, chain_nil W,
+    fun a m => by cases m, sorted_nil⟩
+
+theorem inv_reach (M W : Nat) (msg : Nat → Nat) (hW : W < M) (s : St) (h : Reach M W msg s) : Inv M W msg s := by
+  induction h with
+  | init => exact inv_init M W msg
+  | step _ st ih => exact inv_step M W msg hW _ _ st ih
+
+/-- **Go-Back-N is safe**: the output is always the first `r` messages, in order. -/
+theorem gbn_safe (M W : Nat) (msg : Nat → Nat) (hW : W < M) (s : St) (h : Reach M W msg s) : s.out = pre msg s.r :=
+  (inv_reach M W msg hW s h).1
+
+end GoBackN
+end Leecs

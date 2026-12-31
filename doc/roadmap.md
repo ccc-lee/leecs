@@ -149,6 +149,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.116 | 演算法：以不變式證明 Dijkstra 演算法 | ✅ |
 | v0.117 | 演算法：Kruskal 的循環性質與最小瓶頸生成森林 | ✅ |
 | v0.118 | 機器學習：感知器與 Novikoff 收斂定理 | ✅ |
+| v0.119 | 網路：Go-Back-N 滑動視窗（序號 mod M） | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -911,6 +912,10 @@ Bloom 過濾器（m 個位元，每個雜湊函數設一位）：**`bloom_no_fal
 ## 感知器收斂定理（v0.118 已完成）
 
 `ML.Perceptron`：樣本是整數向量 x 與標籤 y = ±1；權重 w 從零開始，誤判（y·(w·x) ≤ 0）時更新 w := w + y·x（Rosenblatt 1958）。**`cauchy_schwarz`**（(a·b)² ≤ (a·a)(b·b)，經 Lagrange 恆等式 `sqsum_eq`：差是平方和）；`upd_inv`（若 u 以邊界 γ > 0 分開樣本且 x·x ≤ R²，k 次更新後 u·w ≥ kγ、w·w ≤ kR²）；**`convergence`**（Novikoff 1962：k·γ² ≤ R²·(u·u)，不論誤判順序）；**`train_separates`**（遍數超過 R²(u·u)/γ² 時，訓練結果正確分類每個樣本）。測試：49 點、上界 399，實際 20 次更新即全部分對。
+
+## Go-Back-N（v0.119 已完成）
+
+`Network.GoBackN`：傳送端最多有 W 個未確認的訊框在途中，訊框與確認都帶 mod M 的序號；兩條通道皆 FIFO 且可能遺失任一訊框。逾時時傳送端退回 base 重送；接收端只收它期待序號的訊框，並累積確認。證明中通道存放絕對索引（ghost），協定只讀線上內容（i % M 與 msg i、r % M）。`mod_inj`/`near_eq`（相差小於 M 且同餘者相等）；歸納不變式 `Inv`（在途訊框索引在 [r − W, base + W)，前面的訊框都比後面的小於 W；確認有序且落在 [base, r]；base ≤ r ≤ base + W）；**`accept_iff`**（W < M 時接收端的檢查 i % M = r % M 恰好等價於 i = r：舊的重送永遠不會被誤收）；**`ack_decode`**（傳送端由餘數還原絕對確認號）；**`gbn_safe`**（輸出永遠是 msg 0, …, msg (r−1)）。測試：M = 8、W = 7 的 20 個隨機排程都正確；M = W = 4 時確認全遺失再退回，會把 msg 0 誤收兩次。
 
 ## 尚未做的主題（截至 v0.30）
 

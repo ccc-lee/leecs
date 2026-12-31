@@ -1,0 +1,50 @@
+-- Go-Back-N simulated over lossy FIFO channels with a pseudo-random scheduler.
+import Leecs.Network.GoBackN
+
+open Leecs Leecs.GoBackN
+
+def msg (i : Nat) : Nat := 100 + i
+
+def dropAt : Nat → List Nat → List Nat
+  | _, [] => []
+  | 0, _ :: l => l
+  | k + 1, x :: l => x :: dropAt k l
+
+/-- One step chosen by `c`; the receiver and sender read only residues mod `M`. -/
+def stepC (M W : Nat) (s : St) (c : Nat) : St :=
+  match c % 7, s.data, s.acks with
+  | 0, _, _ => if s.nxt < s.base + W then ⟨s.base, s.nxt + 1, s.r, s.out, s.data ++ [s.nxt], s.acks⟩ else s
+  | 1, _, _ => if c % 5 = 0 then ⟨s.base, s.base, s.r, s.out, s.data, s.acks⟩ else s
+  | 2, _ :: _, _ => if c % 3 = 0 then ⟨s.base, s.nxt, s.r, s.out, dropAt (c / 7 % s.data.length) s.data, s.acks⟩ else s
+  | 3, i :: l, _ => if i % M = s.r % M then ⟨s.base, s.nxt, s.r + 1, s.out ++ [msg i], l, s.acks ++ [s.r + 1]⟩
+                    else ⟨s.base, s.nxt, s.r, s.out, l, s.acks ++ [s.r]⟩
+  | 4, _, _ :: _ => if c % 3 = 0 then ⟨s.base, s.nxt, s.r, s.out, s.data, dropAt (c / 7 % s.acks.length) s.acks⟩ else s
+  | 5, _, a :: l =>
+    let b := s.base + idx M s.base (a % M) (W + 1)
+    ⟨b, maxN s.nxt b, s.r, s.out, s.data, l⟩
+  | _, _, _ => if s.nxt < s.base + W then ⟨s.base, s.nxt + 1, s.r, s.out, s.data ++ [s.nxt], s.acks⟩ else s
+
+def rnd (x : Nat) : Nat := (x * 1103515245 + 12345) % 2147483648
+
+def run (M W : Nat) : Nat → Nat → St → St
+  | 0, _, s => s
+  | n + 1, x, s => run M W n (rnd x) (stepC M W s (x / 65536))
+
+def ok (s : St) : Bool := s.out == pre msg s.r
+
+/-- A scripted run with `W = M = 4`: four frames delivered, all acks lost, the sender goes back. -/
+def script : List Nat := [0, 0, 0, 0, 3, 3, 3, 3, 18, 18, 18, 18, 15, 0, 3]
+def bad : St := script.foldl (stepC 4 4) init
+
+def lines : List String :=
+  let good := (List.range 20).map (fun seed => run 8 7 3000 seed init)
+  [s!"M = 8, W = 7, 20 random runs of 3000 steps: output always a prefix: {good.all ok}, delivered {good.map (·.r)}",
+   s!"M = 4, W = 3: {(List.range 20).all (fun seed => ok (run 4 3 3000 seed init))}",
+   s!"M = W = 4, lost acks then go back: output {bad.out}, a prefix: {ok bad}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: M = 8, W = 7, 20 random runs of 3000 steps: output always a prefix: true, delivered [105, 131, 134, 123, 158, 120, 145, 134, 123, 86, 146, 152, 131, 142, 138, 101, 106, 136, 126, 104]
+-- expect: M = 4, W = 3: true
+-- expect: M = W = 4, lost acks then go back: output [100, 101, 102, 103, 100], a prefix: false

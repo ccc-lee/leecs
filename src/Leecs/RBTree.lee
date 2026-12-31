@@ -1,0 +1,629 @@
+/-! # Red-black trees
+
+Sets of `Nat` as red-black trees with Okasaki's insertion: insert as in a
+search tree, colour the new node red, and repair a red node with a red child
+by one rotation (`balL`, `balR`) on the way up; finally blacken the root.
+
+Order (the in-order list `toList` is strictly increasing, `Ordered`):
+- `toList_insert`: inserting `x` puts `x` into the sorted list (`oins`);
+- `ordered_insert`, `member_iff`: insertion keeps the order, and search is
+  correct: `member x t = true ↔ x ∈ toList t`.
+Balance (`Valid c n t`: root colour `c`, no red node with a red child, every
+path from the root to a leaf has `n` black nodes):
+- **`insert_valid`**: inserting into a red-black tree gives a red-black tree;
+- `height_le`, `size_ge`: a valid tree of black height `n` has height at
+  most `2n` (black root) and at least `2ⁿ - 1` nodes;
+- **`balanced`**: so `2^(height/2) ≤ size + 1`: the height is at most
+  `2 log₂ (size + 1)`, and search and insertion take logarithmic time. -/
+import Std.Arith
+import Std.List
+
+namespace Leecs
+namespace RBTree
+
+/-! ## Sorted lists -/
+
+def Srt : List Nat → Prop
+  | [] => True
+  | a :: l => (∀ y, y ∈ l → a < y) ∧ Srt l
+
+theorem srt_nil : Srt [] := by rw [Srt]; trivial
+theorem srt_cons (a : Nat) (l : List Nat) : Srt (a :: l) ↔ (∀ y, y ∈ l → a < y) ∧ Srt l := by rw [Srt]
+
+theorem srt_append : (L M : List Nat) → (Srt (L ++ M) ↔ Srt L ∧ Srt M ∧ ∀ a b, a ∈ L → b ∈ M → a < b)
+  | [], M => by
+    rw [List.nil_append]
+    exact ⟨fun h => ⟨srt_nil, h, fun a _ m _ => by cases m⟩, fun h => h.2.1⟩
+  | a :: L, M => by
+    rw [List.cons_append]
+    have ih := srt_append L M
+    constructor
+    · intro h
+      have h12 := (srt_cons a (L ++ M)).mp h
+      have h345 := ih.mp h12.2
+      refine ⟨(srt_cons a L).mpr ⟨fun y m => h12.1 y (List.mem_append_left M m), h345.1⟩, h345.2.1, fun x b mx mb => ?_⟩
+      cases List.mem_cons.mp mx with
+      | inl e => rw [e]; exact h12.1 b (List.mem_append_right L mb)
+      | inr k => exact h345.2.2 x b k mb
+    · intro h
+      have h12 := (srt_cons a L).mp h.1
+      refine (srt_cons a (L ++ M)).mpr ⟨fun y m => ?_, ih.mpr ⟨h12.2, h.2.1, fun x b mx mb =>
+        h.2.2 x b (List.mem_cons_of_mem a mx) mb⟩⟩
+      cases List.mem_append.mp m with
+      | inl k => exact h12.1 y k
+      | inr k => exact h.2.2 a y (List.mem_cons_self a L) k
+
+/-- `L ++ k :: R` is sorted: both sides are, and `k` separates them. -/
+theorem srt_mid (L R : List Nat) (k : Nat) :
+    Srt (L ++ k :: R) ↔ Srt L ∧ Srt R ∧ (∀ a, a ∈ L → a < k) ∧ (∀ b, b ∈ R → k < b) := by
+  constructor
+  · intro h
+    have g := (srt_append L (k :: R)).mp h
+    have c := (srt_cons k R).mp g.2.1
+    exact ⟨g.1, c.2, fun a m => g.2.2 a k m (List.mem_cons_self k R), c.1⟩
+  · intro h
+    refine (srt_append L (k :: R)).mpr ⟨h.1, (srt_cons k R).mpr ⟨h.2.2.2, h.2.1⟩, fun a b ma mb => ?_⟩
+    cases List.mem_cons.mp mb with
+    | inl e => rw [e]; exact h.2.2.1 a ma
+    | inr k2 =>
+      have u := h.2.2.1 a ma
+      have v := h.2.2.2 b k2
+      omega
+
+/-- Insertion into a sorted list. -/
+def oins (x : Nat) : List Nat → List Nat
+  | [] => [x]
+  | a :: l => if x < a then x :: a :: l else if a < x then a :: oins x l else a :: l
+
+theorem oins_nil (x : Nat) : oins x [] = [x] := by rw [oins]
+theorem oins_cons (x a : Nat) (l : List Nat) :
+    oins x (a :: l) = if x < a then x :: a :: l else if a < x then a :: oins x l else a :: l := by rw [oins]
+
+theorem mem_oins (x y : Nat) : (l : List Nat) → (y ∈ oins x l ↔ y = x ∨ y ∈ l)
+  | [] => by
+    rw [oins_nil]
+    exact ⟨fun m => by
+      cases List.mem_cons.mp m with
+      | inl e => exact Or.inl e
+      | inr k => cases k, fun h => by
+      cases h with
+      | inl e => rw [e]; exact List.mem_cons_self x []
+      | inr m => cases m⟩
+  | a :: l => by
+    rw [oins_cons]
+    by_cases h1 : x < a
+    · rw [if_pos h1]
+      exact ⟨fun m => by
+        cases List.mem_cons.mp m with
+        | inl e => exact Or.inl e
+        | inr k => exact Or.inr k, fun h => by
+        cases h with
+        | inl e => rw [e]; exact List.mem_cons_self x _
+        | inr k => exact List.mem_cons_of_mem x k⟩
+    · rw [if_neg h1]
+      by_cases h2 : a < x
+      · rw [if_pos h2]
+        constructor
+        · intro m
+          cases List.mem_cons.mp m with
+          | inl e => rw [e]; exact Or.inr (List.mem_cons_self a l)
+          | inr k =>
+            cases (mem_oins x y l).mp k with
+            | inl e => exact Or.inl e
+            | inr k2 => exact Or.inr (List.mem_cons_of_mem a k2)
+        · intro h
+          cases h with
+          | inl e => exact List.mem_cons_of_mem a ((mem_oins x y l).mpr (Or.inl e))
+          | inr m =>
+            cases List.mem_cons.mp m with
+            | inl e => rw [e]; exact List.mem_cons_self a _
+            | inr k => exact List.mem_cons_of_mem a ((mem_oins x y l).mpr (Or.inr k))
+      · rw [if_neg h2]
+        have e : x = a := by omega
+        exact ⟨fun m => Or.inr m, fun h => by
+          cases h with
+          | inl e2 => rw [e2, e]; exact List.mem_cons_self a l
+          | inr k => exact k⟩
+
+theorem srt_oins (x : Nat) : (l : List Nat) → Srt l → Srt (oins x l)
+  | [], _ => by rw [oins_nil, srt_cons]; exact ⟨fun y m => by cases m, srt_nil⟩
+  | a :: l, h => by
+    have hs := (srt_cons a l).mp h
+    rw [oins_cons]
+    by_cases h1 : x < a
+    · rw [if_pos h1, srt_cons]
+      refine ⟨fun y m => ?_, h⟩
+      cases List.mem_cons.mp m with
+      | inl e => rw [e]; exact h1
+      | inr k => have := hs.1 y k; omega
+    · rw [if_neg h1]
+      by_cases h2 : a < x
+      · rw [if_pos h2, srt_cons]
+        refine ⟨fun y m => ?_, srt_oins x l hs.2⟩
+        cases (mem_oins x y l).mp m with
+        | inl e => rw [e]; exact h2
+        | inr k => exact hs.1 y k
+      · rw [if_neg h2]; exact h
+
+theorem oins_left (x k : Nat) (R : List Nat) (h : x < k) : (L : List Nat) → oins x (L ++ k :: R) = oins x L ++ k :: R
+  | [] => by rw [List.nil_append, oins_cons, if_pos h, oins_nil, List.cons_append, List.nil_append]
+  | a :: L => by
+    rw [List.cons_append, oins_cons, oins_cons]
+    by_cases h1 : x < a
+    · rw [if_pos h1, if_pos h1, List.cons_append, List.cons_append]
+    · rw [if_neg h1, if_neg h1]
+      by_cases h2 : a < x
+      · rw [if_pos h2, if_pos h2, oins_left x k R h L, List.cons_append]
+      · rw [if_neg h2, if_neg h2, List.cons_append]
+
+theorem oins_right (x k : Nat) (R : List Nat) (h : k < x) : (L : List Nat) → (∀ a, a ∈ L → a < x) →
+    oins x (L ++ k :: R) = L ++ k :: oins x R
+  | [], _ => by rw [List.nil_append, oins_cons, if_neg (by omega), if_pos h, List.nil_append]
+  | a :: L, hl => by
+    have ha := hl a (List.mem_cons_self a L)
+    rw [List.cons_append, oins_cons, if_neg (by omega), if_pos ha,
+      oins_right x k R h L (fun b m => hl b (List.mem_cons_of_mem a m)), List.cons_append]
+
+theorem oins_mid (k : Nat) (R : List Nat) : (L : List Nat) → (∀ a, a ∈ L → a < k) → oins k (L ++ k :: R) = L ++ k :: R
+  | [], _ => by rw [List.nil_append, oins_cons, if_neg (by omega), if_neg (by omega)]
+  | a :: L, hl => by
+    have ha := hl a (List.mem_cons_self a L)
+    rw [List.cons_append, oins_cons, if_neg (by omega), if_pos ha,
+      oins_mid k R L (fun b m => hl b (List.mem_cons_of_mem a m))]
+
+/-! ## Trees and rotations -/
+
+inductive Color where
+  | red
+  | black
+
+inductive RB where
+  | leaf
+  | node : Color → RB → Nat → RB → RB
+
+open Color RB
+
+def toList : RB → List Nat
+  | leaf => []
+  | node _ l k r => toList l ++ k :: toList r
+
+theorem toList_leaf : toList leaf = [] := by rw [toList]
+theorem toList_node (c : Color) (l : RB) (k : Nat) (r : RB) : toList (node c l k r) = toList l ++ k :: toList r := by
+  rw [toList]
+
+/-- Black node over `l = red (a, x, b)` and `d`; `a` is not red: look at `b`. -/
+def balL3 : RB → Nat → RB → Nat → RB → RB
+  | a, x, leaf, z, d => node black (node red a x leaf) z d
+  | a, x, node c b y e, z, d => balL3c c a x b y e z d
+where
+  balL3c : Color → RB → Nat → RB → Nat → RB → Nat → RB → RB
+    | red, a, x, b, y, e, z, d => node red (node black a x b) y (node black e z d)
+    | black, a, x, b, y, e, z, d => node black (node red a x (node black b y e)) z d
+
+/-- Black node over `l = red (a, x, b)` and `d`: look at `a`. -/
+def balL2 : RB → Nat → RB → Nat → RB → RB
+  | leaf, x, b, z, d => balL3 leaf x b z d
+  | node c a1 k1 b1, x, b, z, d => balL2c c a1 k1 b1 x b z d
+where
+  balL2c : Color → RB → Nat → RB → Nat → RB → Nat → RB → RB
+    | red, a1, k1, b1, x, b, z, d => node red (node black a1 k1 b1) x (node black b z d)
+    | black, a1, k1, b1, x, b, z, d => balL3 (node black a1 k1 b1) x b z d
+
+/-- A black node with left child `l` and right child `d`, repairing a red-red pair on the left. -/
+def balL : RB → Nat → RB → RB
+  | leaf, z, d => node black leaf z d
+  | node black a x b, z, d => node black (node black a x b) z d
+  | node red a x b, z, d => balL2 a x b z d
+
+/-- A black node with left child `d` and right child `r`, repairing a red-red pair on the right. -/
+def balR3 : RB → Nat → RB → Nat → RB → RB
+  | a, x, b, y, leaf => node black a x (node red b y leaf)
+  | a, x, b, y, node red c z d => node red (node black a x b) y (node black c z d)
+  | a, x, b, y, node black c z d => node black a x (node red b y (node black c z d))
+
+def balR2 : RB → Nat → RB → Nat → RB → RB
+  | a, x, leaf, y, c => balR3 a x leaf y c
+  | a, x, node red b z e, y, c => node red (node black a x b) z (node black e y c)
+  | a, x, node black b z e, y, c => balR3 a x (node black b z e) y c
+
+def balR : RB → Nat → RB → RB
+  | a, x, leaf => node black a x leaf
+  | a, x, node black b y c => node black a x (node black b y c)
+  | a, x, node red b y c => balR2 a x b y c
+
+section Eqns
+variable (a b c d e : RB) (x y z k1 : Nat) (a1 b1 : RB)
+theorem balL_leaf : balL leaf z d = node black leaf z d unfolding balL := rfl
+theorem balL_black : balL (node black a x b) z d = node black (node black a x b) z d unfolding balL := rfl
+theorem balL_red : balL (node red a x b) z d = balL2 a x b z d unfolding balL := rfl
+theorem balL2_leaf : balL2 leaf x b z d = balL3 leaf x b z d unfolding balL2 := rfl
+theorem balL2_red : balL2 (node red a1 k1 b1) x b z d = node red (node black a1 k1 b1) x (node black b z d)
+  unfolding balL2 balL2.balL2c := rfl
+theorem balL2_black : balL2 (node black a1 k1 b1) x b z d = balL3 (node black a1 k1 b1) x b z d
+  unfolding balL2 balL2.balL2c := rfl
+theorem balL3_leaf : balL3 a x leaf z d = node black (node red a x leaf) z d unfolding balL3 := rfl
+theorem balL3_red : balL3 a x (node red b y e) z d = node red (node black a x b) y (node black e z d)
+  unfolding balL3 balL3.balL3c := rfl
+theorem balL3_black : balL3 a x (node black b y e) z d = node black (node red a x (node black b y e)) z d
+  unfolding balL3 balL3.balL3c := rfl
+theorem balR_leaf : balR a x leaf = node black a x leaf unfolding balR := rfl
+theorem balR_black : balR a x (node black b y c) = node black a x (node black b y c) unfolding balR := rfl
+theorem balR_red : balR a x (node red b y c) = balR2 a x b y c unfolding balR := rfl
+theorem balR2_leaf : balR2 a x leaf y c = balR3 a x leaf y c unfolding balR2 := rfl
+theorem balR2_red : balR2 a x (node red b z e) y c = node red (node black a x b) z (node black e y c) unfolding balR2 := rfl
+theorem balR2_black : balR2 a x (node black b z e) y c = balR3 a x (node black b z e) y c unfolding balR2 := rfl
+theorem balR3_leaf : balR3 a x b y leaf = node black a x (node red b y leaf) unfolding balR3 := rfl
+theorem balR3_red : balR3 a x b y (node red c z d) = node red (node black a x b) y (node black c z d) unfolding balR3 := rfl
+theorem balR3_black : balR3 a x b y (node black c z d) = node black a x (node red b y (node black c z d))
+  unfolding balR3 := rfl
+end Eqns
+
+/-! ## Rotations keep the in-order list -/
+
+theorem rot_list (A B E D : List Nat) (x y z : Nat) :
+    A ++ x :: (B ++ y :: (E ++ z :: D)) = (A ++ x :: B) ++ y :: (E ++ z :: D) := by
+  rw [List.append_assoc, List.cons_append]
+
+theorem toList_balL3 (a : RB) (x : Nat) (b : RB) (z : Nat) (d : RB) :
+    toList (balL3 a x b z d) = toList (node red a x b) ++ z :: toList d := by
+  cases b with
+  | leaf => rw [balL3_leaf, toList_node]
+  | node c b y e =>
+    cases c with
+    | red =>
+      rw [balL3_red]; simp [toList_node, List.append_assoc, List.cons_append]
+    | black => rw [balL3_black, toList_node]
+
+theorem toList_balL (l : RB) (z : Nat) (d : RB) : toList (balL l z d) = toList l ++ z :: toList d := by
+  cases l with
+  | leaf => rw [balL_leaf, toList_node]
+  | node c a x b =>
+    cases c with
+    | black => rw [balL_black, toList_node]
+    | red =>
+      rw [balL_red]
+      cases a with
+      | leaf => rw [balL2_leaf, toList_balL3]
+      | node c1 a1 k1 b1 =>
+        cases c1 with
+        | black => rw [balL2_black, toList_balL3]
+        | red =>
+          rw [balL2_red]; simp [toList_node, List.append_assoc, List.cons_append]
+
+theorem toList_balR3 (a : RB) (x : Nat) (b : RB) (y : Nat) (c : RB) :
+    toList (balR3 a x b y c) = toList a ++ x :: toList (node red b y c) := by
+  cases c with
+  | leaf => rw [balR3_leaf, toList_node]
+  | node cc c z d =>
+    cases cc with
+    | red =>
+      rw [balR3_red]; simp [toList_node, List.append_assoc, List.cons_append]
+    | black => rw [balR3_black, toList_node]
+
+theorem toList_balR (a : RB) (x : Nat) (r : RB) : toList (balR a x r) = toList a ++ x :: toList r := by
+  cases r with
+  | leaf => rw [balR_leaf, toList_node]
+  | node c b y e =>
+    cases c with
+    | black => rw [balR_black, toList_node]
+    | red =>
+      rw [balR_red]
+      cases b with
+      | leaf => rw [balR2_leaf, toList_balR3]
+      | node c1 b1 k1 e1 =>
+        cases c1 with
+        | black => rw [balR2_black, toList_balR3]
+        | red =>
+          rw [balR2_red]; simp [toList_node, List.append_assoc, List.cons_append]
+
+/-! ## Insertion and search -/
+
+def bl : Color → RB → Nat → RB → RB
+  | red, l, k, r => node red l k r
+  | black, l, k, r => balL l k r
+
+def br : Color → RB → Nat → RB → RB
+  | red, l, k, r => node red l k r
+  | black, l, k, r => balR l k r
+
+def ins (x : Nat) : RB → RB
+  | leaf => node red leaf x leaf
+  | node c l k r => if x < k then bl c (ins x l) k r else if k < x then br c l k (ins x r) else node c l k r
+
+def blacken : RB → RB
+  | leaf => leaf
+  | node _ l k r => node black l k r
+
+def insert (x : Nat) (t : RB) : RB := blacken (ins x t)
+
+def member (x : Nat) : RB → Bool
+  | leaf => false
+  | node _ l k r => if x < k then member x l else if k < x then member x r else true
+
+abbrev Ordered (t : RB) : Prop := Srt (toList t)
+
+theorem ins_leaf (x : Nat) : ins x leaf = node red leaf x leaf := by rw [ins]
+theorem ins_node (x : Nat) (c : Color) (l : RB) (k : Nat) (r : RB) :
+    ins x (node c l k r) = if x < k then bl c (ins x l) k r else if k < x then br c l k (ins x r) else node c l k r := by
+  rw [ins]
+
+theorem toList_bl (c : Color) (l : RB) (k : Nat) (r : RB) : toList (bl c l k r) = toList l ++ k :: toList r := by
+  cases c with
+  | red => rw [bl, toList_node]
+  | black => rw [bl, toList_balL]
+
+theorem toList_br (c : Color) (l : RB) (k : Nat) (r : RB) : toList (br c l k r) = toList l ++ k :: toList r := by
+  cases c with
+  | red => rw [br, toList_node]
+  | black => rw [br, toList_balR]
+
+theorem toList_ins (x : Nat) : (t : RB) → Ordered t → toList (ins x t) = oins x (toList t)
+  | leaf, _ => by rw [ins_leaf, toList_node, toList_leaf, oins_nil, List.nil_append]
+  | node c l k r, h => by
+    have h' : Srt (toList l ++ k :: toList r) := by rw [← toList_node c l k r]; exact h
+    have hm := (srt_mid _ _ k).mp h'
+    rw [ins_node, toList_node]
+    by_cases h1 : x < k
+    · rw [if_pos h1, toList_bl, toList_ins x l hm.1, oins_left x k _ h1]
+    · rw [if_neg h1]
+      by_cases h2 : k < x
+      · rw [if_pos h2, toList_br, toList_ins x r hm.2.1,
+          oins_right x k _ h2 _ (fun a m => by have := hm.2.2.1 a m; omega)]
+      · rw [if_neg h2, toList_node]
+        have e : x = k := by omega
+        rw [e, oins_mid k _ _ hm.2.2.1]
+
+theorem toList_blacken : (t : RB) → toList (blacken t) = toList t
+  | leaf => by rw [blacken]
+  | node c l k r => by rw [blacken, toList_node, toList_node]
+
+/-- Insertion puts `x` into the sorted list. -/
+theorem toList_insert (x : Nat) (t : RB) (h : Ordered t) : toList (insert x t) = oins x (toList t) unfolding insert := by
+  rw [toList_blacken, toList_ins x t h]
+
+theorem ordered_insert (x : Nat) (t : RB) (h : Ordered t) : Ordered (insert x t) := by
+  show Srt (toList (insert x t))
+  rw [toList_insert x t h]
+  exact srt_oins x _ h
+
+theorem member_leaf (x : Nat) : member x leaf = false := by rw [member]
+theorem member_node (x : Nat) (c : Color) (l : RB) (k : Nat) (r : RB) :
+    member x (node c l k r) = if x < k then member x l else if k < x then member x r else true := by rw [member]
+
+/-- Search is correct. -/
+theorem member_iff (x : Nat) : (t : RB) → Ordered t → (member x t = true ↔ x ∈ toList t)
+  | leaf, _ => by
+    rw [member_leaf, toList_leaf]
+    exact ⟨fun h => (Bool.false_ne_true h).elim, fun m => by cases m⟩
+  | node c l k r, h => by
+    have h' : Srt (toList l ++ k :: toList r) := by rw [← toList_node c l k r]; exact h
+    have hm := (srt_mid _ _ k).mp h'
+    rw [member_node, toList_node]
+    by_cases h1 : x < k
+    · rw [if_pos h1]
+      refine ⟨fun e => List.mem_append_left _ ((member_iff x l hm.1).mp e), fun m => ?_⟩
+      cases List.mem_append.mp m with
+      | inl k2 => exact (member_iff x l hm.1).mpr k2
+      | inr k2 =>
+        cases List.mem_cons.mp k2 with
+        | inl e => omega
+        | inr k3 => have := hm.2.2.2 x k3; omega
+    · rw [if_neg h1]
+      by_cases h2 : k < x
+      · rw [if_pos h2]
+        refine ⟨fun e => List.mem_append_right _ (List.mem_cons_of_mem k ((member_iff x r hm.2.1).mp e)), fun m => ?_⟩
+        cases List.mem_append.mp m with
+        | inl k2 => have := hm.2.2.1 x k2; omega
+        | inr k2 =>
+          cases List.mem_cons.mp k2 with
+          | inl e => omega
+          | inr k3 => exact (member_iff x r hm.2.1).mpr k3
+      · rw [if_neg h2]
+        have e : x = k := by omega
+        rw [e]
+        exact ⟨fun _ => List.mem_append_right _ (List.mem_cons_self k _), fun _ => rfl⟩
+
+/-! ## The red-black invariants -/
+
+/-- `Valid c n t`: root colour `c` (a leaf is black), no red node has a red
+    child, and every path down has `n` black nodes. -/
+inductive Valid : Color → Nat → RB → Prop where
+  | leaf : Valid black 0 leaf
+  | red {n : Nat} {l r : RB} (k : Nat) : Valid black n l → Valid black n r → Valid red n (node red l k r)
+  | black {n : Nat} {c₁ c₂ : Color} {l r : RB} (k : Nat) : Valid c₁ n l → Valid c₂ n r →
+      Valid black (n + 1) (node black l k r)
+
+/-- A red node over two valid trees of the same black height, possibly red:
+    what insertion below a red node gives. -/
+inductive Infra : Nat → RB → Prop where
+  | mk {n : Nat} {c₁ c₂ : Color} {l r : RB} (k : Nat) : Valid c₁ n l → Valid c₂ n r → Infra n (node red l k r)
+
+abbrev Good (n : Nat) (t : RB) : Prop := Infra n t ∨ Valid black n t
+
+theorem valid_good {c : Color} {n : Nat} {t : RB} (h : Valid c n t) : Good n t := by
+  cases h with
+  | leaf => exact Or.inr Valid.leaf
+  | red k hl hr => exact Or.inl (Infra.mk k hl hr)
+  | black k hl hr => exact Or.inr (Valid.black k hl hr)
+
+theorem balL3_valid {n : Nat} {c₂ c : Color} {a b d : RB} (x z : Nat) (ha : Valid black n a) (hb : Valid c₂ n b)
+    (hd : Valid c n d) : ∃ c', Valid c' (n + 1) (balL3 a x b z d) := by
+  cases hb with
+  | leaf => rw [balL3_leaf]; exact ⟨black, Valid.black z (Valid.red x ha Valid.leaf) hd⟩
+  | red y hb1 hb2 => rw [balL3_red]; exact ⟨red, Valid.red y (Valid.black x ha hb1) (Valid.black z hb2 hd)⟩
+  | black y hb1 hb2 => rw [balL3_black]; exact ⟨black, Valid.black z (Valid.red x ha (Valid.black y hb1 hb2)) hd⟩
+
+/-- **The left repair** gives a valid tree one black level higher. -/
+theorem balL_valid {n : Nat} {c : Color} {l d : RB} (z : Nat) (hl : Good n l) (hd : Valid c n d) :
+    ∃ c', Valid c' (n + 1) (balL l z d) := by
+  cases hl with
+  | inr hv =>
+    cases hv with
+    | leaf => rw [balL_leaf]; exact ⟨black, Valid.black z Valid.leaf hd⟩
+    | black k h1 h2 => rw [balL_black]; exact ⟨black, Valid.black z (Valid.black k h1 h2) hd⟩
+  | inl hi =>
+    cases hi with
+    | mk x ha hb =>
+      rw [balL_red]
+      cases ha with
+      | leaf => rw [balL2_leaf]; exact balL3_valid x z Valid.leaf hb hd
+      | red k1 ha1 ha2 => rw [balL2_red]; exact ⟨red, Valid.red x (Valid.black k1 ha1 ha2) (Valid.black z hb hd)⟩
+      | black k1 ha1 ha2 => rw [balL2_black]; exact balL3_valid x z (Valid.black k1 ha1 ha2) hb hd
+
+theorem balR3_valid {n : Nat} {c₀ c₂ : Color} {a b c : RB} (x y : Nat) (ha : Valid c₀ n a) (hb : Valid black n b)
+    (hc : Valid c₂ n c) : ∃ c', Valid c' (n + 1) (balR3 a x b y c) := by
+  cases hc with
+  | leaf => rw [balR3_leaf]; exact ⟨black, Valid.black x ha (Valid.red y hb Valid.leaf)⟩
+  | red z hc1 hc2 => rw [balR3_red]; exact ⟨red, Valid.red y (Valid.black x ha hb) (Valid.black z hc1 hc2)⟩
+  | black z hc1 hc2 => rw [balR3_black]; exact ⟨black, Valid.black x ha (Valid.red y hb (Valid.black z hc1 hc2))⟩
+
+/-- **The right repair.** -/
+theorem balR_valid {n : Nat} {c : Color} {a r : RB} (x : Nat) (ha : Valid c n a) (hr : Good n r) :
+    ∃ c', Valid c' (n + 1) (balR a x r) := by
+  cases hr with
+  | inr hv =>
+    cases hv with
+    | leaf => rw [balR_leaf]; exact ⟨black, Valid.black x ha Valid.leaf⟩
+    | black k h1 h2 => rw [balR_black]; exact ⟨black, Valid.black x ha (Valid.black k h1 h2)⟩
+  | inl hi =>
+    cases hi with
+    | mk y hb hc =>
+      rw [balR_red]
+      cases hb with
+      | leaf => rw [balR2_leaf]; exact balR3_valid x y ha Valid.leaf hc
+      | red z hb1 hb2 => rw [balR2_red]; exact ⟨red, Valid.red z (Valid.black x ha hb1) (Valid.black y hb2 hc)⟩
+      | black z hb1 hb2 => rw [balR2_black]; exact balR3_valid x y ha (Valid.black z hb1 hb2) hc
+
+/-- What insertion gives below a node of colour `c`. -/
+def InsOK : Color → Nat → RB → Prop
+  | red, n, u => Infra n u
+  | black, n, u => ∃ c', Valid c' n u
+
+theorem insok_red (n : Nat) (u : RB) : InsOK red n u = Infra n u unfolding InsOK := rfl
+theorem insok_black (n : Nat) (u : RB) : InsOK black n u = ∃ c', Valid c' n u unfolding InsOK := rfl
+
+theorem insok_good : (c : Color) → (n : Nat) → (u : RB) → InsOK c n u → Good n u
+  | red, n, u, h => by rw [insok_red] at h; exact Or.inl h
+  | black, n, u, h => by
+    rw [insok_black] at h
+    obtain ⟨c', v⟩ := h
+    exact valid_good v
+
+theorem bl_red (l : RB) (k : Nat) (r : RB) : bl red l k r = node red l k r unfolding bl := rfl
+theorem bl_black (l : RB) (k : Nat) (r : RB) : bl black l k r = balL l k r unfolding bl := rfl
+theorem br_red (l : RB) (k : Nat) (r : RB) : br red l k r = node red l k r unfolding br := rfl
+theorem br_black (l : RB) (k : Nat) (r : RB) : br black l k r = balR l k r unfolding br := rfl
+
+theorem ins_ok (x : Nat) {c : Color} {n : Nat} {t : RB} (h : Valid c n t) : InsOK c n (ins x t) := by
+  induction h with
+  | leaf => rw [insok_black, ins_leaf]; exact ⟨red, Valid.red x Valid.leaf Valid.leaf⟩
+  | red k hl hr ihl ihr =>
+    rw [insok_red, ins_node]
+    rw [insok_black] at ihl ihr
+    by_cases h1 : x < k
+    · rw [if_pos h1, bl_red]
+      obtain ⟨c', v⟩ := ihl
+      exact Infra.mk k v hr
+    · rw [if_neg h1]
+      by_cases h2 : k < x
+      · rw [if_pos h2, br_red]
+        obtain ⟨c', v⟩ := ihr
+        exact Infra.mk k hl v
+      · rw [if_neg h2]; exact Infra.mk k hl hr
+  | @black n c₁ c₂ l r k hl hr ihl ihr =>
+    rw [insok_black, ins_node]
+    by_cases h1 : x < k
+    · rw [if_pos h1, bl_black]
+      exact balL_valid k (insok_good c₁ n _ ihl) hr
+    · rw [if_neg h1]
+      by_cases h2 : k < x
+      · rw [if_pos h2, br_black]
+        exact balR_valid k hl (insok_good c₂ n _ ihr)
+      · rw [if_neg h2]; exact ⟨black, Valid.black k hl hr⟩
+
+theorem blacken_valid {c : Color} {n : Nat} {t : RB} (h : Valid c n t) : ∃ m, Valid black m (blacken t) := by
+  cases h with
+  | leaf => rw [blacken]; exact ⟨0, Valid.leaf⟩
+  | red k hl hr => rw [blacken]; exact ⟨_, Valid.black k hl hr⟩
+  | black k hl hr => rw [blacken]; exact ⟨_, Valid.black k hl hr⟩
+
+/-- A red-black tree: black root, valid. -/
+abbrev RBT (t : RB) : Prop := ∃ n, Valid black n t
+
+/-- **Insertion keeps a red-black tree red-black.** -/
+theorem insert_valid (x : Nat) (t : RB) (h : RBT t) : RBT (insert x t) unfolding insert := by
+  obtain ⟨n, v⟩ := h
+  have k := ins_ok x v
+  rw [insok_black] at k
+  obtain ⟨c', v'⟩ := k
+  exact blacken_valid v'
+
+/-! ## Height is logarithmic -/
+
+def mx (a b : Nat) : Nat := if a ≤ b then b else a
+
+theorem mx_le (a b c : Nat) (ha : a ≤ c) (hb : b ≤ c) : mx a b ≤ c unfolding mx := by
+  by_cases h : a ≤ b
+  · show (if a ≤ b then b else a) ≤ c
+    rw [if_pos h]; exact hb
+  · show (if a ≤ b then b else a) ≤ c
+    rw [if_neg h]; exact ha
+
+def height : RB → Nat
+  | leaf => 0
+  | node _ l _ r => mx (height l) (height r) + 1
+
+def size : RB → Nat
+  | leaf => 0
+  | node _ l _ r => size l + size r + 1
+
+def rd : Color → Nat
+  | red => 1
+  | black => 0
+
+theorem rd_le (c : Color) : rd c ≤ 1 := by cases c <;> decide
+theorem rd_black : rd black = 0 := by decide
+theorem rd_red : rd red = 1 := by decide
+
+theorem height_valid {c : Color} {n : Nat} {t : RB} (h : Valid c n t) : height t ≤ 2 * n + rd c := by
+  induction h with
+  | leaf => rw [height]; omega
+  | red k hl hr ihl ihr =>
+    rw [height, rd_red]
+    rw [rd_black] at ihl ihr
+    have := mx_le _ _ _ ihl ihr
+    omega
+  | @black n c₁ c₂ l r k hl hr ihl ihr =>
+    rw [height, rd_black]
+    have u := rd_le c₁
+    have v := rd_le c₂
+    have := mx_le (height l) (height r) (2 * n + 1) (by omega) (by omega)
+    omega
+
+theorem size_valid {c : Color} {n : Nat} {t : RB} (h : Valid c n t) : 2 ^ n ≤ size t + 1 := by
+  induction h with
+  | leaf => rw [size]; decide
+  | red k hl hr ihl ihr => rw [size]; omega
+  | @black n c₁ c₂ l r k hl hr ihl ihr => rw [size, Nat.pow_succ_eq]; omega
+
+theorem pow_mono (a : Nat) : (d : Nat) → 2 ^ a ≤ 2 ^ (a + d)
+  | 0 => by rw [Nat.add_zero]; omega
+  | d + 1 => by
+    have := pow_mono a d
+    show 2 ^ a ≤ 2 ^ ((a + d) + 1)
+    rw [Nat.pow_succ_eq]
+    omega
+
+/-- **Height is at most twice the logarithm of the size**: `2^(height/2) ≤ size + 1`. -/
+theorem balanced (t : RB) (h : RBT t) : 2 ^ (height t / 2) ≤ size t + 1 := by
+  obtain ⟨n, v⟩ := h
+  have hh := height_valid v
+  rw [rd_black] at hh
+  have hs := size_valid v
+  have le : height t / 2 ≤ n := by omega
+  have := pow_mono (height t / 2) (n - height t / 2)
+  rw [show height t / 2 + (n - height t / 2) = n by omega] at this
+  omega
+
+end RBTree
+end Leecs

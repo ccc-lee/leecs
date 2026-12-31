@@ -1,0 +1,45 @@
+-- Red-black trees: inserting 1..n in order stays shallow, unlike a plain search tree.
+import Leecs.RBTree
+import Leecs.BST
+
+open Leecs Leecs.RBTree
+
+def build (xs : List Nat) : RB := xs.foldl (fun t x => insert x t) RB.leaf
+
+def colorOk : RB → Bool
+  | RB.node Color.red (RB.node Color.red _ _ _) _ _ => false
+  | RB.node Color.red _ _ (RB.node Color.red _ _ _) => false
+  | RB.node _ l _ r => colorOk l && colorOk r
+  | RB.leaf => true
+
+/-- The black height, if every path has the same one. -/
+def bh : RB → Option Nat
+  | RB.leaf => some 0
+  | RB.node c l _ r =>
+    match bh l, bh r with
+    | some a, some b => if a == b then some (a + match c with | Color.black => 1 | Color.red => 0) else none
+    | _, _ => none
+
+def bstHeight : BST Unit → Nat
+  | BST.leaf => 0
+  | BST.node l _ _ r => mx (bstHeight l) (bstHeight r) + 1
+
+def report (n : Nat) : String :=
+  let xs := (List.range n).map (· + 1)
+  let t := build xs
+  let b : BST Unit := xs.foldl (fun t x => BST.insert t x ()) BST.leaf
+  s!"insert 1..{n}: red-black height {height t}, black height {bh t}, colours ok {colorOk t}, sorted {toList t == xs}; plain BST height {bstHeight b}"
+
+def t20 : RB := build [5, 3, 17, 9, 1, 12, 8, 20, 2, 14]
+
+def lines : List String :=
+  [report 10, report 100, report 1000,
+   s!"members of {toList t20}: 9 → {member 9 t20}, 10 → {member 10 t20}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: insert 1..10: red-black height 5, black height (some 3), colours ok true, sorted true; plain BST height 10
+-- expect: insert 1..100: red-black height 9, black height (some 6), colours ok true, sorted true; plain BST height 100
+-- expect: insert 1..1000: red-black height 15, black height (some 9), colours ok true, sorted true; plain BST height 1000
+-- expect: members of [1, 2, 3, 5, 8, 9, 12, 14, 17, 20]: 9 → true, 10 → false

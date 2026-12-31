@@ -99,6 +99,7 @@ lee test         # run tests/
 | `Leecs.Database.Decompose` | lossless-join decomposition | the attribute-closure test is exact (lossless for all relations satisfying F, else a lossy instance) |
 | `Leecs.Crypto.OTP` | one-time pad | perfect secrecy; Shannon: perfect secrecy needs as many keys as messages |
 | `Leecs.Distributed.Byzantine` | Byzantine generals | OM(1) with four generals is correct; no one-round rule works for three |
+| `Leecs.RBTree` | red-black trees | Okasaki insertion keeps order and the red-black invariants; height ≤ 2 log₂(n+1) |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

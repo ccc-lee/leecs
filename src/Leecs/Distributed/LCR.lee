@@ -1,0 +1,236 @@
+/-! # Leader election in a ring (LeLann, Chang–Roberts)
+
+Processes `0, …, n-1` sit on a unidirectional ring (`i` sends to `succR i`),
+each with a distinct identifier `id i`. In round 1 every process sends its own
+identifier; afterwards a process forwards an incoming identifier only if it is
+larger than its own, and drops it otherwise. A process that receives its own
+identifier back is elected. `msg r i` is what process `i` sends in round
+`r + 1`, so `elected i r` says that `i` receives `id i` in round `r + 1`.
+- `walk j t`: the position `t` hops after `j`; `walk_eq`: it is `(j + t) mod n`;
+- **`msg_iff`**: after `r` rounds process `i` holds `v` exactly when `v` is the
+  identifier of the process `r` hops back, and it beat every process it passed;
+- **`elected_iff`**: `i` is elected exactly when its identifier is the
+  maximum, and then in round `n`;
+- **`leader_unique`** and **`leader_exists`**: exactly one process is elected.
+The test counts messages: `n(n+1)/2` in the worst case, `2n - 1` in the best. -/
+import Std.Arith
+import Std.Nat
+
+namespace Leecs
+namespace LCR
+
+def succR (n i : Nat) : Nat := if i + 1 = n then 0 else i + 1
+def predR (n i : Nat) : Nat := if i = 0 then n - 1 else i - 1
+
+theorem succR_eq (n i : Nat) : succR n i = if i + 1 = n then 0 else i + 1 := by rw [succR]
+theorem predR_eq (n i : Nat) : predR n i = if i = 0 then n - 1 else i - 1 := by rw [predR]
+
+def fwd (own : Nat) : Option Nat → Option Nat
+  | some v => if own < v then some v else none
+  | none => none
+
+def msg (n : Nat) (id : Nat → Nat) : Nat → Nat → Option Nat
+  | 0, i => some (id i)
+  | r + 1, i => fwd (id i) (msg n id r (predR n i))
+
+theorem msg_zero (n : Nat) (id : Nat → Nat) (i : Nat) : msg n id 0 i = some (id i) := by rw [msg]
+theorem msg_succ (n : Nat) (id : Nat → Nat) (r i : Nat) :
+    msg n id (r + 1) i = fwd (id i) (msg n id r (predR n i)) := by rw [msg]
+
+def elected (n : Nat) (id : Nat → Nat) (i r : Nat) : Prop := msg n id r (predR n i) = some (id i)
+
+def walk (n j : Nat) : Nat → Nat
+  | 0 => j
+  | t + 1 => succR n (walk n j t)
+
+theorem walk_zero (n j : Nat) : walk n j 0 = j := by rw [walk]
+theorem walk_succ (n j t : Nat) : walk n j (t + 1) = succR n (walk n j t) := by rw [walk]
+
+abbrev Alive (n : Nat) (id : Nat → Nat) (j r : Nat) : Prop := ∀ t, 1 ≤ t → t ≤ r → id (walk n j t) < id j
+
+/-! ## Ring arithmetic -/
+
+theorem fwd_iff (a v : Nat) (o : Option Nat) : fwd a o = some v ↔ o = some v ∧ a < v := by
+  cases o with
+  | none => rw [fwd]; exact ⟨fun h => by cases h, fun ⟨h, _⟩ => by cases h⟩
+  | some w =>
+    rw [fwd]
+    by_cases c : a < w
+    · rw [if_pos c]
+      exact ⟨fun h => by cases h; exact ⟨rfl, c⟩, fun ⟨h, _⟩ => by cases h; rfl⟩
+    · rw [if_neg c]
+      exact ⟨fun h => by cases h, fun ⟨h, hl⟩ => by cases h; exact (c hl).elim⟩
+
+theorem succ_pred (n i : Nat) (hi : i < n) : succR n (predR n i) = i := by
+  rw [predR_eq]
+  by_cases z : i = 0
+  · rw [if_pos z, succR_eq]
+    by_cases e : n - 1 + 1 = n
+    · rw [if_pos e]; omega
+    · omega
+  · rw [if_neg z, succR_eq]
+    by_cases e : i - 1 + 1 = n
+    · omega
+    · rw [if_neg e]; omega
+
+theorem pred_succ (n x : Nat) (hx : x < n) : predR n (succR n x) = x := by
+  rw [succR_eq]
+  by_cases e : x + 1 = n
+  · rw [if_pos e, predR_eq, if_pos rfl]; omega
+  · rw [if_neg e, predR_eq]
+    by_cases z : x + 1 = 0
+    · omega
+    · rw [if_neg z]; omega
+
+theorem pred_lt (n i : Nat) (hi : i < n) : predR n i < n := by
+  rw [predR_eq]
+  by_cases z : i = 0
+  · rw [if_pos z]; omega
+  · rw [if_neg z]; omega
+
+theorem succ_mod (n x : Nat) (hx : x < n) : succR n x = (x + 1) % n := by
+  rw [succR_eq]
+  by_cases e : x + 1 = n
+  · rw [if_pos e, e, Nat.mod_self]
+  · rw [if_neg e, Nat.mod_eq_of_lt _ _ (by omega)]
+
+theorem walk_eq (n j : Nat) (hj : j < n) : (t : Nat) → walk n j t = (j + t) % n
+  | 0 => by rw [walk_zero, Nat.add_zero, Nat.mod_eq_of_lt _ _ hj]
+  | t + 1 => by
+    rw [walk_succ, walk_eq n j hj t, succ_mod n _ (Nat.mod_lt _ n (by omega)), Nat.mod_add_mod _ _ _ (by omega),
+      Nat.add_assoc]
+
+theorem walk_lt (n j t : Nat) (hj : j < n) : walk n j t < n := by
+  rw [walk_eq n j hj]; exact Nat.mod_lt _ n (by omega)
+
+theorem mod_big (n x : Nat) (h1 : n ≤ x) (h2 : x < n + n) : x % n = x - n := by
+  have e : x = n * 1 + (x - n) := by omega
+  rw [e, Nat.mod_add_mul_left _ _ _ (by omega), Nat.mod_eq_of_lt _ _ (by omega)]
+  omega
+
+/-! ## What travels where -/
+
+/-- **The messages after `r` rounds.** -/
+theorem msg_iff (n : Nat) (id : Nat → Nat) : (r : Nat) → ∀ i v, i < n →
+    (msg n id r i = some v ↔ ∃ j, j < n ∧ walk n j r = i ∧ v = id j ∧ Alive n id j r)
+  | 0, i, v, hi => by
+    rw [msg_zero]
+    constructor
+    · intro h; cases h; exact ⟨i, hi, walk_zero n i, rfl, fun t h1 h2 => by omega⟩
+    · intro ⟨j, _, hw, hv, _⟩; rw [walk_zero] at hw; rw [hv, hw]
+  | r + 1, i, v, hi => by
+    rw [msg_succ]
+    have ih := msg_iff n id r (predR n i) v (pred_lt n i hi)
+    have fi := fwd_iff (id i) v (msg n id r (predR n i))
+    constructor
+    · intro hf
+      obtain ⟨hm, hlt⟩ := fi.mp hf
+      obtain ⟨j, hj, hw, hv, al⟩ := ih.mp hm
+      have wi : walk n j (r + 1) = i := by rw [walk_succ, hw, succ_pred n i hi]
+      refine ⟨j, hj, wi, hv, fun t h1 h2 => ?_⟩
+      by_cases e : t = r + 1
+      · rw [e, wi, ← hv]; exact hlt
+      · exact al t h1 (by omega)
+    · intro ⟨j, hj, hw, hv, al⟩
+      have wp : walk n j r = predR n i := by
+        rw [← hw, walk_succ, pred_succ n _ (walk_lt n j r hj)]
+      have last := al (r + 1) (by omega) (Nat.le_refl _)
+      rw [hw, ← hv] at last
+      exact fi.mpr ⟨ih.mpr ⟨j, hj, wp, hv, fun t h1 h2 => al t h1 (by omega)⟩, last⟩
+
+abbrev Inj (n : Nat) (id : Nat → Nat) : Prop := ∀ a b, a < n → b < n → id a = id b → a = b
+
+abbrev IsMax (n : Nat) (id : Nat → Nat) (i : Nat) : Prop := ∀ k, k < n → ¬ k = i → id k < id i
+
+/-- Every other process is some number of hops after `i`. -/
+theorem reach_other (n i k : Nat) (hi : i < n) (hk : k < n) (ne : ¬ k = i) :
+    ∃ t, 1 ≤ t ∧ t ≤ n - 1 ∧ walk n i t = k := by
+  by_cases c : i < k
+  · refine ⟨k - i, by omega, by omega, ?_⟩
+    rw [walk_eq n i hi, show i + (k - i) = k by omega, Nat.mod_eq_of_lt _ _ hk]
+  · refine ⟨k + n - i, by omega, by omega, ?_⟩
+    rw [walk_eq n i hi, mod_big n _ (by omega) (by omega)]
+    omega
+
+/-- **Who is elected.** -/
+theorem elected_iff (n : Nat) (id : Nat → Nat) (hinj : Inj n id) (i r : Nat) (hi : i < n) :
+    elected n id i r ↔ r + 1 = n ∧ IsMax n id i unfolding elected := by
+  have e := msg_iff n id r (predR n i) (id i) (pred_lt n i hi)
+  constructor
+  · intro h
+    obtain ⟨j, hj, hw, hv, al⟩ := e.mp h
+    have ji := hinj j i hj hi hv.symm
+    rw [ji] at hw al
+    have back : walk n i (r + 1) = i := by rw [walk_succ, hw, succ_pred n i hi]
+    have rn : r + 1 = n := by
+      rw [walk_eq n i hi] at back
+      by_cases c1 : r + 1 < n
+      · by_cases c2 : i + (r + 1) < n
+        · rw [Nat.mod_eq_of_lt _ _ c2] at back; omega
+        · rw [mod_big n _ (by omega) (by omega)] at back; omega
+      · by_cases c3 : r + 1 = n
+        · exact c3
+        · have wn : walk n i n = i := by
+            rw [walk_eq n i hi, show i + n = n * 1 + i by omega, Nat.mod_add_mul_left _ _ _ (by omega),
+              Nat.mod_eq_of_lt _ _ hi]
+          have := al n (by omega) (by omega)
+          rw [wn] at this; omega
+    refine ⟨rn, fun k hk ne => ?_⟩
+    obtain ⟨t, h1, h2, hw2⟩ := reach_other n i k hi hk ne
+    have := al t h1 (by omega)
+    rw [hw2] at this; exact this
+  · intro ⟨rn, mx⟩
+    refine e.mpr ⟨i, hi, ?_, rfl, fun t h1 h2 => ?_⟩
+    · rw [walk_eq n i hi]
+      rw [predR_eq]
+      by_cases z : i = 0
+      · rw [if_pos z, z, Nat.zero_add, Nat.mod_eq_of_lt _ _ (by omega)]; omega
+      · rw [if_neg z, mod_big n _ (by omega) (by omega)]; omega
+    · have wl := walk_lt n i t hi
+      have ne : ¬ walk n i t = i := by
+        rw [walk_eq n i hi]
+        by_cases c : i + t < n
+        · rw [Nat.mod_eq_of_lt _ _ c]; omega
+        · rw [mod_big n _ (by omega) (by omega)]; omega
+      exact mx _ wl ne
+
+/-- **At most one leader.** -/
+theorem leader_unique (n : Nat) (id : Nat → Nat) (hinj : Inj n id) (i k r r' : Nat) (hi : i < n) (hk : k < n)
+    (h1 : elected n id i r) (h2 : elected n id k r') : i = k := by
+  obtain ⟨_, m1⟩ := (elected_iff n id hinj i r hi).mp h1
+  obtain ⟨_, m2⟩ := (elected_iff n id hinj k r' hk).mp h2
+  by_cases e : i = k
+  · exact e
+  · have a := m1 k hk (fun x => e x.symm)
+    have b := m2 i hi e
+    omega
+
+theorem exists_max (id : Nat → Nat) : (n : Nat) → 1 ≤ n → ∃ i, i < n ∧ ∀ k, k < n → id k ≤ id i
+  | 0, h => by omega
+  | n + 1, _ => by
+    cases n with
+    | zero => exact ⟨0, by omega, fun k hk => by rw [show k = 0 by omega]; exact Nat.le_refl _⟩
+    | succ m =>
+      obtain ⟨i, hi, mx⟩ := exists_max id (m + 1) (by omega)
+      by_cases c : id i ≤ id (m + 1)
+      · refine ⟨m + 1, by omega, fun k hk => ?_⟩
+        by_cases e : k = m + 1
+        · rw [e]; exact Nat.le_refl _
+        · have := mx k (by omega); omega
+      · refine ⟨i, by omega, fun k hk => ?_⟩
+        by_cases e : k = m + 1
+        · rw [e]; omega
+        · exact mx k (by omega)
+
+/-- **A leader is elected, in round `n`.** -/
+theorem leader_exists (n : Nat) (id : Nat → Nat) (hinj : Inj n id) (hn : 1 ≤ n) :
+    ∃ i, i < n ∧ elected n id i (n - 1) := by
+  obtain ⟨i, hi, mx⟩ := exists_max id n hn
+  refine ⟨i, hi, (elected_iff n id hinj i (n - 1) hi).mpr ⟨by omega, fun k hk ne => ?_⟩⟩
+  have := mx k hk
+  by_cases e : id k = id i
+  · exact (ne (hinj k i hk hi e)).elim
+  · omega
+
+end LCR
+end Leecs

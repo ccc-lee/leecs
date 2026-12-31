@@ -146,3 +146,4 @@ import Leecs.Computability.ChurchRosser
 import Leecs.Algo.Euler
 import Leecs.Compiler.TotalComplete
 import Leecs.Algo.CRT
+import Leecs.Distributed.LCR

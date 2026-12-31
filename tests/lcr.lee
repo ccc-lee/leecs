@@ -1,0 +1,40 @@
+-- Chang–Roberts leader election: who wins, when, and how many messages.
+import Leecs.Distributed.LCR
+
+open Leecs Leecs.LCR
+
+def ids (l : List Nat) (i : Nat) : Nat := l.getD i 0
+
+/-- Messages sent in rounds 1 … n. -/
+def messages (l : List Nat) : Nat :=
+  let n := l.length
+  (List.range n).foldl (fun acc r => acc + ((List.range n).filter (fun i => (msg n (ids l) r i).isSome)).length) 0
+
+/-- `(process, round)` pairs where a process receives its own identifier, rounds 1 … n+2. -/
+def winners (l : List Nat) : List (Nat × Nat) :=
+  let n := l.length
+  (List.range (n + 2)).foldl (fun acc r =>
+    acc ++ ((List.range n).filter (fun i => msg n (ids l) r (predR n i) == some (ids l i))).map (fun i => (i, r + 1))) []
+
+def lcg (s : Nat) : Nat := (s * 1103515245 + 12345) % 2147483648
+
+/-- A pseudo-random permutation of `0 … n-1`, as identifiers `10·k + 7`. -/
+def perm (s n : Nat) : List Nat :=
+  ((List.range n).foldl (fun (acc : List Nat × Nat) _ =>
+    let s' := lcg acc.2
+    let rest := (List.range n).filter (fun k => !acc.1.contains k)
+    (acc.1 ++ [rest.getD (s' % rest.length) 0], s')) ([], s)).1.map (fun k => 10 * k + 7)
+
+def lines : List String :=
+  [s!"ring [3, 7, 2, 9, 4]: elected (process, round) = {winners [3, 7, 2, 9, 4]}",
+   s!"decreasing ids, n = 8: messages = {messages [8, 7, 6, 5, 4, 3, 2, 1]} (n(n+1)/2 = 36)",
+   s!"increasing ids, n = 8: messages = {messages [1, 2, 3, 4, 5, 6, 7, 8]} (2n - 1 = 15)",
+   s!"30 random rings of size 9: one leader, the maximum, in round 9: {(List.range 30).all (fun s => let l := perm (s + 1) 9; winners l == ((List.range 9).filter (fun i => ids l i == 87)).map (fun i => (i, 9)))}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: ring [3, 7, 2, 9, 4]: elected (process, round) = [(3, 5)]
+-- expect: decreasing ids, n = 8: messages = 36 (n(n+1)/2 = 36)
+-- expect: increasing ids, n = 8: messages = 15 (2n - 1 = 15)
+-- expect: 30 random rings of size 9: one leader, the maximum, in round 9: true

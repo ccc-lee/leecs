@@ -1,0 +1,242 @@
+/-! # Sorting networks and the 0-1 principle
+
+A comparator network on wires `0 … n-1` is a list of comparators `(i, j)`
+with `i < j`; each puts the smaller of its two values on wire `i` and the
+larger on wire `j`. An input is a function from wires to values.
+- `apply_mono`: networks commute with every monotone map `f` (relabelling
+  values never changes which wire wins a comparison);
+- **`zero_one`** (the 0-1 principle, Knuth): a network that sorts every input
+  of 0s and 1s sorts every input;
+- `sorts01` checks the `2ⁿ` inputs of 0s and 1s, and **`sorts01_sound`**: if
+  it says yes (and the comparators stay below `n`), the network sorts every
+  input. The test verifies Batcher's odd-even merge network on 8 wires this way. -/
+import Std.Arith
+
+namespace Leecs
+namespace SortNet
+
+abbrev Input := Nat → Nat
+
+def mn (a b : Nat) : Nat := if a ≤ b then a else b
+def mx (a b : Nat) : Nat := if a ≤ b then b else a
+
+/-- One comparator. -/
+def comp (i j : Nat) (a : Input) : Input := fun k =>
+  if k = i then mn (a i) (a j) else if k = j then mx (a i) (a j) else a k
+
+def run : List (Nat × Nat) → Input → Input
+  | [], a => a
+  | (i, j) :: net, a => run net (comp i j a)
+
+abbrev Sorted (n : Nat) (a : Input) : Prop := ∀ k, k + 1 < n → a k ≤ a (k + 1)
+
+abbrev Mono (f : Nat → Nat) : Prop := ∀ x y, x ≤ y → f x ≤ f y
+
+theorem mn_mono (f : Nat → Nat) (hf : Mono f) (a b : Nat) : f (mn a b) = mn (f a) (f b) unfolding mn := by
+  show f (if a ≤ b then a else b) = (if f a ≤ f b then f a else f b)
+  by_cases h : a ≤ b
+  · rw [if_pos h, if_pos (hf a b h)]
+  · rw [if_neg h]
+    by_cases h2 : f a ≤ f b
+    · rw [if_pos h2]
+      have := hf b a (by omega)
+      omega
+    · rw [if_neg h2]
+
+theorem mx_mono (f : Nat → Nat) (hf : Mono f) (a b : Nat) : f (mx a b) = mx (f a) (f b) unfolding mx := by
+  show f (if a ≤ b then b else a) = (if f a ≤ f b then f b else f a)
+  by_cases h : a ≤ b
+  · rw [if_pos h, if_pos (hf a b h)]
+  · rw [if_neg h]
+    by_cases h2 : f a ≤ f b
+    · rw [if_pos h2]
+      have := hf b a (by omega)
+      omega
+    · rw [if_neg h2]
+
+theorem comp_eq (i j : Nat) (a : Input) (k : Nat) :
+    comp i j a k = if k = i then mn (a i) (a j) else if k = j then mx (a i) (a j) else a k unfolding comp := rfl
+
+theorem comp_mono (f : Nat → Nat) (hf : Mono f) (i j : Nat) (a : Input) (k : Nat) :
+    comp i j (fun x => f (a x)) k = f (comp i j a k) := by
+  rw [comp_eq, comp_eq]
+  by_cases h1 : k = i
+  · rw [if_pos h1, if_pos h1, mn_mono f hf]
+  · rw [if_neg h1, if_neg h1]
+    by_cases h2 : k = j
+    · rw [if_pos h2, if_pos h2, mx_mono f hf]
+    · rw [if_neg h2, if_neg h2]
+
+theorem run_nil (a : Input) : run [] a = a := by rw [run]
+theorem run_cons (i j : Nat) (net : List (Nat × Nat)) (a : Input) : run ((i, j) :: net) a = run net (comp i j a)
+  unfolding run := rfl
+
+/-- Runs respect pointwise equality of inputs. -/
+theorem run_congr : (net : List (Nat × Nat)) → (a b : Input) → (∀ k, a k = b k) → ∀ k, run net a k = run net b k
+  | [], a, b, h, k => by rw [run_nil, run_nil]; exact h k
+  | (i, j) :: net, a, b, h, k => by
+    rw [run_cons, run_cons]
+    refine run_congr net _ _ (fun x => ?_) k
+    rw [comp_eq, comp_eq, h i, h j, h x]
+
+/-- **Networks commute with monotone maps.** -/
+theorem apply_mono (f : Nat → Nat) (hf : Mono f) : (net : List (Nat × Nat)) → (a : Input) →
+    ∀ k, run net (fun x => f (a x)) k = f (run net a k)
+  | [], a, k => by rw [run_nil, run_nil]
+  | (i, j) :: net, a, k => by
+    rw [run_cons, run_cons]
+    rw [run_congr net _ (fun x => f (comp i j a x)) (comp_mono f hf i j a) k]
+    exact apply_mono f hf net (comp i j a) k
+
+/-- The threshold map: 1 from `t` on. -/
+def thr (t x : Nat) : Nat := if t ≤ x then 1 else 0
+
+theorem thr_mono (t : Nat) : Mono (thr t) unfolding thr := by
+  intro x y h
+  show (if t ≤ x then 1 else 0) ≤ (if t ≤ y then 1 else 0)
+  by_cases hx : t ≤ x
+  · rw [if_pos hx, if_pos (by omega)]; omega
+  · rw [if_neg hx]; omega
+
+theorem thr_le (t x : Nat) : thr t x ≤ 1 unfolding thr := by
+  show (if t ≤ x then 1 else 0) ≤ 1
+  by_cases h : t ≤ x
+  · rw [if_pos h]; omega
+  · rw [if_neg h]; omega
+
+theorem thr_hi (t x : Nat) (h : t ≤ x) : thr t x = 1 unfolding thr := by
+  show (if t ≤ x then 1 else 0) = 1; rw [if_pos h]
+theorem thr_lo (t x : Nat) (h : ¬ t ≤ x) : thr t x = 0 unfolding thr := by
+  show (if t ≤ x then 1 else 0) = 0; rw [if_neg h]
+
+/-- **The 0-1 principle.** -/
+theorem zero_one (n : Nat) (net : List (Nat × Nat)) (h : ∀ b : Input, (∀ k, b k ≤ 1) → Sorted n (run net b))
+    (a : Input) : Sorted n (run net a) := by
+  intro k hk
+  by_cases ok : run net a k ≤ run net a (k + 1)
+  · exact ok
+  · -- relabel: values ≥ the one on wire k become 1, the rest 0
+    have s := h (fun x => thr (run net a k) (a x)) (fun x => thr_le _ _) k hk
+    rw [apply_mono _ (thr_mono _) net a k, apply_mono _ (thr_mono _) net a (k + 1),
+      thr_hi _ _ (by omega), thr_lo _ _ ok] at s
+    omega
+
+/-! ## Checking the 0-1 inputs -/
+
+def at : List Nat → Nat → Nat
+  | [], _ => 0
+  | x :: _, 0 => x
+  | _ :: l, k + 1 => at l k
+
+theorem at_zero (x : Nat) (l : List Nat) : at (x :: l) 0 = x unfolding at := rfl
+theorem at_succ (x : Nat) (l : List Nat) (k : Nat) : at (x :: l) (k + 1) = at l k unfolding at := rfl
+
+def allB (p : List Nat → Bool) : List (List Nat) → Bool
+  | [] => true
+  | l :: ls => p l && allB p ls
+
+def pre (x : Nat) : List (List Nat) → List (List Nat)
+  | [] => []
+  | l :: ls => (x :: l) :: pre x ls
+
+/-- All lists of 0s and 1s of length `n`. -/
+def allBits : Nat → List (List Nat)
+  | 0 => [[]]
+  | n + 1 => pre 0 (allBits n) ++ pre 1 (allBits n)
+
+def sortedB (n : Nat) (a : Input) : Nat → Bool
+  | 0 => true
+  | k + 1 => (decide (n ≤ k + 1) || decide (a k ≤ a (k + 1))) && sortedB n a k
+
+/-- Every 0-1 input on `n` wires comes out sorted. -/
+def sorts01 (n : Nat) (net : List (Nat × Nat)) : Bool :=
+  allB (fun l => sortedB n (run net (at l)) n) (allBits n)
+
+/-- Only wires below `n` are used. -/
+abbrev InRange (n : Nat) (net : List (Nat × Nat)) : Prop := ∀ i j, (i, j) ∈ net → i < n ∧ j < n
+
+theorem and_tt {a b : Bool} (h : (a && b) = true) : a = true ∧ b = true := by
+  cases a <;> cases b <;> first | exact ⟨rfl, rfl⟩ | exact (Bool.false_ne_true h).elim
+theorem or_tt {a b : Bool} (h : (a || b) = true) : a = true ∨ b = true := by
+  cases a <;> cases b <;> first | exact Or.inl rfl | exact Or.inr rfl | exact (Bool.false_ne_true h).elim
+
+theorem sortedB_ok (n : Nat) (a : Input) : (m : Nat) → sortedB n a m = true → ∀ k, k < m → k + 1 < n → a k ≤ a (k + 1)
+  | 0, _, k, hk, _ => by omega
+  | m + 1, h, k, hk, hn => by
+    rw [sortedB] at h
+    have p := and_tt h
+    by_cases e : k = m
+    · rw [e]
+      rw [e] at hn
+      cases or_tt p.1 with
+      | inl d => have := of_decide_eq_true d; omega
+      | inr d => exact of_decide_eq_true d
+    · exact sortedB_ok n a m p.2 k (by omega) hn
+
+/-- The wires `j, j+1, …, j+n-1` of an input, as a list. -/
+def bitsFrom (b : Input) (j : Nat) : Nat → List Nat
+  | 0 => []
+  | n + 1 => b j :: bitsFrom b (j + 1) n
+
+theorem bitsFrom_succ (b : Input) (j n : Nat) : bitsFrom b j (n + 1) = b j :: bitsFrom b (j + 1) n unfolding bitsFrom := rfl
+
+theorem mem_pre (x : Nat) (l : List Nat) : (L : List (List Nat)) → l ∈ L → (x :: l) ∈ pre x L
+  | [], m => by cases m
+  | l' :: L, m => by
+    rw [pre]
+    cases List.mem_cons.mp m with
+    | inl e => rw [e]; exact List.mem_cons_self _ _
+    | inr k => exact List.mem_cons_of_mem _ (mem_pre x l L k)
+
+theorem bits_mem (b : Input) (hb : ∀ k, b k ≤ 1) : (n j : Nat) → bitsFrom b j n ∈ allBits n
+  | 0, j => by rw [bitsFrom, allBits]; exact List.mem_cons_self _ _
+  | n + 1, j => by
+    rw [bitsFrom, allBits]
+    have ih := bits_mem b hb n (j + 1)
+    by_cases e : b j = 0
+    · rw [e]; exact List.mem_append_left _ (mem_pre 0 _ _ ih)
+    · have e1 : b j = 1 := by have := hb j; omega
+      rw [e1]; exact List.mem_append_right _ (mem_pre 1 _ _ ih)
+
+theorem at_bits (b : Input) : (n j k : Nat) → k < n → at (bitsFrom b j n) k = b (j + k)
+  | 0, j, k, h => by omega
+  | n + 1, j, 0, _ => by
+    rw [bitsFrom_succ, at_zero, Nat.add_zero]
+  | n + 1, j, k + 1, h => by
+    rw [bitsFrom]
+    rw [at_succ]
+    show at (bitsFrom b (j + 1) n) k = b (j + (k + 1))
+    rw [at_bits b n (j + 1) k (by omega), show j + 1 + k = j + (k + 1) by omega]
+
+/-- Runs respect agreement on the wires below `n`. -/
+theorem run_congr_lt (n : Nat) : (net : List (Nat × Nat)) → InRange n net → (a b : Input) →
+    (∀ k, k < n → a k = b k) → ∀ k, k < n → run net a k = run net b k
+  | [], _, a, b, h, k, hk => by rw [run_nil, run_nil]; exact h k hk
+  | (i, j) :: net, r, a, b, h, k, hk => by
+    rw [run_cons, run_cons]
+    have rij := r i j (List.mem_cons_self _ _)
+    refine run_congr_lt n net (fun i' j' m => r i' j' (List.mem_cons_of_mem _ m)) _ _ (fun x hx => ?_) k hk
+    rw [comp_eq, comp_eq, h i rij.1, h j rij.2, h x hx]
+
+theorem all_mem (p : List Nat → Bool) : (L : List (List Nat)) → allB p L = true → ∀ x, x ∈ L → p x = true
+  | [], _, x, m => by cases m
+  | y :: L, h, x, m => by
+    rw [allB] at h
+    cases List.mem_cons.mp m with
+    | inl e => rw [e]; exact (and_tt h).1
+    | inr k => exact all_mem p L (and_tt h).2 x k
+
+/-- **The finite check is sound.** -/
+theorem sorts01_sound (n : Nat) (net : List (Nat × Nat)) (r : InRange n net) (h : sorts01 n net = true) (a : Input) :
+    Sorted n (run net a) unfolding sorts01 := by
+  refine zero_one n net (fun b hb k hk => ?_) a
+  have m := bits_mem b hb n 0
+  have s := all_mem _ (allBits n) h _ m
+  have ok := sortedB_ok n _ n s k (by omega) hk
+  have agree : ∀ x, x < n → at (bitsFrom b 0 n) x = b x := fun x hx => by
+    rw [at_bits b n 0 x hx, Nat.zero_add]
+  rw [run_congr_lt n net r _ _ agree k (by omega), run_congr_lt n net r _ _ agree (k + 1) hk] at ok
+  exact ok
+
+end SortNet
+end Leecs

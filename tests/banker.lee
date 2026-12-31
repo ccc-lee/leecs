@@ -1,0 +1,42 @@
+-- Banker's algorithm on the textbook state (5 processes, resources A B C).
+import Leecs.OS.Banker
+
+open Leecs Leecs.Banker
+
+def vec (l : List Nat) : Vec := fun i => l.getD i 0
+
+def allocL : List (List Nat) := [[0,1,0], [2,0,0], [3,0,2], [2,1,1], [0,0,2]]
+def maxL : List (List Nat) := [[7,5,3], [3,2,2], [9,0,2], [2,2,2], [4,3,3]]
+
+def sub (a b : List Nat) : List Nat := (List.range 3).map (fun i => a.getD i 0 - b.getD i 0)
+def plus (a b : List Nat) : List Nat := (List.range 3).map (fun i => a.getD i 0 + b.getD i 0)
+
+def needOf (al : List (List Nat)) (p : Nat) : Vec := vec (sub (maxL.getD p []) (al.getD p []))
+def allocOf (al : List (List Nat)) (p : Nat) : Vec := vec (al.getD p [])
+
+def check (al : List (List Nat)) (avail : List Nat) : Option (List Nat) :=
+  banker 3 (needOf al) (allocOf al) (vec avail) [0, 1, 2, 3, 4]
+
+def showO (o : Option (List Nat)) : String :=
+  match o with
+  | some l => s!"safe, order {l.map (fun p => s!"P{p}")}"
+  | none => "unsafe"
+
+/-- Grant `req` to process `p`: move it from available to allocated. -/
+def grant (al : List (List Nat)) (p : Nat) (req : List Nat) : List (List Nat) :=
+  (List.range 5).map (fun q => if q == p then plus (al.getD q []) req else al.getD q [])
+
+def al1 : List (List Nat) := grant allocL 1 [1, 0, 2]
+def al2 : List (List Nat) := grant al1 0 [0, 2, 0]
+
+def lines : List String :=
+  [s!"available (3,3,2): {showO (check allocL [3, 3, 2])}",
+   s!"after granting P1 (1,0,2): {showO (check al1 [2, 3, 0])}",
+   s!"then granting P0 (0,2,0): {showO (check al2 [2, 1, 0])}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: available (3,3,2): safe, order [P1, P3, P0, P2, P4]
+-- expect: after granting P1 (1,0,2): safe, order [P1, P3, P0, P2, P4]
+-- expect: then granting P0 (0,2,0): unsafe

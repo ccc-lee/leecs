@@ -1,0 +1,326 @@
+/-! # Banker's algorithm (deadlock avoidance)
+
+`k` resource types; a vector is a function `Nat → Nat`. Each process `p` holds
+`alloc p` and may still request `need p`. A state is safe when the processes
+can finish one after another: each one's remaining need fits in what is free,
+and when it finishes it returns its allocation.
+- `Safe`: a safe order; `safe_mono`: more free resources never hurt;
+- `safe_rm`: finishing any process whose need fits keeps the rest safe
+  (the exchange argument behind the greedy check);
+- **`banker_sound`**: if the greedy check returns an order, it is safe and
+  lists exactly the processes;
+- **`banker_complete`**: if any safe order exists, the greedy check finds one,
+  so a `none` answer means the state is unsafe (`banker_none`). -/
+import Std.Arith
+import Std.List
+
+namespace Leecs
+namespace Banker
+
+abbrev Vec := Nat → Nat
+
+abbrev add (v w : Vec) : Vec := fun i => v i + w i
+
+/-- `v ≤ w` on the first `k` resource types. -/
+abbrev Le (k : Nat) (v w : Vec) : Prop := ∀ i, i < k → v i ≤ w i
+
+def allLe (v w : Vec) : Nat → Bool
+  | 0 => true
+  | k + 1 => decide (v k ≤ w k) && allLe v w k
+
+theorem allLe_zero (v w : Vec) : allLe v w 0 = true := by rw [allLe]
+theorem allLe_succ (v w : Vec) (k : Nat) : allLe v w (k + 1) = (decide (v k ≤ w k) && allLe v w k) := by rw [allLe]
+
+theorem dec_true {p : Prop} [d : Decidable p] (h : p) : decide p = true := by
+  cases d with
+  | isTrue _ => rfl
+  | isFalse n => exact (n h).elim
+
+theorem allLe_iff (v w : Vec) : (k : Nat) → (allLe v w k = true ↔ Le k v w)
+  | 0 => by rw [allLe_zero]; exact ⟨fun _ i hi => by omega, fun _ => rfl⟩
+  | k + 1 => by
+    rw [allLe_succ]
+    have ih := allLe_iff v w k
+    constructor
+    · intro h i hi
+      cases hd : decide (v k ≤ w k) with
+      | false => rw [hd] at h; exact (Bool.false_ne_true h).elim
+      | true =>
+        rw [hd] at h
+        have h' : allLe v w k = true := h
+        by_cases e : i = k
+        · rw [e]; exact of_decide_eq_true hd
+        · exact ih.mp h' i (by omega)
+    · intro h
+      rw [dec_true (h k (by omega))]
+      exact ih.mpr (fun i hi => h i (by omega))
+
+/-! ## Removing an element -/
+
+def rm (v : Nat) : List Nat → List Nat
+  | [] => []
+  | x :: l => if x = v then l else x :: rm v l
+
+theorem rm_nil (v : Nat) : rm v [] = [] := by rw [rm]
+theorem rm_eq (v : Nat) (l : List Nat) : rm v (v :: l) = l := by rw [rm, if_pos rfl]
+theorem rm_ne (v x : Nat) (l : List Nat) (h : ¬ x = v) : rm v (x :: l) = x :: rm v l := by rw [rm, if_neg h]
+
+theorem rm_sub (v u : Nat) : (l : List Nat) → u ∈ rm v l → u ∈ l
+  | [], m => by rw [rm_nil] at m; cases m
+  | x :: l, m => by
+    by_cases e : x = v
+    · rw [e, rm_eq] at m; rw [e]; exact List.mem_cons_of_mem v m
+    · rw [rm_ne v x l e] at m
+      cases List.mem_cons.mp m with
+      | inl k => rw [k]; exact List.mem_cons_self x l
+      | inr k => exact List.mem_cons_of_mem x (rm_sub v u l k)
+
+theorem rm_keep (v u : Nat) (h : u ≠ v) : (l : List Nat) → u ∈ l → u ∈ rm v l
+  | [], m => by cases m
+  | x :: l, m => by
+    by_cases e : x = v
+    · rw [e, rm_eq]
+      cases List.mem_cons.mp m with
+      | inl k => rw [k] at h; exact (h e).elim
+      | inr k => exact k
+    · rw [rm_ne v x l e]
+      cases List.mem_cons.mp m with
+      | inl k => rw [k]; exact List.mem_cons_self x _
+      | inr k => exact List.mem_cons_of_mem x (rm_keep v u h l k)
+
+theorem rm_length (v : Nat) : (l : List Nat) → v ∈ l → (rm v l).length + 1 = l.length
+  | [], m => by cases m
+  | x :: l, m => by
+    by_cases e : x = v
+    · rw [e, rm_eq, List.length_cons]
+    · rw [rm_ne v x l e, List.length_cons, List.length_cons]
+      cases List.mem_cons.mp m with
+      | inl k => exact (e k.symm).elim
+      | inr k => have := rm_length v l k; omega
+
+def Nodup : List Nat → Prop
+  | [] => True
+  | x :: l => ¬ x ∈ l ∧ Nodup l
+
+theorem nodup_cons (x : Nat) (l : List Nat) (h : Nodup (x :: l)) : ¬ x ∈ l ∧ Nodup l := by
+  rw [Nodup] at h; exact h
+
+theorem nodup_cons' (x : Nat) (l : List Nat) (h1 : ¬ x ∈ l) (h2 : Nodup l) : Nodup (x :: l) := by
+  rw [Nodup]; exact ⟨h1, h2⟩
+
+theorem rm_gone (v : Nat) : (l : List Nat) → Nodup l → ¬ v ∈ rm v l
+  | [], _, m => by rw [rm_nil] at m; cases m
+  | x :: l, d, m => by
+    have dk := nodup_cons x l d
+    by_cases e : x = v
+    · rw [e, rm_eq] at m; rw [e] at dk; exact dk.1 m
+    · rw [rm_ne v x l e] at m
+      cases List.mem_cons.mp m with
+      | inl k => exact e k.symm
+      | inr k => exact rm_gone v l dk.2 k
+
+theorem rm_nodup (v : Nat) : (l : List Nat) → Nodup l → Nodup (rm v l)
+  | [], _ => by rw [rm_nil, Nodup]; trivial
+  | x :: l, d => by
+    have dk := nodup_cons x l d
+    by_cases e : x = v
+    · rw [e, rm_eq]; exact dk.2
+    · rw [rm_ne v x l e]
+      exact nodup_cons' x _ (fun m => dk.1 (rm_sub v x l m)) (rm_nodup v l dk.2)
+
+/-- Membership after removal from a list without repeats. -/
+theorem mem_rm_iff (v u : Nat) (l : List Nat) (d : Nodup l) : u ∈ rm v l ↔ u ≠ v ∧ u ∈ l :=
+  ⟨fun m => ⟨fun e => by rw [e] at m; exact rm_gone v l d m, rm_sub v u l m⟩,
+   fun h => rm_keep v u h.1 l h.2⟩
+
+/-! ## Safe orders -/
+
+/-- Processes `ps` can finish in this order starting with `w` free. -/
+inductive Safe (k : Nat) (need alloc : Nat → Vec) : Vec → List Nat → Prop where
+  | nil (w : Vec) : Safe k need alloc w []
+  | cons {w : Vec} {p : Nat} {ps : List Nat} :
+      Le k (need p) w → Safe k need alloc (add w (alloc p)) ps → Safe k need alloc w (p :: ps)
+
+variable (k : Nat) (need alloc : Nat → Vec)
+
+theorem safe_mono : (ps : List Nat) → (w w' : Vec) → Le k w w' → Safe k need alloc w ps → Safe k need alloc w' ps
+  | [], _, w', _, _ => Safe.nil w'
+  | p :: ps, w, w', hl, s => by
+    cases s with
+    | cons hn s' =>
+      refine Safe.cons (fun i hi => Nat.le_trans (hn i hi) (hl i hi)) ?_
+      exact safe_mono k need alloc ps _ _ (fun i hi => by show w i + alloc p i ≤ w' i + alloc p i; have := hl i hi; omega) s'
+
+/-- **Exchange**: finishing an eligible process first keeps the rest safe. -/
+theorem safe_rm : (ps : List Nat) → (w : Vec) → (p : Nat) → Safe k need alloc w ps → p ∈ ps → Le k (need p) w →
+    Safe k need alloc (add w (alloc p)) (rm p ps)
+  | [], _, _, _, m, _ => by cases m
+  | q :: ps, w, p, s, m, hp => by
+    cases s with
+    | cons hq s' =>
+      by_cases e : q = p
+      · rw [e, rm_eq]; rw [e] at s'; exact s'
+      · rw [rm_ne p q ps e]
+        have mp : p ∈ ps := by
+          cases List.mem_cons.mp m with
+          | inl k2 => exact (e k2.symm).elim
+          | inr k2 => exact k2
+        refine Safe.cons (fun i hi => by show need q i ≤ w i + alloc p i; have := hq i hi; omega) ?_
+        have ih := safe_rm k need alloc ps (add w (alloc q)) p s' mp
+          (fun i hi => by show need p i ≤ w i + alloc q i; have := hp i hi; omega)
+        exact safe_mono k need alloc (rm p ps) _ _
+          (fun i hi => by show w i + alloc q i + alloc p i ≤ w i + alloc p i + alloc q i; omega) ih
+
+/-! ## The greedy check -/
+
+/-- The first process of `R` whose need fits in `w`. -/
+def pick (w : Vec) : List Nat → Option Nat
+  | [] => none
+  | p :: R => if allLe (need p) w k = true then some p else pick w R
+
+theorem pick_some (w : Vec) : (R : List Nat) → (p : Nat) → pick k need w R = some p → p ∈ R ∧ Le k (need p) w
+  | [], p, h => by rw [pick] at h; cases h
+  | q :: R, p, h => by
+    rw [pick] at h
+    by_cases c : allLe (need q) w k = true
+    · rw [if_pos c] at h
+      cases h
+      exact ⟨List.mem_cons_self _ _, (allLe_iff _ _ k).mp c⟩
+    · rw [if_neg c] at h
+      have r := pick_some w R p h
+      exact ⟨List.mem_cons_of_mem q r.1, r.2⟩
+
+theorem pick_none (w : Vec) : (R : List Nat) → pick k need w R = none → ∀ p, p ∈ R → ¬ Le k (need p) w
+  | [], _, p, m => by cases m
+  | q :: R, h, p, m => by
+    rw [pick] at h
+    by_cases c : allLe (need q) w k = true
+    · rw [if_pos c] at h; cases h
+    · rw [if_neg c] at h
+      cases List.mem_cons.mp m with
+      | inl e => rw [e]; exact fun l => c ((allLe_iff _ _ k).mpr l)
+      | inr k2 => exact pick_none w R h p k2
+
+def consO (p : Nat) : Option (List Nat) → Option (List Nat)
+  | some l => some (p :: l)
+  | none => none
+
+def done : List Nat → Option (List Nat)
+  | [] => some []
+  | _ :: _ => none
+
+theorem done_some : (R ord : List Nat) → done R = some ord → R = [] ∧ ord = []
+  | [], ord, h => by rw [done] at h; cases h; exact ⟨rfl, rfl⟩
+  | _ :: _, _, h => by rw [done] at h; cases h
+
+def bankerAux (w : Vec) (R : List Nat) : Nat → Option (List Nat)
+  | 0 => done R
+  | n + 1 =>
+    match pick k need w R with
+    | none => done R
+    | some p => consO p (bankerAux (add w (alloc p)) (rm p R) n)
+
+theorem aux_zero (w : Vec) (R : List Nat) : bankerAux k need alloc w R 0 = done R unfolding bankerAux := rfl
+theorem aux_none (w : Vec) (R : List Nat) (n : Nat) (h : pick k need w R = none) :
+    bankerAux k need alloc w R (n + 1) = done R unfolding bankerAux := by
+  show (match pick k need w R with
+    | none => done R
+    | some p => consO p (bankerAux k need alloc (add w (alloc p)) (rm p R) n)) = done R
+  rw [h]
+theorem aux_some (w : Vec) (R : List Nat) (n p : Nat) (h : pick k need w R = some p) :
+    bankerAux k need alloc w R (n + 1) = consO p (bankerAux k need alloc (add w (alloc p)) (rm p R) n)
+    unfolding bankerAux := by
+  show (match pick k need w R with
+    | none => done R
+    | some p => consO p (bankerAux k need alloc (add w (alloc p)) (rm p R) n)) = _
+  rw [h]
+
+theorem consO_some (p : Nat) (o : Option (List Nat)) (l : List Nat) (h : consO p o = some l) :
+    ∃ l', o = some l' ∧ l = p :: l' := by
+  cases o with
+  | none => rw [consO] at h; cases h
+  | some l' => rw [consO] at h; cases h; exact ⟨l', rfl, rfl⟩
+
+def banker (w : Vec) (R : List Nat) : Option (List Nat) := bankerAux k need alloc w R R.length
+
+abbrev Exact (ord R : List Nat) : Prop := ∀ q, q ∈ ord ↔ q ∈ R
+
+theorem done_ok (w : Vec) (R ord : List Nat) (h : done R = some ord) : Safe k need alloc w ord ∧ Exact ord R := by
+  have e := done_some R ord h
+  rw [e.1, e.2]
+  exact ⟨Safe.nil w, fun q => Iff.rfl⟩
+
+theorem aux_sound : (n : Nat) → (w : Vec) → (R ord : List Nat) → Nodup R → bankerAux k need alloc w R n = some ord →
+    Safe k need alloc w ord ∧ Exact ord R
+  | 0, w, R, ord, _, h => by rw [aux_zero] at h; exact done_ok k need alloc w R ord h
+  | n + 1, w, R, ord, d, h => by
+    cases hp : pick k need w R with
+    | none => rw [aux_none k need alloc w R n hp] at h; exact done_ok k need alloc w R ord h
+    | some p =>
+      rw [aux_some k need alloc w R n p hp] at h
+      obtain ⟨l', h1, h2⟩ := consO_some p _ ord h
+      have pk := pick_some k need w R p hp
+      have ih := aux_sound n _ (rm p R) l' (rm_nodup p R d) h1
+      rw [h2]
+      refine ⟨Safe.cons pk.2 ih.1, fun q => ⟨fun m => ?_, fun m => ?_⟩⟩
+      · cases List.mem_cons.mp m with
+        | inl e => rw [e]; exact pk.1
+        | inr k2 => exact rm_sub p q R ((ih.2 q).mp k2)
+      · by_cases e : q = p
+        · rw [e]; exact List.mem_cons_self p l'
+        · exact List.mem_cons_of_mem p ((ih.2 q).mpr (rm_keep p q e R m))
+
+/-- **Soundness**: a returned order is safe and lists exactly the processes. -/
+theorem banker_sound (w : Vec) (R ord : List Nat) (d : Nodup R) (h : banker k need alloc w R = some ord) :
+    Safe k need alloc w ord ∧ Exact ord R unfolding banker :=
+  aux_sound k need alloc R.length w R ord d h
+
+theorem aux_complete : (n : Nat) → (w : Vec) → (R ord : List Nat) → R.length = n → Nodup R → Nodup ord →
+    Safe k need alloc w ord → Exact ord R → ∃ l, bankerAux k need alloc w R n = some l
+  | 0, w, R, ord, hl, _, _, _, _ => by
+    cases R with
+    | nil => rw [aux_zero, done]; exact ⟨[], rfl⟩
+    | cons x R => rw [List.length_cons] at hl; omega
+  | n + 1, w, R, ord, hl, dR, dO, s, ex => by
+    cases R with
+    | nil => rw [List.length_nil] at hl; omega
+    | cons x R' =>
+      cases hp : pick k need w (x :: R') with
+      | none =>
+        -- the first process of the safe order is eligible: contradiction
+        cases ord with
+        | nil => have := (ex x).mpr (List.mem_cons_self x R'); cases this
+        | cons h ord' =>
+          cases s with
+          | cons hn _ =>
+            exact (pick_none k need w _ hp h ((ex h).mp (List.mem_cons_self h ord')) hn).elim
+      | some p =>
+        rw [aux_some k need alloc w _ n p hp]
+        have pk := pick_some k need w _ p hp
+        have mo : p ∈ ord := (ex p).mpr pk.1
+        have s' := safe_rm k need alloc ord w p s mo pk.2
+        have ex' : Exact (rm p ord) (rm p (x :: R')) := fun q =>
+          (mem_rm_iff p q ord dO).trans (Iff.trans ⟨fun h => ⟨h.1, (ex q).mp h.2⟩, fun h => ⟨h.1, (ex q).mpr h.2⟩⟩
+            (mem_rm_iff p q _ dR).symm)
+        have hl' : (rm p (x :: R')).length = n := by
+          have := rm_length p _ pk.1
+          omega
+        obtain ⟨l, hl2⟩ := aux_complete n _ _ _ hl' (rm_nodup p _ dR) (rm_nodup p _ dO) s' ex'
+        rw [hl2, consO]
+        exact ⟨p :: l, rfl⟩
+
+/-- **Completeness**: if some safe order of the processes exists, the check finds one. -/
+theorem banker_complete (w : Vec) (R ord : List Nat) (dR : Nodup R) (dO : Nodup ord)
+    (s : Safe k need alloc w ord) (ex : Exact ord R) : ∃ l, banker k need alloc w R = some l unfolding banker :=
+  aux_complete k need alloc R.length w R ord rfl dR dO s ex
+
+/-- A `none` answer means no safe order exists: the state is unsafe. -/
+theorem banker_none (w : Vec) (R : List Nat) (dR : Nodup R) (h : banker k need alloc w R = none) :
+    ∀ ord, Nodup ord → Exact ord R → ¬ Safe k need alloc w ord := by
+  intro ord dO ex s
+  obtain ⟨l, hl⟩ := banker_complete k need alloc w R ord dR dO s ex
+  rw [h] at hl
+  cases hl
+
+end Banker
+end Leecs

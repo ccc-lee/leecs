@@ -85,6 +85,7 @@ lee test         # run tests/
 | `Leecs.Database.Serial` | conflict serializability | a topological order of the precedence graph gives a conflict-equivalent serial schedule |
 | `Leecs.Algo.Interval` | interval scheduling | earliest finish first is optimal (greedy stays ahead) |
 | `Leecs.Algo.Coloring` | greedy coloring | proper and at most Δ+1 colors (register allocation) |
+| `Leecs.OS.Banker` | Banker's algorithm | the greedy safety check is sound and complete (deadlock avoidance) |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

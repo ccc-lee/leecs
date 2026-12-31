@@ -1,0 +1,267 @@
+/-! # Euler's theorem
+
+`units n` lists the residues `x < n` with `gcd x n = 1`; `phi n` is how many
+there are (Euler's totient).
+- `cancel`: a factor coprime to `n` cancels modulo `n`;
+- `coprime_mulmod`: `a·x mod n` is a unit when `a` and `x` are;
+- `perm_of_sub`: a duplicate-free list inside another duplicate-free list of
+  the same length is a permutation of it;
+- so multiplying by a unit `a` permutes the units (`mulMap_perm`), and comparing
+  the products of both lists gives **`euler`**: `a ^ φ(n) ≡ 1 (mod n)` whenever
+  `gcd a n = 1` (Euler 1763). Fermat's little theorem (`Algo.Fermat`) is the
+  case of a prime `n`, where `φ(n) = n - 1`. -/
+import Std.Arith
+import Std.Nat
+import Std.Gcd
+import Std.Ring
+import Std.Perm
+import Leecs.Algo.NumTheory
+
+namespace Leecs
+namespace Euler
+
+open Leecs.NumTheory (mul_mod mul_mod_right mod_mod)
+open List (Perm Nodup nodup_nil nodup_cons)
+
+theorem dvd_one {d : Nat} (h : Nat.dvd d 1) : d = 1 unfolding Nat.dvd := by
+  have := Nat.le_of_dvd (by omega) h
+  cases d with
+  | zero => obtain ⟨c, e⟩ := h; rw [Nat.zero_mul] at e; omega
+  | succ d' => omega
+
+theorem dvd_of_mod_zero (n x : Nat) (h : x % n = 0) : Nat.dvd n x unfolding Nat.dvd := by
+  have d := Nat.div_add_mod x n
+  exact ⟨x / n, by omega⟩
+
+/-- Divisors of `n` are coprime to everything coprime to `n`. -/
+theorem gcd_one_of (d a n : Nat) (hdn : Nat.dvd d n) (h : Nat.gcd a n = 1) : Nat.gcd a d = 1 := by
+  have g1 := Nat.gcd_dvd_left a d
+  have g2 := Nat.dvd_trans (Nat.gcd_dvd_right a d) hdn
+  have := Nat.dvd_gcd a n g1 g2
+  rw [h] at this
+  exact dvd_one this
+
+/-- `a·x mod n` is coprime to `n`. -/
+theorem coprime_mulmod (a x n : Nat) (ha : Nat.gcd a n = 1) (hx : Nat.gcd x n = 1) : Nat.gcd (a * x % n) n = 1 := by
+  have d1 := Nat.gcd_dvd_left (a * x % n) n
+  have d2 := Nat.gcd_dvd_right (a * x % n) n
+  have e := Nat.div_add_mod (a * x) n
+  have dax : Nat.dvd (Nat.gcd (a * x % n) n) (a * x) := by
+    have := Nat.dvd_add (Nat.dvd_mul_of_dvd d2 (a * x / n)) d1
+    rw [e] at this; exact this
+  have ga := gcd_one_of _ a n d2 ha
+  have dx := Nat.dvd_of_dvd_mul_coprime ga dax
+  have := Nat.dvd_gcd x n dx d2
+  rw [hx] at this
+  exact dvd_one this
+
+/-- One direction of cancellation, for residues `x ≤ y`. -/
+theorem cancel_le (c n x y : Nat) (hn : 1 ≤ n) (hc : Nat.gcd c n = 1) (hx : x < n) (hy : y < n) (hxy : x ≤ y)
+    (h : c * x % n = c * y % n) : x = y unfolding Nat.dvd := by
+  have e1 := Nat.div_add_mod (c * x) n
+  have e2 := Nat.div_add_mod (c * y) n
+  have mono := Nat.mul_le_mul_left c hxy
+  have q : c * (y - x) = n * (c * y / n - c * x / n) := by
+    rw [Nat.mul_sub, Nat.mul_sub]
+    omega
+  have dv : Nat.dvd n (c * (y - x)) := ⟨_, q⟩
+  have d := Nat.dvd_of_dvd_mul_coprime hc dv
+  by_cases z : y - x = 0
+  · omega
+  · have := Nat.le_of_dvd (by omega) d
+    omega
+
+/-- **A factor coprime to `n` cancels.** -/
+theorem cancel (c n X Y : Nat) (hn : 1 ≤ n) (hc : Nat.gcd c n = 1) (h : c * X % n = c * Y % n) : X % n = Y % n := by
+  have h' : c * (X % n) % n = c * (Y % n) % n := by rw [mul_mod_right _ _ _ hn, mul_mod_right _ _ _ hn]; exact h
+  have lx := Nat.mod_lt X n hn
+  have ly := Nat.mod_lt Y n hn
+  by_cases c1 : X % n ≤ Y % n
+  · exact cancel_le c n _ _ hn hc lx ly c1 h'
+  · exact (cancel_le c n _ _ hn hc ly lx (by omega) h'.symm).symm
+
+/-! ## Units -/
+
+def units (n : Nat) : Nat → List Nat
+  | 0 => []
+  | k + 1 => if Nat.gcd k n = 1 then k :: units n k else units n k
+
+def phi (n : Nat) : Nat := (units n n).length
+
+theorem mem_units (n x : Nat) : (k : Nat) → (x ∈ units n k ↔ x < k ∧ Nat.gcd x n = 1)
+  | 0 => by rw [units]; exact ⟨fun m => by cases m, fun h => by omega⟩
+  | k + 1 => by
+    rw [units]
+    have ih := mem_units n x k
+    by_cases g : Nat.gcd k n = 1
+    · rw [if_pos g]
+      constructor
+      · intro m
+        cases List.mem_cons.mp m with
+        | inl e => rw [e]; exact ⟨by omega, g⟩
+        | inr e => have := ih.mp e; exact ⟨by omega, this.2⟩
+      · intro ⟨h1, h2⟩
+        by_cases e : x = k
+        · rw [e]; exact List.mem_cons_self k _
+        · exact List.mem_cons_of_mem k (ih.mpr ⟨by omega, h2⟩)
+    · rw [if_neg g]
+      constructor
+      · intro m; have := ih.mp m; exact ⟨by omega, this.2⟩
+      · intro ⟨h1, h2⟩
+        by_cases e : x = k
+        · rw [e] at h2; exact (g h2).elim
+        · exact ih.mpr ⟨by omega, h2⟩
+
+theorem nodup_units (n : Nat) : (k : Nat) → Nodup (units n k)
+  | 0 => by rw [units]; exact nodup_nil
+  | k + 1 => by
+    rw [units]
+    by_cases g : Nat.gcd k n = 1
+    · rw [if_pos g]
+      exact nodup_cons.mpr ⟨fun m => by have := ((mem_units n k k).mp m).1; omega, nodup_units n k⟩
+    · rw [if_neg g]; exact nodup_units n k
+
+/-! ## Permutations from injections -/
+
+theorem mem_split {x : Nat} : (l : List Nat) → x ∈ l → ∃ A B, l = A ++ x :: B
+  | [], m => by cases m
+  | y :: l, m => by
+    cases List.mem_cons.mp m with
+    | inl e => rw [e]; exact ⟨[], l, by rw [List.nil_append]⟩
+    | inr k =>
+      obtain ⟨A, B, h⟩ := mem_split l k
+      exact ⟨y :: A, B, by rw [h, List.cons_append]⟩
+
+theorem nodup_mid (x : Nat) (B : List Nat) : (A : List Nat) → Nodup (A ++ x :: B) → Nodup (A ++ B) ∧ ¬ x ∈ A ++ B
+  | [], h => by
+    rw [List.nil_append] at h ⊢
+    exact ⟨(nodup_cons.mp h).2, (nodup_cons.mp h).1⟩
+  | a :: A, h => by
+    rw [List.cons_append] at h ⊢
+    obtain ⟨h1, h2⟩ := nodup_cons.mp h
+    obtain ⟨ih1, ih2⟩ := nodup_mid x B A h2
+    refine ⟨nodup_cons.mpr ⟨fun m => h1 ?_, ih1⟩, fun m => ?_⟩
+    · cases List.mem_append.mp m with
+      | inl k => exact List.mem_append.mpr (Or.inl k)
+      | inr k => exact List.mem_append.mpr (Or.inr (List.mem_cons_of_mem x k))
+    · cases List.mem_cons.mp m with
+      | inl e => rw [← e] at h1; exact h1 (List.mem_append.mpr (Or.inr (List.mem_cons_self x B)))
+      | inr k => exact ih2 k
+
+theorem len_mid (x : Nat) (A B : List Nat) : (A ++ x :: B).length = (A ++ B).length + 1 := by
+  rw [List.length_append, List.length_append, List.length_cons]; omega
+
+theorem mem_mid {x y : Nat} {A B : List Nat} (m : y ∈ A ++ x :: B) (ne : ¬ y = x) : y ∈ A ++ B := by
+  cases List.mem_append.mp m with
+  | inl k => exact List.mem_append.mpr (Or.inl k)
+  | inr k =>
+    cases List.mem_cons.mp k with
+    | inl e => exact (ne e).elim
+    | inr e => exact List.mem_append.mpr (Or.inr e)
+
+theorem perm_of_sub : (l1 : List Nat) → ∀ (l2 : List Nat), Nodup l1 → Nodup l2 → (∀ x, x ∈ l1 → x ∈ l2) →
+    l1.length = l2.length → Perm l1 l2
+  | [], l2, _, _, _, hl => by
+    rw [List.length_nil] at hl
+    cases l2 with
+    | nil => exact Perm.refl _
+    | cons y l => rw [List.length_cons] at hl; omega
+  | x :: l1, l2, d1, d2, sub, hl => by
+    obtain ⟨A, B, e⟩ := mem_split l2 (sub x (List.mem_cons_self x l1))
+    rw [e] at d2 sub hl
+    obtain ⟨dx, dl⟩ := nodup_cons.mp d1
+    obtain ⟨dAB, _⟩ := nodup_mid x B A d2
+    rw [List.length_cons, len_mid] at hl
+    have ih := perm_of_sub l1 (A ++ B) dl dAB
+      (fun y m => mem_mid (sub y (List.mem_cons_of_mem x m)) (fun ey => dx (by rw [← ey]; exact m))) (by omega)
+    rw [e]
+    exact Perm.trans (Perm.cons x ih) (Perm.middle x A B)
+
+/-! ## Products -/
+
+def prodL : List Nat → Nat
+  | [] => 1
+  | x :: l => x * prodL l
+
+theorem prodL_nil : prodL [] = 1 := by rw [prodL]
+theorem prodL_cons (x : Nat) (l : List Nat) : prodL (x :: l) = x * prodL l := by rw [prodL]
+
+theorem prod_perm {l1 l2 : List Nat} (h : Perm l1 l2) : prodL l1 = prodL l2 := by
+  induction h with
+  | nil => rfl
+  | cons x _ ih => rw [prodL_cons, prodL_cons, ih]
+  | swap x y l => rw [prodL_cons, prodL_cons, prodL_cons, prodL_cons]; ring
+  | trans _ _ ih1 ih2 => rw [ih1, ih2]
+
+def mulMap (a n : Nat) : List Nat → List Nat
+  | [] => []
+  | x :: l => (a * x % n) :: mulMap a n l
+
+theorem mulMap_nil (a n : Nat) : mulMap a n [] = [] := by rw [mulMap]
+theorem mulMap_cons (a n x : Nat) (l : List Nat) : mulMap a n (x :: l) = (a * x % n) :: mulMap a n l := by rw [mulMap]
+
+theorem len_mulMap (a n : Nat) : (l : List Nat) → (mulMap a n l).length = l.length
+  | [] => by rw [mulMap_nil]
+  | x :: l => by rw [mulMap_cons, List.length_cons, List.length_cons, len_mulMap a n l]
+
+theorem mem_mulMap (a n z : Nat) : (l : List Nat) → z ∈ mulMap a n l → ∃ y, y ∈ l ∧ z = a * y % n
+  | [], m => by rw [mulMap_nil] at m; cases m
+  | x :: l, m => by
+    rw [mulMap_cons] at m
+    cases List.mem_cons.mp m with
+    | inl e => exact ⟨x, List.mem_cons_self x l, e⟩
+    | inr k => obtain ⟨y, my, ey⟩ := mem_mulMap a n z l k; exact ⟨y, List.mem_cons_of_mem x my, ey⟩
+
+theorem nodup_mulMap (a n : Nat) (hn : 1 ≤ n) (ha : Nat.gcd a n = 1) : (l : List Nat) → Nodup l → (∀ x, x ∈ l → x < n) →
+    Nodup (mulMap a n l)
+  | [], _, _ => by rw [mulMap_nil]; exact nodup_nil
+  | x :: l, d, hl => by
+    rw [mulMap_cons]
+    obtain ⟨dx, dl⟩ := nodup_cons.mp d
+    refine nodup_cons.mpr ⟨fun m => ?_, nodup_mulMap a n hn ha l dl (fun y my => hl y (List.mem_cons_of_mem x my))⟩
+    obtain ⟨y, my, ey⟩ := mem_mulMap a n _ l m
+    have c := cancel a n x y hn ha ey
+    rw [Nat.mod_eq_of_lt x n (hl x (List.mem_cons_self x l)),
+      Nat.mod_eq_of_lt y n (hl y (List.mem_cons_of_mem x my))] at c
+    rw [c] at dx; exact dx my
+
+/-- Multiplying by a unit permutes the units. -/
+theorem mulMap_perm (a n : Nat) (hn : 1 ≤ n) (ha : Nat.gcd a n = 1) : Perm (mulMap a n (units n n)) (units n n) := by
+  refine perm_of_sub _ _ (nodup_mulMap a n hn ha _ (nodup_units n n) (fun x m => ((mem_units n x n).mp m).1))
+    (nodup_units n n) (fun z m => ?_) (len_mulMap a n _)
+  obtain ⟨y, my, ey⟩ := mem_mulMap a n z _ m
+  rw [ey]
+  exact (mem_units n _ n).mpr ⟨Nat.mod_lt _ n hn, coprime_mulmod a y n ha ((mem_units n y n).mp my).2⟩
+
+theorem prod_mulMap (a n : Nat) (hn : 1 ≤ n) : (l : List Nat) → prodL (mulMap a n l) % n = a ^ l.length * prodL l % n
+  | [] => by rw [mulMap_nil, prodL_nil, List.length_nil, Nat.pow_zero_eq, Nat.one_mul]
+  | x :: l => by
+    rw [mulMap_cons, prodL_cons, prodL_cons, List.length_cons]
+    have ih := prod_mulMap a n hn l
+    have h1 : a * x % n * prodL (mulMap a n l) % n = (a * x % n % n) * (prodL (mulMap a n l) % n) % n :=
+      mul_mod _ _ _ hn
+    rw [mod_mod _ _ hn, ih] at h1
+    have h2 : a * x * (a ^ l.length * prodL l) % n = (a * x % n) * (a ^ l.length * prodL l % n) % n :=
+      mul_mod _ _ _ hn
+    rw [h1, ← h2, Nat.pow_succ_eq]
+    rw [show a * x * (a ^ l.length * prodL l) = a ^ l.length * a * (x * prodL l) by ring]
+
+theorem cancel_prod (n : Nat) (hn : 1 ≤ n) : (l : List Nat) → (∀ u, u ∈ l → Nat.gcd u n = 1) → ∀ X Y,
+    prodL l * X % n = prodL l * Y % n → X % n = Y % n
+  | [], _, X, Y, h => by rw [prodL_nil, Nat.one_mul, Nat.one_mul] at h; exact h
+  | u :: l, hu, X, Y, h => by
+    rw [prodL_cons, Nat.mul_assoc, Nat.mul_assoc] at h
+    have h1 := cancel u n _ _ hn (hu u (List.mem_cons_self u l)) h
+    exact cancel_prod n hn l (fun v m => hu v (List.mem_cons_of_mem u m)) X Y h1
+
+/-- **Euler's theorem.** -/
+theorem euler (a n : Nat) (hn : 1 ≤ n) (ha : Nat.gcd a n = 1) : a ^ phi n % n = 1 % n unfolding phi := by
+  have p := prod_perm (mulMap_perm a n hn ha)
+  have m := prod_mulMap a n hn (units n n)
+  rw [p] at m
+  have h : prodL (units n n) * (a ^ (units n n).length) % n = prodL (units n n) * 1 % n := by
+    rw [Nat.mul_one, Nat.mul_comm]; exact m.symm
+  exact cancel_prod n hn (units n n) (fun u mu => ((mem_units n u n).mp mu).2) _ _ h
+
+end Euler
+end Leecs

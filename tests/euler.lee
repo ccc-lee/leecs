@@ -1,0 +1,19 @@
+-- Euler's theorem checked for every n ≤ 60 and every unit a < n; φ for a few n.
+import Leecs.Algo.Euler
+import Leecs.Algo.NumTheory
+
+open Leecs Leecs.Euler
+
+def lines : List String :=
+  [s!"φ(1..20) = {(List.range 20).map (fun k => phi (k + 1))}",
+   s!"units mod 12: {(units 12 12).reverse}, φ = {phi 12}",
+   s!"a^φ(n) ≡ 1 (mod n) for all 2 ≤ n ≤ 60 and units a < n: {(List.range 59).all (fun k => let n := k + 2; (units n n).all (fun a => NumTheory.powMod a (phi n) n == 1))}",
+   s!"fails for a non-unit: 2^φ(12) mod 12 = {NumTheory.powMod 2 (phi 12) 12}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: φ(1..20) = [1, 1, 2, 2, 4, 2, 6, 4, 6, 4, 10, 4, 12, 6, 8, 8, 16, 6, 18, 8]
+-- expect: units mod 12: [1, 5, 7, 11], φ = 4
+-- expect: a^φ(n) ≡ 1 (mod n) for all 2 ≤ n ≤ 60 and units a < n: true
+-- expect: fails for a non-unit: 2^φ(12) mod 12 = 4

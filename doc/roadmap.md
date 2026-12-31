@@ -156,6 +156,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.123 | 分散式：Chandy–Lamport 快照（權杖守恆） | ✅ |
 | v0.124 | 硬體：三級管線處理器對指令集的正確性（Burch–Dill） | ✅ |
 | v0.125 | 可計算性：λ 演算的 Church–Rosser 定理 | ✅ |
+| v0.126 | 數論：歐拉定理 a^φ(n) ≡ 1 (mod n) | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -946,6 +947,10 @@ Bloom 過濾器（m 個位元，每個雜湊函數設一位）：**`bloom_no_fal
 ## λ 演算的 Church–Rosser（v0.125 已完成）
 
 `Computability.ChurchRosser`：在 `Computability.Lambda` 的 de Bruijn 項（`lift`、`inst`）上。代換引理 `lift_lift`、`lift_inst_hi`、`lift_inst_lo`、`inst_lift` 與 `inst_inst`（對代換再代換）；平行歸約 `Par`（Tait、Martin-Löf）及其對 lift、inst 的封閉性（`par_lift`、`par_inst`）；完全展開 `cd` 與 **`takahashi`**（Par t u → Par u (cd t)，所以 Par 有菱形性質）；任意位置的一步 β 歸約 `Beta` 介於 Par 與其閉包之間，所以 **`church_rosser`**（同一項的兩條歸約序列總能會合）與 **`nf_unique`**（一個項至多有一個正規形）。測試：ADD、MUL、POW、PRED、ISZERO 以正規序、最內序與反覆完全展開得到相同正規形。
+
+## 歐拉定理（v0.126 已完成）
+
+`Algo.Euler`：`units n` 列出與 n 互質的剩餘 x < n，`phi n` 為其個數（歐拉函數）。`cancel`（與 n 互質的因數可在模 n 下消去）；`coprime_mulmod`（a、x 都是單位時 a·x mod n 也是）；`perm_of_sub`（無重複的串列包含於另一個等長無重複串列時，是它的排列）；所以乘以單位 a 會排列所有單位（`mulMap_perm`），比較兩邊乘積得 **`euler`**（gcd a n = 1 時 a^φ(n) ≡ 1 (mod n)，Euler 1763）。費馬小定理（`Algo.Fermat`）是 n 為質數、φ(n) = n − 1 的特例。測試：2 ≤ n ≤ 60 的每個單位都成立；非單位 2 在模 12 下不成立。
 
 ## 尚未做的主題（截至 v0.30）
 

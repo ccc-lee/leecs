@@ -145,6 +145,7 @@ lee test         # 執行 tests/
 | `Leecs.Distributed.Snapshot` | Chandy–Lamport 快照 | 標記演算法；記錄的全域狀態權杖守恆 |
 | `Leecs.Hardware.Pipeline` | 管線處理器 | 三級、轉送、分支作廢；Burch–Dill flush 與 ISA 交換 |
 | `Leecs.Computability.ChurchRosser` | Church–Rosser（λ） | 代換引理；平行歸約；Takahashi；正規形唯一 |
+| `Leecs.Algo.Euler` | 歐拉定理 | 乘法排列單位；a^φ(n) ≡ 1 (mod n) |
 | `Leecs.Grammar.CFG` | 上下文無關文法、推導樹語意 | `S → aSb \| ε` 恰好產生 aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | 無限制文法、喬姆斯基層級、BFS 產生器 | 算出的改寫都是推導步；產生的字都在語言中 |
 | `Leecs.Grammar.Examples` | aⁿbᵐ、aⁿbⁿ、回文、括號、aⁿbⁿcⁿ、a^(2^k) | 短字上文法 = 辨識器（測試） |

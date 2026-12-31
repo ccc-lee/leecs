@@ -1,0 +1,60 @@
+-- Chandy–Lamport on 4 processes passing tokens at random; the snapshot adds up to the total.
+import Leecs.Distributed.Snapshot
+
+open Leecs Leecs.Snapshot
+
+def N : Nat := 4
+
+def recv (s : St) (q p : Nat) : St :=
+  match s.ch q p with
+  | Msg.tok k :: l =>
+    ⟨upd s.bal p (s.bal p + k), s.recd, s.closed,
+      upd2 s.chrec q p (s.chrec q p + (if s.recd p = none then 0 else if s.closed q p = true then 0 else k)),
+      upd2 s.ch q p l⟩
+  | Msg.mark :: l =>
+    if s.recd p = none then ⟨s.bal, upd s.recd p (some (s.bal p)), upd2 s.closed q p true, s.chrec, bcast (upd2 s.ch q p l) p⟩
+    else ⟨s.bal, s.recd, upd2 s.closed q p true, s.chrec, upd2 s.ch q p l⟩
+  | [] => s
+
+def act (s : St) (c : Nat) : St :=
+  let p := c / 4 % N
+  let r := c / 16 % N
+  if c % 4 = 0 then
+    let k := c / 64 % 3 + 1
+    if k ≤ s.bal p then ⟨upd s.bal p (s.bal p - k), s.recd, s.closed, s.chrec, upd2 s.ch p r (s.ch p r ++ [Msg.tok k])⟩ else s
+  else recv s p r
+
+def rnd (x : Nat) : Nat := (x * 1103515245 + 12345) % 2147483648
+
+def run : Nat → Nat → St → St
+  | 0, _, s => s
+  | k + 1, x, s =>
+    let s' : St := if k = 150 && s.recd 2 = none then ⟨s.bal, upd s.recd 2 (some (s.bal 2)), s.closed, s.chrec, bcast s.ch 2⟩ else s
+    run k (rnd x) (act s' (x / 65536))
+
+def pairs : List (Nat × Nat) := (List.range N).flatMap (fun q => (List.range N).map (fun p => (q, p)))
+
+/-- Deliver everything left, no more sends. -/
+def drain : Nat → St → St
+  | 0, s => s
+  | k + 1, s => drain k (pairs.foldl (fun s qp => recv s qp.1 qp.2) s)
+
+def bal0 : Nat → Nat := fun p => [10, 20, 30, 40].getD p 0
+
+def snap (seed : Nat) : St := drain 60 (run 300 seed (init bal0))
+
+def recTotal (s : St) : Nat := sumN (fun p => sel (s.recd p) 0) N + sumN (fun q => sumN (fun p => s.chrec q p) N) N
+def complete (s : St) : Bool := (List.range N).all (fun p => (s.recd p).isSome) && pairs.all (fun qp => s.closed qp.1 qp.2)
+
+def lines : List String :=
+  let s := snap 7
+  [s!"recorded balances {(List.range N).map (fun p => sel (s.recd p) 0)}, recorded channels {(pairs.filter (fun qp => s.chrec qp.1 qp.2 > 0)).map (fun qp => (qp.1, qp.2, s.chrec qp.1 qp.2))}",
+   s!"complete {complete s}, snapshot total {recTotal s} of {sumN bal0 N}",
+   s!"20 random runs: complete and conserved: {(List.range 20).all (fun k => let s := snap k; complete s && recTotal s == 100)}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: recorded balances [14, 15, 31, 37], recorded channels [(3, 1, 1), (3, 2, 2)]
+-- expect: complete true, snapshot total 100 of 100
+-- expect: 20 random runs: complete and conserved: true

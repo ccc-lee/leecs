@@ -1,0 +1,579 @@
+/-! # The Chandy–Lamport snapshot
+
+Processes `0, …, n-1` hold tokens and pass them over FIFO channels `q → p`
+(every ordered pair, a process to itself included). A process records its own
+balance, then sends a marker on each outgoing channel. A process receiving a
+marker on `q → p` records itself first if it has not yet (with `q → p` recorded
+empty); otherwise the channel's recorded state is the tokens that arrived on it
+between `p` recording and the marker. Messages are `tok k` or `mark`.
+- `I1`–`I4` hold in every reachable state: an unrecorded process has sent no
+  marker; a closed channel has a recorded receiver and a recorded sender; a
+  recorded sender's channel is closed or still carries its marker;
+- the invariant `total`: each process counts its recorded balance (or its
+  current one if unrecorded), each channel its recorded tokens plus, while it is
+  open, the tokens ahead of its marker; this sum is always the initial number of
+  tokens (`total_reach`);
+- **`snapshot_conserves`** (Chandy–Lamport 1985): once every process has
+  recorded and every channel is closed, the recorded balances and recorded
+  channel states add up to exactly the tokens in the system: the snapshot is a
+  consistent global state, though no process ever stopped. -/
+import Std.Arith
+import Std.List
+
+namespace Leecs
+namespace Snapshot
+
+inductive Msg where
+  | tok (k : Nat) : Msg
+  | mark : Msg
+
+structure St where
+  bal : Nat → Nat
+  recd : Nat → Option Nat
+  closed : Nat → Nat → Bool
+  chrec : Nat → Nat → Nat
+  ch : Nat → Nat → List Msg
+
+def upd {α : Type} (f : Nat → α) (x : Nat) (v : α) : Nat → α := fun y => if y = x then v else f y
+def upd2 {α : Type} (f : Nat → Nat → α) (a b : Nat) (v : α) : Nat → Nat → α :=
+  fun x y => if x = a then (if y = b then v else f x y) else f x y
+
+/-- Send a marker on every channel out of `p`. -/
+def bcast (ch : Nat → Nat → List Msg) (p : Nat) : Nat → Nat → List Msg :=
+  fun a b => if a = p then ch a b ++ [Msg.mark] else ch a b
+
+theorem upd_eq {α : Type} (f : Nat → α) (x : Nat) (v : α) : upd f x v x = v unfolding upd := by
+  show (if x = x then v else f x) = v; rw [if_pos rfl]
+theorem upd_ne {α : Type} (f : Nat → α) (x : Nat) (v : α) (y : Nat) (h : ¬ y = x) : upd f x v y = f y unfolding upd := by
+  show (if y = x then v else f y) = f y; rw [if_neg h]
+theorem upd2_eq {α : Type} (f : Nat → Nat → α) (a b : Nat) (v : α) : upd2 f a b v a b = v unfolding upd2 := by
+  show (if a = a then (if b = b then v else f a b) else f a b) = v; rw [if_pos rfl, if_pos rfl]
+theorem upd2_ne {α : Type} (f : Nat → Nat → α) (a b : Nat) (v : α) (x y : Nat) (h : ¬ (x = a ∧ y = b)) :
+    upd2 f a b v x y = f x y unfolding upd2 := by
+  show (if x = a then (if y = b then v else f x y) else f x y) = f x y
+  by_cases e : x = a
+  · rw [if_pos e]
+    by_cases e2 : y = b
+    · exact (h ⟨e, e2⟩).elim
+    · rw [if_neg e2]
+  · rw [if_neg e]
+theorem bcast_eq (ch : Nat → Nat → List Msg) (p b : Nat) : bcast ch p p b = ch p b ++ [Msg.mark] unfolding bcast := by
+  show (if p = p then ch p b ++ [Msg.mark] else ch p b) = _; rw [if_pos rfl]
+theorem bcast_ne (ch : Nat → Nat → List Msg) (p a b : Nat) (h : ¬ a = p) : bcast ch p a b = ch a b unfolding bcast := by
+  show (if a = p then ch a b ++ [Msg.mark] else ch a b) = _; rw [if_neg h]
+
+inductive Step (n : Nat) : St → St → Prop where
+  | send (s : St) (p r k : Nat) : p < n → r < n → k ≤ s.bal p →
+      Step n s ⟨upd s.bal p (s.bal p - k), s.recd, s.closed, s.chrec, upd2 s.ch p r (s.ch p r ++ [Msg.tok k])⟩
+  | recvTok (s : St) (q p k : Nat) (l : List Msg) : q < n → p < n → s.ch q p = Msg.tok k :: l →
+      Step n s ⟨upd s.bal p (s.bal p + k), s.recd, s.closed,
+        upd2 s.chrec q p (s.chrec q p + (if s.recd p = none then 0 else if s.closed q p = true then 0 else k)),
+        upd2 s.ch q p l⟩
+  | start (s : St) (p : Nat) : p < n → s.recd p = none →
+      Step n s ⟨s.bal, upd s.recd p (some (s.bal p)), s.closed, s.chrec, bcast s.ch p⟩
+  | markOld (s : St) (q p : Nat) (l : List Msg) : q < n → p < n → s.ch q p = Msg.mark :: l → ¬ s.recd p = none →
+      Step n s ⟨s.bal, s.recd, upd2 s.closed q p true, s.chrec, upd2 s.ch q p l⟩
+  | markNew (s : St) (q p : Nat) (l : List Msg) : q < n → p < n → s.ch q p = Msg.mark :: l → s.recd p = none →
+      Step n s ⟨s.bal, upd s.recd p (some (s.bal p)), upd2 s.closed q p true, s.chrec, bcast (upd2 s.ch q p l) p⟩
+
+def init (bal : Nat → Nat) : St := ⟨bal, fun _ => none, fun _ _ => false, fun _ _ => 0, fun _ _ => []⟩
+
+inductive Reach (n : Nat) (bal : Nat → Nat) : St → Prop where
+  | init : Reach n bal (init bal)
+  | step {s t : St} : Reach n bal s → Step n s t → Reach n bal t
+
+/-! ## Counting -/
+
+def sumN (f : Nat → Nat) : Nat → Nat
+  | 0 => 0
+  | k + 1 => sumN f k + f k
+
+theorem sumN_zero (f : Nat → Nat) : sumN f 0 = 0 := by rw [sumN]
+theorem sumN_succ (f : Nat → Nat) (k : Nat) : sumN f (k + 1) = sumN f k + f k := by rw [sumN]
+
+theorem sum_congr (f g : Nat → Nat) : (n : Nat) → (∀ i, i < n → g i = f i) → sumN g n = sumN f n
+  | 0, _ => by rw [sumN_zero, sumN_zero]
+  | k + 1, h => by rw [sumN_succ, sumN_succ, sum_congr f g k (fun i hi => h i (by omega)), h k (by omega)]
+
+/-- Changing one term. -/
+theorem sum_pt (f g : Nat → Nat) (p : Nat) (h : ∀ i, ¬ i = p → g i = f i) : (n : Nat) → p < n →
+    sumN g n + f p = sumN f n + g p
+  | 0, hp => by omega
+  | k + 1, hp => by
+    rw [sumN_succ, sumN_succ]
+    by_cases e : k = p
+    · rw [sum_congr f g k (fun i hi => h i (by omega)), e]; omega
+    · have := sum_pt f g p h k (by omega)
+      rw [h k e]; omega
+
+def preM : List Msg → Nat
+  | [] => 0
+  | Msg.tok k :: l => k + preM l
+  | Msg.mark :: _ => 0
+
+theorem preM_nil : preM [] = 0 := by rw [preM]
+theorem preM_tok (k : Nat) (l : List Msg) : preM (Msg.tok k :: l) = k + preM l := by rw [preM]
+theorem preM_mark (l : List Msg) : preM (Msg.mark :: l) = 0 := by rw [preM]
+
+theorem preM_snoc_mark : (l : List Msg) → preM (l ++ [Msg.mark]) = preM l
+  | [] => by rw [List.nil_append, preM_mark, preM_nil]
+  | Msg.tok k :: l => by rw [List.cons_append, preM_tok, preM_tok, preM_snoc_mark l]
+  | Msg.mark :: l => by rw [List.cons_append, preM_mark, preM_mark]
+
+theorem preM_snoc_in (x : Msg) : (l : List Msg) → Msg.mark ∈ l → preM (l ++ [x]) = preM l
+  | [], m => by cases m
+  | Msg.tok k :: l, m => by
+    rw [List.cons_append, preM_tok, preM_tok]
+    cases List.mem_cons.mp m with
+    | inl e => cases e
+    | inr k2 => rw [preM_snoc_in x l k2]
+  | Msg.mark :: l, _ => by rw [List.cons_append, preM_mark, preM_mark]
+
+theorem preM_snoc_tok (k : Nat) : (l : List Msg) → ¬ Msg.mark ∈ l → preM (l ++ [Msg.tok k]) = preM l + k
+  | [], _ => by rw [List.nil_append, preM_tok, preM_nil]; omega
+  | Msg.tok j :: l, m => by
+    rw [List.cons_append, preM_tok, preM_tok, preM_snoc_tok k l (fun x => m (List.mem_cons_of_mem _ x))]; omega
+  | Msg.mark :: l, m => (m (List.mem_cons_self _ _)).elim
+
+def gate : Bool → Nat → Nat
+  | true, _ => 0
+  | false, x => x
+
+theorem gate_t (x : Nat) : gate true x = 0 := by rw [gate]
+theorem gate_f (x : Nat) : gate false x = x := by rw [gate]
+
+def sel : Option Nat → Nat → Nat
+  | some r, _ => r
+  | none, b => b
+
+theorem sel_none (b : Nat) : sel none b = b := by rw [sel]
+theorem sel_some (r b : Nat) : sel (some r) b = r := by rw [sel]
+
+abbrev C (s : St) (q p : Nat) : Nat := s.chrec q p + gate (s.closed q p) (preM (s.ch q p))
+
+def total (n : Nat) (s : St) : Nat :=
+  sumN (fun p => sel (s.recd p) (s.bal p)) n + sumN (fun q => sumN (fun p => C s q p) n) n
+
+/-- Changing the channel sum at one pair. -/
+theorem sum2_pt (F G : Nat → Nat → Nat) (q0 p0 n : Nat) (hq : q0 < n) (hp : p0 < n)
+    (h : ∀ q p, ¬ (q = q0 ∧ p = p0) → G q p = F q p) :
+    sumN (fun q => sumN (G q) n) n + F q0 p0 = sumN (fun q => sumN (F q) n) n + G q0 p0 := by
+  have inner := sum_pt (F q0) (G q0) p0 (fun i hi => h q0 i (fun e => hi e.2)) n hp
+  have outer := sum_pt (fun q => sumN (F q) n) (fun q => sumN (G q) n) q0
+    (fun i hi => sum_congr (F i) (G i) n (fun j _ => h i j (fun e => hi e.1))) n hq
+  omega
+
+/-! ## Invariants -/
+
+abbrev Inv (s : St) : Prop :=
+  (∀ p r, s.recd p = none → ¬ Msg.mark ∈ s.ch p r) ∧
+  (∀ q p, s.closed q p = true → ¬ s.recd p = none) ∧
+  (∀ q p, ¬ s.recd q = none → s.closed q p = true ∨ Msg.mark ∈ s.ch q p) ∧
+  (∀ q p, s.closed q p = true → ¬ s.recd q = none)
+
+theorem mem_snoc {x y : Msg} {l : List Msg} (m : y ∈ l ++ [x]) : y ∈ l ∨ y = x := by
+  cases List.mem_append.mp m with
+  | inl k => exact Or.inl k
+  | inr k =>
+    cases List.mem_cons.mp k with
+    | inl e => exact Or.inr e
+    | inr e => cases e
+
+theorem mem_snoc_l {x y : Msg} {l : List Msg} (m : y ∈ l) : y ∈ l ++ [x] := List.mem_append.mpr (Or.inl m)
+theorem mem_snoc_r (x : Msg) (l : List Msg) : x ∈ l ++ [x] := List.mem_append.mpr (Or.inr (List.mem_cons_self x []))
+
+theorem tok_ne_mark (k : Nat) : ¬ Msg.tok k = Msg.mark := fun e => by cases e
+
+theorem some_ne_none (r : Nat) : ¬ (some r = none) := fun e => by cases e
+
+theorem inv_step (n : Nat) (s t : St) (h : Step n s t) (iv : Inv s) : Inv t := by
+  obtain ⟨i1, i2, i3, i4⟩ := iv
+  cases h with
+  | send _ p r k _ _ _ =>
+    refine ⟨fun a b hn m => ?_, i2, fun a b hn => ?_, i4⟩
+    · by_cases e : a = p ∧ b = r
+      · obtain ⟨e1, e2⟩ := e
+        have m' : Msg.mark ∈ s.ch p r ++ [Msg.tok k] := by
+          have m2 : Msg.mark ∈ upd2 s.ch p r (s.ch p r ++ [Msg.tok k]) a b := m
+          rw [e1, e2, upd2_eq] at m2; exact m2
+        cases mem_snoc m' with
+        | inl k2 => rw [e1] at hn; exact i1 p r hn k2
+        | inr k2 => exact tok_ne_mark k k2.symm
+      · have m2 : Msg.mark ∈ upd2 s.ch p r (s.ch p r ++ [Msg.tok k]) a b := m
+        rw [upd2_ne _ _ _ _ _ _ e] at m2; exact i1 a b hn m2
+    · cases i3 a b hn with
+      | inl c => exact Or.inl c
+      | inr m =>
+        refine Or.inr ?_
+        by_cases e : a = p ∧ b = r
+        · obtain ⟨e1, e2⟩ := e
+          show Msg.mark ∈ upd2 s.ch p r (s.ch p r ++ [Msg.tok k]) a b
+          rw [e1, e2, upd2_eq]; rw [e1, e2] at m; exact mem_snoc_l m
+        · show Msg.mark ∈ upd2 s.ch p r (s.ch p r ++ [Msg.tok k]) a b
+          rw [upd2_ne _ _ _ _ _ _ e]; exact m
+  | recvTok _ q p k l _ _ e =>
+    refine ⟨fun a b hn m => ?_, i2, fun a b hn => ?_, i4⟩
+    · have m' : Msg.mark ∈ upd2 s.ch q p l a b := m
+      by_cases eq : a = q ∧ b = p
+      · obtain ⟨e1, e2⟩ := eq
+        rw [e1, e2, upd2_eq] at m'
+        rw [e1] at hn
+        exact i1 q p hn (by rw [e]; exact List.mem_cons_of_mem _ m')
+      · rw [upd2_ne _ _ _ _ _ _ eq] at m'; exact i1 a b hn m'
+    · cases i3 a b hn with
+      | inl c => exact Or.inl c
+      | inr m =>
+        refine Or.inr ?_
+        show Msg.mark ∈ upd2 s.ch q p l a b
+        by_cases eq : a = q ∧ b = p
+        · obtain ⟨e1, e2⟩ := eq
+          rw [e1, e2, upd2_eq]; rw [e1, e2, e] at m
+          cases List.mem_cons.mp m with
+          | inl x => exact (tok_ne_mark k x.symm).elim
+          | inr x => exact x
+        · rw [upd2_ne _ _ _ _ _ _ eq]; exact m
+  | start _ p _ hn0 =>
+    refine ⟨fun a b hn m => ?_, fun a b hc => ?_, fun a b hn => ?_, fun a b hc => ?_⟩
+    · have ap : ¬ a = p := fun x => by
+        have : upd s.recd p (some (s.bal p)) a = none := hn
+        rw [x, upd_eq] at this; exact some_ne_none _ this
+      have hn' : s.recd a = none := by
+        have : upd s.recd p (some (s.bal p)) a = none := hn
+        rw [upd_ne _ _ _ _ ap] at this; exact this
+      have m' : Msg.mark ∈ bcast s.ch p a b := m
+      rw [bcast_ne _ _ _ _ ap] at m'
+      exact i1 a b hn' m'
+    · show ¬ upd s.recd p (some (s.bal p)) b = none
+      by_cases bp : b = p
+      · rw [bp, upd_eq]; exact some_ne_none _
+      · rw [upd_ne _ _ _ _ bp]; exact i2 a b hc
+    · show s.closed a b = true ∨ Msg.mark ∈ bcast s.ch p a b
+      by_cases ap : a = p
+      · rw [ap, bcast_eq]; exact Or.inr (mem_snoc_r _ _)
+      · rw [bcast_ne _ _ _ _ ap]
+        have hn' : ¬ s.recd a = none := by
+          have : ¬ upd s.recd p (some (s.bal p)) a = none := hn
+          rw [upd_ne _ _ _ _ ap] at this; exact this
+        exact i3 a b hn'
+    · show ¬ upd s.recd p (some (s.bal p)) a = none
+      by_cases ap : a = p
+      · rw [ap, upd_eq]; exact some_ne_none _
+      · rw [upd_ne _ _ _ _ ap]; exact i4 a b hc
+  | markOld _ q p l _ _ e hr =>
+    refine ⟨fun a b hn m => ?_, fun a b hc => ?_, fun a b hn => ?_, fun a b hc => ?_⟩
+    · have m' : Msg.mark ∈ upd2 s.ch q p l a b := m
+      by_cases eq : a = q ∧ b = p
+      · obtain ⟨e1, e2⟩ := eq
+        rw [e1, e2, upd2_eq] at m'
+        rw [e1] at hn
+        exact i1 q p hn (by rw [e]; exact List.mem_cons_of_mem _ m')
+      · rw [upd2_ne _ _ _ _ _ _ eq] at m'; exact i1 a b hn m'
+    · have hc' : upd2 s.closed q p true a b = true := hc
+      by_cases eq : a = q ∧ b = p
+      · rw [eq.2]; exact hr
+      · rw [upd2_ne _ _ _ _ _ _ eq] at hc'; exact i2 a b hc'
+    · show upd2 s.closed q p true a b = true ∨ Msg.mark ∈ upd2 s.ch q p l a b
+      by_cases eq : a = q ∧ b = p
+      · obtain ⟨e1, e2⟩ := eq
+        rw [e1, e2, upd2_eq]; exact Or.inl rfl
+      · rw [upd2_ne _ _ _ _ _ _ eq, upd2_ne _ _ _ _ _ _ eq]; exact i3 a b hn
+    · have hc' : upd2 s.closed q p true a b = true := hc
+      by_cases eq : a = q ∧ b = p
+      · rw [eq.1]
+        exact fun hq => i1 q p hq (by rw [e]; exact List.mem_cons_self _ _)
+      · rw [upd2_ne _ _ _ _ _ _ eq] at hc'; exact i4 a b hc'
+  | markNew _ q p l _ _ e hn0 =>
+    refine ⟨fun a b hn m => ?_, fun a b hc => ?_, fun a b hn => ?_, fun a b hc => ?_⟩
+    · have ap : ¬ a = p := fun x => by
+        have : upd s.recd p (some (s.bal p)) a = none := hn
+        rw [x, upd_eq] at this; exact some_ne_none _ this
+      have hn' : s.recd a = none := by
+        have : upd s.recd p (some (s.bal p)) a = none := hn
+        rw [upd_ne _ _ _ _ ap] at this; exact this
+      have m' : Msg.mark ∈ bcast (upd2 s.ch q p l) p a b := m
+      rw [bcast_ne _ _ _ _ ap] at m'
+      by_cases eq : a = q ∧ b = p
+      · obtain ⟨e1, e2⟩ := eq
+        rw [e1, e2, upd2_eq] at m'
+        rw [e1] at hn'
+        exact i1 q p hn' (by rw [e]; exact List.mem_cons_of_mem _ m')
+      · rw [upd2_ne _ _ _ _ _ _ eq] at m'; exact i1 a b hn' m'
+    · show ¬ upd s.recd p (some (s.bal p)) b = none
+      by_cases bp : b = p
+      · rw [bp, upd_eq]; exact some_ne_none _
+      · rw [upd_ne _ _ _ _ bp]
+        have hc' : upd2 s.closed q p true a b = true := hc
+        have nq : ¬ (a = q ∧ b = p) := fun x => bp x.2
+        rw [upd2_ne _ _ _ _ _ _ nq] at hc'; exact i2 a b hc'
+    · show upd2 s.closed q p true a b = true ∨ Msg.mark ∈ bcast (upd2 s.ch q p l) p a b
+      by_cases ap : a = p
+      · rw [ap, bcast_eq]; exact Or.inr (mem_snoc_r _ _)
+      · rw [bcast_ne _ _ _ _ ap]
+        have hn' : ¬ s.recd a = none := by
+          have : ¬ upd s.recd p (some (s.bal p)) a = none := hn
+          rw [upd_ne _ _ _ _ ap] at this; exact this
+        by_cases eq : a = q ∧ b = p
+        · obtain ⟨e1, e2⟩ := eq
+          rw [e1, e2, upd2_eq]; exact Or.inl rfl
+        · rw [upd2_ne _ _ _ _ _ _ eq, upd2_ne _ _ _ _ _ _ eq]; exact i3 a b hn'
+    · show ¬ upd s.recd p (some (s.bal p)) a = none
+      have hc' : upd2 s.closed q p true a b = true := hc
+      by_cases ap : a = p
+      · rw [ap, upd_eq]; exact some_ne_none _
+      · rw [upd_ne _ _ _ _ ap]
+        by_cases eq : a = q ∧ b = p
+        · rw [eq.1]
+          exact fun hq => i1 q p hq (by rw [e]; exact List.mem_cons_self _ _)
+        · rw [upd2_ne _ _ _ _ _ _ eq] at hc'; exact i4 a b hc'
+
+theorem inv_init (bal : Nat → Nat) : Inv (init bal) unfolding init := by
+  refine ⟨fun p r _ m => ?_, fun q p hc => ?_, fun q p hn => ?_, fun q p hc => ?_⟩
+  · have m' : Msg.mark ∈ ([] : List Msg) := m
+    cases m'
+  · have h' : false = true := hc
+    cases h'
+  · have h' : ¬ (none : Option Nat) = none := hn
+    exact (h' rfl).elim
+  · have h' : false = true := hc
+    cases h'
+
+theorem inv_reach (n : Nat) (bal : Nat → Nat) (s : St) (h : Reach n bal s) : Inv s := by
+  induction h with
+  | init => exact inv_init bal
+  | step _ st ih => exact inv_step n _ _ st ih
+
+/-! ## Conservation -/
+
+abbrev E (chrec : Nat → Nat → Nat) (closed : Nat → Nat → Bool) (ch : Nat → Nat → List Msg) (q p : Nat) : Nat :=
+  chrec q p + gate (closed q p) (preM (ch q p))
+
+def PS (n : Nat) (recd : Nat → Option Nat) (bal : Nat → Nat) : Nat := sumN (fun i => sel (recd i) (bal i)) n
+def QS (n : Nat) (chrec : Nat → Nat → Nat) (closed : Nat → Nat → Bool) (ch : Nat → Nat → List Msg) : Nat :=
+  sumN (fun q => sumN (fun i => E chrec closed ch q i) n) n
+
+theorem total_mk (n : Nat) (b : Nat → Nat) (r : Nat → Option Nat) (c : Nat → Nat → Bool) (cr : Nat → Nat → Nat)
+    (ch : Nat → Nat → List Msg) : total n ⟨b, r, c, cr, ch⟩ = PS n r b + QS n cr c ch unfolding total PS QS := rfl
+
+theorem PS_pt (n p : Nat) (hp : p < n) (r r' : Nat → Option Nat) (b b' : Nat → Nat)
+    (h : ∀ i, ¬ i = p → sel (r' i) (b' i) = sel (r i) (b i)) :
+    PS n r' b' + sel (r p) (b p) = PS n r b + sel (r' p) (b' p) unfolding PS :=
+  sum_pt (fun i => sel (r i) (b i)) (fun i => sel (r' i) (b' i)) p h n hp
+
+theorem QS_pt (n q0 p0 : Nat) (hq : q0 < n) (hp : p0 < n) (cr cr' : Nat → Nat → Nat) (c c' : Nat → Nat → Bool)
+    (ch ch' : Nat → Nat → List Msg) (h : ∀ q p, ¬ (q = q0 ∧ p = p0) → E cr' c' ch' q p = E cr c ch q p) :
+    QS n cr' c' ch' + E cr c ch q0 p0 = QS n cr c ch + E cr' c' ch' q0 p0 unfolding QS :=
+  sum2_pt (fun q p => E cr c ch q p) (fun q p => E cr' c' ch' q p) q0 p0 n hq hp h
+
+theorem QS_congr (n : Nat) (cr cr' : Nat → Nat → Nat) (c c' : Nat → Nat → Bool) (ch ch' : Nat → Nat → List Msg)
+    (h : ∀ q p, E cr' c' ch' q p = E cr c ch q p) : QS n cr' c' ch' = QS n cr c ch unfolding QS :=
+  sum_congr _ _ n (fun q _ => sum_congr _ _ n (fun p _ => h q p))
+
+theorem PS_congr (n : Nat) (r r' : Nat → Option Nat) (b b' : Nat → Nat) (h : ∀ i, sel (r' i) (b' i) = sel (r i) (b i)) :
+    PS n r' b' = PS n r b unfolding PS := sum_congr _ _ n (fun i _ => h i)
+
+theorem ff_of_ne {b : Bool} (h : ¬ b = true) : b = false := by cases b; rfl; exact (h rfl).elim
+
+theorem tot_send (n : Nat) (s : St) (iv : Inv s) (p r k : Nat) (hp : p < n) (hr : r < n) (hk : k ≤ s.bal p) :
+    total n ⟨upd s.bal p (s.bal p - k), s.recd, s.closed, s.chrec, upd2 s.ch p r (s.ch p r ++ [Msg.tok k])⟩ = total n s := by
+  obtain ⟨i1, i2, i3, i4⟩ := iv
+  rw [total_mk]
+  show _ = total n ⟨s.bal, s.recd, s.closed, s.chrec, s.ch⟩
+  rw [total_mk]
+  have chne : ∀ q i, ¬ (q = p ∧ i = r) →
+      E s.chrec s.closed (upd2 s.ch p r (s.ch p r ++ [Msg.tok k])) q i = E s.chrec s.closed s.ch q i :=
+    fun q i h => by show s.chrec q i + gate (s.closed q i) (preM (upd2 s.ch p r _ q i)) = _; rw [upd2_ne _ _ _ _ _ _ h]
+  have qs := QS_pt n p r hp hr s.chrec s.chrec s.closed s.closed s.ch _ chne
+  have at_pr : E s.chrec s.closed (upd2 s.ch p r (s.ch p r ++ [Msg.tok k])) p r =
+      s.chrec p r + gate (s.closed p r) (preM (s.ch p r ++ [Msg.tok k])) := by
+    show s.chrec p r + gate (s.closed p r) (preM (upd2 s.ch p r _ p r)) = _; rw [upd2_eq]
+  rw [at_pr] at qs
+  have eq0 : E s.chrec s.closed s.ch p r = s.chrec p r + gate (s.closed p r) (preM (s.ch p r)) := rfl
+  rw [eq0] at qs
+  cases hrp : s.recd p with
+  | none =>
+    have ps := PS_pt n p hp s.recd s.recd s.bal (upd s.bal p (s.bal p - k)) (fun i hi => by rw [upd_ne _ _ _ _ hi])
+    rw [hrp, upd_eq, sel_none, sel_none] at ps
+    have cf : s.closed p r = false := ff_of_ne (fun c => i4 p r c hrp)
+    rw [cf, gate_f, gate_f, preM_snoc_tok k _ (i1 p r hrp)] at qs
+    omega
+  | some v =>
+    have ps := PS_congr n s.recd s.recd s.bal (upd s.bal p (s.bal p - k)) (fun i => by
+      by_cases e : i = p
+      · rw [e, hrp, sel_some, sel_some]
+      · rw [upd_ne _ _ _ _ e])
+    have nn : ¬ s.recd p = none := by rw [hrp]; exact some_ne_none v
+    cases i3 p r nn with
+    | inl c => rw [c, gate_t, gate_t] at qs; omega
+    | inr m => rw [preM_snoc_in _ _ m] at qs; omega
+
+theorem gate_zero (c : Bool) : gate c 0 = 0 := by
+  cases c with
+  | true => rw [gate_t]
+  | false => rw [gate_f]
+
+theorem preM_bcast (ch : Nat → Nat → List Msg) (p a b : Nat) : preM (bcast ch p a b) = preM (ch a b) := by
+  by_cases e : a = p
+  · rw [e, bcast_eq, preM_snoc_mark]
+  · rw [bcast_ne _ _ _ _ e]
+
+theorem tot_recv_core (n : Nat) (s : St) (iv : Inv s) (q p k add : Nat) (l : List Msg) (hq : q < n) (hp : p < n)
+    (e : s.ch q p = Msg.tok k :: l)
+    (a1 : s.recd p = none → add = 0) (a2 : ¬ s.recd p = none → s.closed q p = true → add = 0)
+    (a3 : ¬ s.recd p = none → s.closed q p = false → add = k) :
+    total n ⟨upd s.bal p (s.bal p + k), s.recd, s.closed, upd2 s.chrec q p (s.chrec q p + add), upd2 s.ch q p l⟩ = total n s := by
+  obtain ⟨i1, i2, i3, i4⟩ := iv
+  rw [total_mk]
+  show _ = total n ⟨s.bal, s.recd, s.closed, s.chrec, s.ch⟩
+  rw [total_mk]
+  have chne : ∀ a i, ¬ (a = q ∧ i = p) →
+      E (upd2 s.chrec q p (s.chrec q p + add)) s.closed (upd2 s.ch q p l) a i = E s.chrec s.closed s.ch a i :=
+    fun a i h => by
+      show upd2 s.chrec q p _ a i + gate (s.closed a i) (preM (upd2 s.ch q p l a i)) = _
+      rw [upd2_ne _ _ _ _ _ _ h, upd2_ne _ _ _ _ _ _ h]
+  have qs := QS_pt n q p hq hp s.chrec _ s.closed s.closed s.ch _ chne
+  have at1 : E (upd2 s.chrec q p (s.chrec q p + add)) s.closed (upd2 s.ch q p l) q p =
+      s.chrec q p + add + gate (s.closed q p) (preM l) := by
+    show upd2 s.chrec q p _ q p + gate (s.closed q p) (preM (upd2 s.ch q p l q p)) = _
+    rw [upd2_eq, upd2_eq]
+  have at0 : E s.chrec s.closed s.ch q p = s.chrec q p + gate (s.closed q p) (k + preM l) := by
+    show s.chrec q p + gate (s.closed q p) (preM (s.ch q p)) = _
+    rw [e, preM_tok]
+  rw [at1, at0] at qs
+  by_cases hrp : s.recd p = none
+  · have ad := a1 hrp
+    have ps := PS_pt n p hp s.recd s.recd s.bal (upd s.bal p (s.bal p + k)) (fun i hi => by rw [upd_ne _ _ _ _ hi])
+    rw [hrp, upd_eq, sel_none, sel_none] at ps
+    have cf : s.closed q p = false := ff_of_ne (fun c => i2 q p c hrp)
+    rw [cf, gate_f, gate_f] at qs
+    omega
+  · have ps := PS_congr n s.recd s.recd s.bal (upd s.bal p (s.bal p + k)) (fun i => by
+      by_cases e : i = p
+      · rw [e]
+        cases hr : s.recd p with
+        | none => exact (hrp hr).elim
+        | some v => rw [sel_some, sel_some]
+      · rw [upd_ne _ _ _ _ e])
+    cases hc : s.closed q p with
+    | true =>
+      have ad := a2 hrp hc
+      rw [hc, gate_t, gate_t] at qs; omega
+    | false =>
+      have ad := a3 hrp hc
+      rw [hc, gate_f, gate_f] at qs; omega
+
+theorem tot_recvTok (n : Nat) (s : St) (iv : Inv s) (q p k : Nat) (l : List Msg) (hq : q < n) (hp : p < n)
+    (e : s.ch q p = Msg.tok k :: l) :
+    total n ⟨upd s.bal p (s.bal p + k), s.recd, s.closed,
+        upd2 s.chrec q p (s.chrec q p + (if s.recd p = none then 0 else if s.closed q p = true then 0 else k)),
+        upd2 s.ch q p l⟩ = total n s :=
+  tot_recv_core n s iv q p k _ l hq hp e (fun h => by rw [if_pos h])
+    (fun h c => by rw [if_neg h, if_pos c]) (fun h c => by rw [if_neg h, c])
+
+theorem rec_same (r : Nat → Option Nat) (b : Nat → Nat) (p : Nat) (h0 : r p = none) :
+    ∀ i, sel (upd r p (some (b p)) i) (b i) = sel (r i) (b i) := fun i => by
+  by_cases e : i = p
+  · rw [e, upd_eq, sel_some, h0, sel_none]
+  · rw [upd_ne _ _ _ _ e]
+
+theorem tot_start (n : Nat) (s : St) (p : Nat) (h0 : s.recd p = none) :
+    total n ⟨s.bal, upd s.recd p (some (s.bal p)), s.closed, s.chrec, bcast s.ch p⟩ = total n s := by
+  rw [total_mk]
+  show _ = total n ⟨s.bal, s.recd, s.closed, s.chrec, s.ch⟩
+  rw [total_mk, PS_congr n s.recd _ s.bal s.bal (rec_same s.recd s.bal p h0)]
+  rw [QS_congr n s.chrec s.chrec s.closed s.closed s.ch (bcast s.ch p) (fun a b => by
+    show s.chrec a b + gate (s.closed a b) (preM (bcast s.ch p a b)) = _
+    rw [preM_bcast])]
+
+theorem tot_markOld (n : Nat) (s : St) (q p : Nat) (l : List Msg) (hq : q < n) (hp : p < n) (e : s.ch q p = Msg.mark :: l) :
+    total n ⟨s.bal, s.recd, upd2 s.closed q p true, s.chrec, upd2 s.ch q p l⟩ = total n s := by
+  rw [total_mk]
+  show _ = total n ⟨s.bal, s.recd, s.closed, s.chrec, s.ch⟩
+  rw [total_mk]
+  have chne : ∀ a i, ¬ (a = q ∧ i = p) →
+      E s.chrec (upd2 s.closed q p true) (upd2 s.ch q p l) a i = E s.chrec s.closed s.ch a i :=
+    fun a i h => by
+      show s.chrec a i + gate (upd2 s.closed q p true a i) (preM (upd2 s.ch q p l a i)) = _
+      rw [upd2_ne _ _ _ _ _ _ h, upd2_ne _ _ _ _ _ _ h]
+  have qs := QS_pt n q p hq hp s.chrec s.chrec s.closed _ s.ch _ chne
+  have at1 : E s.chrec (upd2 s.closed q p true) (upd2 s.ch q p l) q p = s.chrec q p := by
+    show s.chrec q p + gate (upd2 s.closed q p true q p) (preM (upd2 s.ch q p l q p)) = _
+    rw [upd2_eq, upd2_eq, gate_t]; omega
+  have at0 : E s.chrec s.closed s.ch q p = s.chrec q p := by
+    show s.chrec q p + gate (s.closed q p) (preM (s.ch q p)) = _
+    rw [e, preM_mark, gate_zero]; omega
+  rw [at1, at0] at qs
+  omega
+
+theorem tot_markNew (n : Nat) (s : St) (q p : Nat) (l : List Msg) (hq : q < n) (hp : p < n) (e : s.ch q p = Msg.mark :: l)
+    (h0 : s.recd p = none) :
+    total n ⟨s.bal, upd s.recd p (some (s.bal p)), upd2 s.closed q p true, s.chrec, bcast (upd2 s.ch q p l) p⟩ = total n s := by
+  rw [total_mk]
+  show _ = total n ⟨s.bal, s.recd, s.closed, s.chrec, s.ch⟩
+  rw [total_mk, PS_congr n s.recd _ s.bal s.bal (rec_same s.recd s.bal p h0)]
+  have chne : ∀ a i, ¬ (a = q ∧ i = p) →
+      E s.chrec (upd2 s.closed q p true) (bcast (upd2 s.ch q p l) p) a i = E s.chrec s.closed s.ch a i :=
+    fun a i h => by
+      show s.chrec a i + gate (upd2 s.closed q p true a i) (preM (bcast (upd2 s.ch q p l) p a i)) = _
+      rw [preM_bcast, upd2_ne _ _ _ _ _ _ h, upd2_ne _ _ _ _ _ _ h]
+  have qs := QS_pt n q p hq hp s.chrec s.chrec s.closed _ s.ch _ chne
+  have at1 : E s.chrec (upd2 s.closed q p true) (bcast (upd2 s.ch q p l) p) q p = s.chrec q p := by
+    show s.chrec q p + gate (upd2 s.closed q p true q p) (preM (bcast (upd2 s.ch q p l) p q p)) = _
+    rw [upd2_eq, gate_t]; omega
+  have at0 : E s.chrec s.closed s.ch q p = s.chrec q p := by
+    show s.chrec q p + gate (s.closed q p) (preM (s.ch q p)) = _
+    rw [e, preM_mark, gate_zero]; omega
+  rw [at1, at0] at qs
+  omega
+
+theorem total_step (n : Nat) (s t : St) (h : Step n s t) (iv : Inv s) : total n t = total n s := by
+  cases h with
+  | send _ p r k hp hr hk => exact tot_send n s iv p r k hp hr hk
+  | recvTok _ q p k l hq hp e => exact tot_recvTok n s iv q p k l hq hp e
+  | start _ p _ h0 => exact tot_start n s p h0
+  | markOld _ q p l hq hp e _ => exact tot_markOld n s q p l hq hp e
+  | markNew _ q p l hq hp e h0 => exact tot_markNew n s q p l hq hp e h0
+
+theorem sum_zero (f : Nat → Nat) : (n : Nat) → (∀ i, i < n → f i = 0) → sumN f n = 0
+  | 0, _ => by rw [sumN_zero]
+  | k + 1, h => by rw [sumN_succ, sum_zero f k (fun i hi => h i (by omega)), h k (by omega)] <;> omega
+
+theorem total_init (n : Nat) (bal : Nat → Nat) : total n (init bal) = sumN bal n unfolding init PS QS := by
+  rw [total_mk]
+  have e1 : PS n (fun _ => none) bal = sumN bal n := by
+    show sumN (fun i => sel none (bal i)) n = _
+    exact sum_congr _ _ n (fun i _ => by rw [sel_none])
+  have e2 : QS n (fun _ _ => 0) (fun _ _ => false) (fun _ _ => []) = 0 := by
+    show sumN (fun q => sumN (fun i => 0 + gate false (preM [])) n) n = 0
+    exact sum_zero _ n (fun q _ => sum_zero _ n (fun i _ => by rw [gate_f, preM_nil] <;> omega))
+  rw [e1, e2] <;> omega
+
+theorem total_reach (n : Nat) (bal : Nat → Nat) (s : St) (h : Reach n bal s) : total n s = sumN bal n := by
+  have gen : Inv s ∧ total n s = sumN bal n := by
+    induction h with
+    | init => exact ⟨inv_init bal, total_init n bal⟩
+    | step _ st ih => exact ⟨inv_step n _ _ st ih.1, (total_step n _ _ st ih.1).trans ih.2⟩
+  exact gen.2
+
+/-- **The snapshot conserves the tokens.** -/
+theorem snapshot_conserves (n : Nat) (bal : Nat → Nat) (s : St) (h : Reach n bal s)
+    (done : ∀ p, p < n → ¬ s.recd p = none) (cl : ∀ q p, q < n → p < n → s.closed q p = true) :
+    sumN (fun p => sel (s.recd p) 0) n + sumN (fun q => sumN (fun p => s.chrec q p) n) n = sumN bal n unfolding PS QS := by
+  have t := total_reach n bal s h
+  have e : total n s = sumN (fun p => sel (s.recd p) 0) n + sumN (fun q => sumN (fun p => s.chrec q p) n) n := by
+    show total n ⟨s.bal, s.recd, s.closed, s.chrec, s.ch⟩ = _
+    rw [total_mk]
+    have e1 : PS n s.recd s.bal = sumN (fun p => sel (s.recd p) 0) n := by
+      show sumN (fun i => sel (s.recd i) (s.bal i)) n = _
+      refine sum_congr _ _ n (fun i hi => ?_)
+      cases hr : s.recd i with
+      | none => exact (done i hi hr).elim
+      | some v => rw [sel_some, sel_some]
+    have e2 : QS n s.chrec s.closed s.ch = sumN (fun q => sumN (fun p => s.chrec q p) n) n := by
+      show sumN (fun q => sumN (fun i => s.chrec q i + gate (s.closed q i) (preM (s.ch q i))) n) n = _
+      refine sum_congr _ _ n (fun q hq => sum_congr _ _ n (fun i hi => ?_))
+      rw [cl q i hq hi, gate_t] <;> omega
+    rw [e1, e2]
+  rw [← e]; exact t
+
+end Snapshot
+end Leecs

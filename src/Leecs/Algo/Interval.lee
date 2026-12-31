@@ -1,0 +1,217 @@
+/-! # Interval scheduling: earliest finish first
+
+Intervals `[s, f)` with `s < f`. A schedule is a chain: each interval starts
+no earlier than the previous one finishes. The greedy algorithm sorts by
+finishing time and takes every interval that starts after the last one taken.
+- `grd_chain`, `grd_sub`: the greedy result is a schedule of input intervals;
+- **`grd_optimal`**: no schedule drawn from the input is longer ("greedy stays
+  ahead": the greedy choice finishes first, so the rest of any schedule fits
+  after it);
+- `schedule` sorts by finish (`sortF_sorted`, `mem_sortF`) and runs the greedy
+  pass: **`schedule_optimal`**. -/
+import Std.Arith
+import Std.List
+
+namespace Leecs
+namespace Interval
+
+structure Iv where
+  s : Nat
+  f : Nat
+
+abbrev Valid (l : List Iv) : Prop := ∀ i, i ∈ l → i.s < i.f
+
+/-- A schedule starting at time `t` or later. -/
+inductive Chain : Nat → List Iv → Prop where
+  | nil (t : Nat) : Chain t []
+  | cons {t : Nat} {a : Iv} {A : List Iv} : t ≤ a.s → Chain a.f A → Chain t (a :: A)
+
+theorem chain_weaken {t' t : Nat} (h : t' ≤ t) {A : List Iv} (c : Chain t A) : Chain t' A := by
+  cases c with
+  | nil => exact Chain.nil t'
+  | cons ha c' => exact Chain.cons (by omega) c'
+
+theorem chain_start (A : List Iv) : (t : Nat) → Chain t A → Valid A → ∀ a, a ∈ A → t ≤ a.s := by
+  induction A with
+  | nil => intro t _ _ a m; cases m
+  | cons b A ih =>
+    intro t c v a m
+    cases c with
+    | cons hb c' =>
+      cases List.mem_cons.mp m with
+      | inl e => rw [e]; exact hb
+      | inr k =>
+        have := ih b.f c' (fun i mi => v i (List.mem_cons_of_mem b mi)) a k
+        have := v b (List.mem_cons_self b A)
+        omega
+
+/-- Sorted by finishing time. -/
+def SortedF : List Iv → Prop
+  | [] => True
+  | i :: l => (∀ j, j ∈ l → i.f ≤ j.f) ∧ SortedF l
+
+theorem sortedF_cons (i : Iv) (l : List Iv) (h : SortedF (i :: l)) : (∀ j, j ∈ l → i.f ≤ j.f) ∧ SortedF l := by
+  rw [SortedF] at h; exact h
+
+/-! ## The greedy pass -/
+
+def grd (t : Nat) : List Iv → List Iv
+  | [] => []
+  | i :: l => if t ≤ i.s then i :: grd i.f l else grd t l
+
+theorem grd_nil (t : Nat) : grd t [] = [] := by rw [grd]
+theorem grd_take (t : Nat) (i : Iv) (l : List Iv) (h : t ≤ i.s) : grd t (i :: l) = i :: grd i.f l := by
+  rw [grd, if_pos h]
+theorem grd_skip (t : Nat) (i : Iv) (l : List Iv) (h : ¬ t ≤ i.s) : grd t (i :: l) = grd t l := by
+  rw [grd, if_neg h]
+
+theorem grd_chain : (l : List Iv) → (t : Nat) → Chain t (grd t l)
+  | [], t => by rw [grd_nil]; exact Chain.nil t
+  | i :: l, t => by
+    by_cases h : t ≤ i.s
+    · rw [grd_take t i l h]; exact Chain.cons h (grd_chain l i.f)
+    · rw [grd_skip t i l h]; exact grd_chain l t
+
+theorem grd_sub : (l : List Iv) → (t : Nat) → ∀ a, a ∈ grd t l → a ∈ l
+  | [], t, a, m => by rw [grd_nil] at m; cases m
+  | i :: l, t, a, m => by
+    by_cases h : t ≤ i.s
+    · rw [grd_take t i l h] at m
+      cases List.mem_cons.mp m with
+      | inl e => rw [e]; exact List.mem_cons_self i l
+      | inr k => exact List.mem_cons_of_mem i (grd_sub l i.f a k)
+    · rw [grd_skip t i l h] at m
+      exact List.mem_cons_of_mem i (grd_sub l t a m)
+
+/-- **Greedy stays ahead**: every schedule from the input is at most as long. -/
+theorem grd_optimal : (l : List Iv) → SortedF l → Valid l → (t : Nat) → (A : List Iv) → Chain t A →
+    (∀ a, a ∈ A → a ∈ l) → A.length ≤ (grd t l).length
+  | [], _, _, t, A, _, hA => by
+    cases A with
+    | nil => rw [List.length_nil]; omega
+    | cons a A => exact absurd (hA a (List.mem_cons_self a A)) (fun m => by cases m)
+  | i :: l, so, v, t, A, c, hA => by
+    have sk := sortedF_cons i l so
+    have vl : Valid l := fun j m => v j (List.mem_cons_of_mem i m)
+    have vA : Valid A := fun j m => v j (hA j m)
+    by_cases h : t ≤ i.s
+    · rw [grd_take t i l h, List.length_cons]
+      cases A with
+      | nil => rw [List.length_nil]; omega
+      | cons a A' =>
+        rw [List.length_cons]
+        cases c with
+        | cons ha c' =>
+          -- `i` finishes no later than `a`
+          have fa : i.f ≤ a.f := by
+            cases List.mem_cons.mp (hA a (List.mem_cons_self a A')) with
+            | inl e => rw [e]; exact Nat.le_refl _
+            | inr k => exact sk.1 a k
+          have c2 : Chain i.f A' := chain_weaken fa c'
+          have vA' : Valid A' := fun j m => vA j (List.mem_cons_of_mem a m)
+          have sub : ∀ b, b ∈ A' → b ∈ l := fun b mb => by
+            cases List.mem_cons.mp (hA b (List.mem_cons_of_mem a mb)) with
+            | inr k => exact k
+            | inl e =>
+              have st := chain_start A' i.f c2 vA' b mb
+              have vi := v i (List.mem_cons_self i l)
+              rw [e] at st
+              omega
+          have := grd_optimal l sk.2 vl i.f A' c2 sub
+          omega
+    · rw [grd_skip t i l h]
+      have sub : ∀ b, b ∈ A → b ∈ l := fun b mb => by
+        cases List.mem_cons.mp (hA b mb) with
+        | inr k => exact k
+        | inl e =>
+          have st := chain_start A t c vA b mb
+          rw [e] at st
+          exact absurd st h
+      exact grd_optimal l sk.2 vl t A c sub
+
+/-! ## Sorting by finishing time -/
+
+def insF (x : Iv) : List Iv → List Iv
+  | [] => [x]
+  | y :: l => if x.f ≤ y.f then x :: y :: l else y :: insF x l
+
+def sortF : List Iv → List Iv
+  | [] => []
+  | x :: l => insF x (sortF l)
+
+theorem insF_nil (x : Iv) : insF x [] = [x] := by rw [insF]
+theorem insF_cons (x y : Iv) (l : List Iv) : insF x (y :: l) = if x.f ≤ y.f then x :: y :: l else y :: insF x l := by
+  rw [insF]
+
+theorem mem_insF (x a : Iv) : (l : List Iv) → (a ∈ insF x l ↔ a = x ∨ a ∈ l)
+  | [] => by
+    rw [insF_nil]
+    exact ⟨fun m => Or.inl (List.mem_cons.mp m |>.elim id (fun k => by cases k)), fun h => h.elim
+      (fun e => by rw [e]; exact List.mem_cons_self x []) (fun k => by cases k)⟩
+  | y :: l => by
+    rw [insF_cons]
+    by_cases c : x.f ≤ y.f
+    · rw [if_pos c]
+      exact ⟨fun m => (List.mem_cons.mp m).elim Or.inl Or.inr,
+        fun h => h.elim (fun e => by rw [e]; exact List.mem_cons_self _ _) (List.mem_cons_of_mem x)⟩
+    · rw [if_neg c]
+      have ih := mem_insF x a l
+      constructor
+      · intro m
+        cases List.mem_cons.mp m with
+        | inl e => rw [e]; exact Or.inr (List.mem_cons_self y l)
+        | inr k =>
+          cases ih.mp k with
+          | inl e => exact Or.inl e
+          | inr k2 => exact Or.inr (List.mem_cons_of_mem y k2)
+      · intro h
+        cases h with
+        | inl e => exact List.mem_cons_of_mem y (ih.mpr (Or.inl e))
+        | inr k =>
+          cases List.mem_cons.mp k with
+          | inl e => rw [e]; exact List.mem_cons_self _ _
+          | inr k2 => exact List.mem_cons_of_mem y (ih.mpr (Or.inr k2))
+
+theorem sorted_insF (x : Iv) : (l : List Iv) → SortedF l → SortedF (insF x l)
+  | [], _ => by rw [insF_nil, SortedF, SortedF]; exact ⟨fun j m => by cases m, trivial⟩
+  | y :: l, so => by
+    have sk := sortedF_cons y l so
+    rw [insF_cons]
+    by_cases c : x.f ≤ y.f
+    · rw [if_pos c, SortedF]
+      refine ⟨fun j m => ?_, so⟩
+      cases List.mem_cons.mp m with
+      | inl e => rw [e]; exact c
+      | inr k => have := sk.1 j k; omega
+    · rw [if_neg c, SortedF]
+      refine ⟨fun j m => ?_, sorted_insF x l sk.2⟩
+      cases (mem_insF x j l).mp m with
+      | inl e => rw [e]; omega
+      | inr k => exact sk.1 j k
+
+theorem sortF_sorted : (l : List Iv) → SortedF (sortF l)
+  | [] => by rw [sortF, SortedF]; trivial
+  | x :: l => by rw [sortF]; exact sorted_insF x _ (sortF_sorted l)
+
+theorem mem_sortF (a : Iv) : (l : List Iv) → (a ∈ sortF l ↔ a ∈ l)
+  | [] => by rw [sortF]
+  | x :: l => by
+    rw [sortF]
+    refine (mem_insF x a _).trans ⟨fun h => h.elim (fun e => by rw [e]; exact List.mem_cons_self x l)
+      (fun k => List.mem_cons_of_mem x ((mem_sortF a l).mp k)), fun m => ?_⟩
+    cases List.mem_cons.mp m with
+    | inl e => exact Or.inl e
+    | inr k => exact Or.inr ((mem_sortF a l).mpr k)
+
+def schedule (l : List Iv) : List Iv := grd 0 (sortF l)
+
+/-- **Earliest finish first is optimal.** -/
+theorem schedule_optimal (l : List Iv) (v : Valid l) :
+    Chain 0 (schedule l) ∧ (∀ a, a ∈ schedule l → a ∈ l) ∧
+    ∀ A, Chain 0 A → (∀ a, a ∈ A → a ∈ l) → A.length ≤ (schedule l).length unfolding schedule := by
+  have vs : Valid (sortF l) := fun i m => v i ((mem_sortF i l).mp m)
+  refine ⟨grd_chain _ 0, fun a m => (mem_sortF a l).mp (grd_sub _ 0 a m), fun A c hA => ?_⟩
+  exact grd_optimal _ (sortF_sorted l) vs 0 A c (fun a m => (mem_sortF a l).mpr (hA a m))
+
+end Interval
+end Leecs

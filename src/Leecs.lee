@@ -81,3 +81,4 @@ import Leecs.Database.FD
 import Leecs.Info.Kolmogorov
 import Leecs.Algo.Amortized
 import Leecs.Database.Serial
+import Leecs.Algo.Interval

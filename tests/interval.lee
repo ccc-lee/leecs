@@ -1,0 +1,32 @@
+-- Interval scheduling: earliest finish first vs brute force.
+import Leecs.Algo.Interval
+
+open Leecs Leecs.Interval
+
+def iv (s f : Nat) : Iv := ⟨s, f⟩
+def showI (i : Iv) : String := s!"[{i.s},{i.f})"
+
+/-- CLRS 16.1 activities. -/
+def acts : List Iv :=
+  [iv 1 4, iv 3 5, iv 0 6, iv 5 7, iv 3 9, iv 5 9, iv 6 10, iv 8 11, iv 8 12, iv 2 14, iv 12 16]
+
+def subsets : List Iv → List (List Iv)
+  | [] => [[]]
+  | x :: l => subsets l ++ (subsets l).map (fun s => x :: s)
+
+def compatible (A : List Iv) : Bool :=
+  A.all (fun a => A.all (fun b => (a.s == b.s && a.f == b.f) || a.f ≤ b.s || b.f ≤ a.s))
+
+def best (l : List Iv) : Nat := ((subsets l).filter compatible).foldl (fun m A => Nat.max m A.length) 0
+
+def lines : List String :=
+  [s!"greedy: {(schedule acts).map showI} ({(schedule acts).length} activities)",
+   s!"brute-force optimum: {best acts}",
+   s!"taking them in the given order instead: {(grd 0 [iv 2 14, iv 1 4, iv 5 7, iv 8 11, iv 12 16]).length} vs optimal {(schedule [iv 2 14, iv 1 4, iv 5 7, iv 8 11, iv 12 16]).length}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: greedy: [[1,4), [5,7), [8,11), [12,16)] (4 activities)
+-- expect: brute-force optimum: 4
+-- expect: taking them in the given order instead: 1 vs optimal 4

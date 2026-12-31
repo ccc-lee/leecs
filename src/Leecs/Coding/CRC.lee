@@ -1,0 +1,295 @@
+/-! # Cyclic redundancy checks
+
+Bits are fed most significant first into a `k`-bit shift register; the
+generator polynomial `x^k + g` is given by its low coefficients `g`
+(`|g| = k`). When the bit shifted out is 1, the register is XORed with `g`
+(division over GF(2), Peterson and Brown 1961).
+- **`run_lin`**: the register map is linear over XOR;
+- `crc g m` is the remainder of `m · x^k`; **`crc_check`**: the codeword
+  `m ++ crc g m` has syndrome zero;
+- **`detect`**: a codeword hit by an error `e` has the syndrome of `e` alone,
+  so `e` is caught exactly when its syndrome is nonzero;
+- **`single_bit`**: when the constant term of `g` is 1, every single-bit error
+  is caught. -/
+import Std.Arith
+import Std.List
+
+namespace Leecs
+namespace CRC
+
+def bx : Bool → Bool → Bool
+  | false, b => b
+  | true, b => !b
+
+def xorL : List Bool → List Bool → List Bool
+  | a :: l, b :: m => bx a b :: xorL l m
+  | _, _ => []
+
+def zs : Nat → List Bool
+  | 0 => []
+  | k + 1 => false :: zs k
+
+def sel : Bool → List Bool → List Bool → List Bool
+  | false, _, y => y
+  | true, g, y => xorL y g
+
+def step (g : List Bool) : List Bool → Bool → List Bool
+  | [], _ => []
+  | x :: rest, b => sel x g (rest ++ [b])
+
+def run (g : List Bool) : List Bool → List Bool → List Bool
+  | r, [] => r
+  | r, b :: bs => run g (step g r b) bs
+
+theorem bx_fl (b : Bool) : bx false b = b := by cases b <;> decide
+theorem bx_rf (b : Bool) : bx b false = b := by cases b <;> decide
+theorem bx_self (b : Bool) : bx b b = false := by cases b <;> decide
+theorem bx_ft_t : bx false true = true := by decide
+theorem bx_tf (x y z : Bool) : bx (bx x y) z = bx (bx x z) y := by cases x <;> cases y <;> cases z <;> decide
+theorem bx_ft (x y z : Bool) : bx (bx x y) z = bx x (bx y z) := by cases x <;> cases y <;> cases z <;> decide
+theorem bx_tt (x y z : Bool) : bx x y = bx (bx x z) (bx y z) := by cases x <;> cases y <;> cases z <;> decide
+theorem bx_00 : bx false false = false := by decide
+theorem bx_01 : bx false true = true := by decide
+theorem bx_10 : bx true false = true := by decide
+theorem bx_11 : bx true true = false := by decide
+
+theorem xorL_cc (a b : Bool) (l m : List Bool) : xorL (a :: l) (b :: m) = bx a b :: xorL l m unfolding xorL := rfl
+theorem xorL_nil (m : List Bool) : xorL [] m = [] unfolding xorL := by cases m <;> rfl
+theorem zs_zero : zs 0 = [] := by rw [zs]
+theorem zs_succ (k : Nat) : zs (k + 1) = false :: zs k := by rw [zs]
+theorem sel_f (g y : List Bool) : sel false g y = y := by rw [sel]
+theorem sel_t (g y : List Bool) : sel true g y = xorL y g := by rw [sel]
+theorem step_nil (g : List Bool) (b : Bool) : step g [] b = [] := by rw [step]
+theorem step_cons (g : List Bool) (x : Bool) (rest : List Bool) (b : Bool) : step g (x :: rest) b = sel x g (rest ++ [b]) := by
+  rw [step]
+theorem run_nil (g r : List Bool) : run g r [] = r unfolding run := rfl
+theorem run_cons (g r : List Bool) (b : Bool) (bs : List Bool) : run g r (b :: bs) = run g (step g r b) bs unfolding run := rfl
+
+/-! ## XOR on lists -/
+
+theorem len_xorL : (a b : List Bool) → a.length = b.length → (xorL a b).length = a.length
+  | [], b, _ => by rw [xorL_nil]
+  | a :: l, [], h => by rw [List.length_cons, List.length_nil] at h; omega
+  | a :: l, b :: m, h => by
+    rw [List.length_cons, List.length_cons] at h
+    rw [xorL_cc, List.length_cons, List.length_cons, len_xorL l m (by omega)]
+
+theorem len_zs : (k : Nat) → (zs k).length = k
+  | 0 => by rw [zs_zero, List.length_nil]
+  | k + 1 => by rw [zs_succ, List.length_cons, len_zs k]
+
+theorem xorL_snoc : (a c : List Bool) → (x y : Bool) → a.length = c.length → xorL (a ++ [x]) (c ++ [y]) = xorL a c ++ [bx x y]
+  | [], [], x, y, _ => by rw [List.nil_append, List.nil_append, xorL_cc, xorL_nil, List.nil_append]
+  | [], _ :: _, _, _, h => by rw [List.length_nil, List.length_cons] at h; omega
+  | _ :: _, [], _, _, h => by rw [List.length_nil, List.length_cons] at h; omega
+  | a :: l, c :: m, x, y, h => by
+    rw [List.length_cons, List.length_cons] at h
+    rw [List.cons_append, List.cons_append, xorL_cc, xorL_cc, xorL_snoc l m x y (by omega), List.cons_append]
+
+theorem xor_zs_l : (k : Nat) → (r : List Bool) → r.length = k → xorL (zs k) r = r
+  | 0, [], _ => by rw [zs_zero, xorL_nil]
+  | 0, _ :: _, h => by rw [List.length_cons] at h; omega
+  | k + 1, [], h => by rw [List.length_nil] at h; omega
+  | k + 1, b :: r, h => by
+    rw [List.length_cons] at h
+    rw [zs_succ, xorL_cc, xor_zs_l k r (by omega), bx_fl]
+
+theorem xor_zs_r : (k : Nat) → (r : List Bool) → r.length = k → xorL r (zs k) = r
+  | 0, [], _ => by rw [zs_zero, xorL_nil]
+  | 0, _ :: _, h => by rw [List.length_cons] at h; omega
+  | k + 1, [], h => by rw [List.length_nil] at h; omega
+  | k + 1, b :: r, h => by
+    rw [List.length_cons] at h
+    rw [zs_succ, xorL_cc, xor_zs_r k r (by omega), bx_rf]
+
+theorem xor_self : (r : List Bool) → xorL r r = zs r.length
+  | [] => by rw [xorL_nil, List.length_nil, zs_zero]
+  | b :: r => by rw [xorL_cc, xor_self r, List.length_cons, zs_succ, bx_self]
+
+theorem h_tf : (a b g : List Bool) → a.length = g.length → b.length = g.length →
+    xorL (xorL a b) g = xorL (xorL a g) b
+  | [], b, g, _, _ => by simp only [xorL_nil]
+  | x :: a, [], g, h1, h2 => by rw [List.length_nil] at h2; rw [← h2, List.length_cons] at h1; omega
+  | x :: a, y :: b, [], h1, _ => by rw [List.length_cons, List.length_nil] at h1; omega
+  | x :: a, y :: b, z :: g, h1, h2 => by
+    rw [List.length_cons, List.length_cons] at h1 h2
+    rw [xorL_cc, xorL_cc, xorL_cc, xorL_cc, h_tf a b g (by omega) (by omega), bx_tf]
+
+theorem h_ft : (a b g : List Bool) → a.length = g.length → b.length = g.length →
+    xorL (xorL a b) g = xorL a (xorL b g)
+  | [], b, g, _, _ => by simp only [xorL_nil]
+  | x :: a, [], g, h1, h2 => by rw [List.length_nil] at h2; rw [← h2, List.length_cons] at h1; omega
+  | x :: a, y :: b, [], h1, _ => by rw [List.length_cons, List.length_nil] at h1; omega
+  | x :: a, y :: b, z :: g, h1, h2 => by
+    rw [List.length_cons, List.length_cons] at h1 h2
+    rw [xorL_cc, xorL_cc, xorL_cc, xorL_cc, h_ft a b g (by omega) (by omega), bx_ft]
+
+theorem h_tt : (a b g : List Bool) → a.length = g.length → b.length = g.length →
+    xorL a b = xorL (xorL a g) (xorL b g)
+  | [], b, g, _, _ => by simp only [xorL_nil]
+  | x :: a, [], g, h1, h2 => by rw [List.length_nil] at h2; rw [← h2, List.length_cons] at h1; omega
+  | x :: a, y :: b, [], h1, _ => by rw [List.length_cons, List.length_nil] at h1; omega
+  | x :: a, y :: b, z :: g, h1, h2 => by
+    rw [List.length_cons, List.length_cons] at h1 h2
+    rw [xorL_cc, xorL_cc, xorL_cc, xorL_cc, ← h_tt a b g (by omega) (by omega), ← bx_tt]
+
+theorem sel_lin (x1 x2 : Bool) (g y1 y2 : List Bool) (h1 : y1.length = g.length) (h2 : y2.length = g.length) :
+    sel (bx x1 x2) g (xorL y1 y2) = xorL (sel x1 g y1) (sel x2 g y2) := by
+  cases x1 <;> cases x2
+  · rw [bx_00, sel_f, sel_f, sel_f]
+  · rw [bx_01, sel_t, sel_f, sel_t, h_ft y1 y2 g h1 h2]
+  · rw [bx_10, sel_t, sel_t, sel_f, h_tf y1 y2 g h1 h2]
+  · rw [bx_11, sel_f, sel_t, sel_t, h_tt y1 y2 g h1 h2]
+
+/-! ## The register map is linear -/
+
+theorem len_step (g : List Bool) : (r : List Bool) → (b : Bool) → r.length = g.length → (step g r b).length = g.length
+  | [], b, h => by rw [List.length_nil] at h; rw [step_nil, List.length_nil]; exact h
+  | x :: rest, b, h => by
+    rw [step_cons]
+    have e : (rest ++ [b]).length = g.length := by rw [List.length_append, List.length_cons, List.length_nil]; rw [List.length_cons] at h; omega
+    cases x
+    · rw [sel_f]; exact e
+    · rw [sel_t, len_xorL _ _ (by rw [e]), e]
+
+theorem step_lin (g : List Bool) : (r1 r2 : List Bool) → (b1 b2 : Bool) → r1.length = g.length → r2.length = g.length →
+    step g (xorL r1 r2) (bx b1 b2) = xorL (step g r1 b1) (step g r2 b2)
+  | [], r2, b1, b2, _, _ => by rw [xorL_nil, step_nil, step_nil, xorL_nil]
+  | x :: t, [], b1, b2, h1, h2 => by rw [List.length_nil] at h2; rw [← h2, List.length_cons] at h1; omega
+  | x1 :: t1, x2 :: t2, b1, b2, h1, h2 => by
+    rw [List.length_cons] at h1 h2
+    rw [xorL_cc, step_cons, step_cons, step_cons, ← xorL_snoc t1 t2 b1 b2 (by omega)]
+    exact sel_lin x1 x2 g _ _ (by rw [List.length_append, List.length_cons, List.length_nil]; omega)
+      (by rw [List.length_append, List.length_cons, List.length_nil]; omega)
+
+/-- **The register map is linear over XOR.** -/
+theorem run_lin (g : List Bool) : (bs1 bs2 r1 r2 : List Bool) → bs1.length = bs2.length → r1.length = g.length →
+    r2.length = g.length → run g (xorL r1 r2) (xorL bs1 bs2) = xorL (run g r1 bs1) (run g r2 bs2)
+  | [], [], r1, r2, _, _, _ => by rw [xorL_nil, run_nil, run_nil, run_nil]
+  | [], _ :: _, _, _, h, _, _ => by rw [List.length_nil, List.length_cons] at h; omega
+  | b :: bs, [], r1, r2, h, _, _ => by rw [List.length_cons, List.length_nil] at h; omega
+  | b1 :: bs1, b2 :: bs2, r1, r2, h, h1, h2 => by
+    rw [List.length_cons, List.length_cons] at h
+    rw [xorL_cc, run_cons, run_cons, run_cons, step_lin g r1 r2 b1 b2 h1 h2]
+    exact run_lin g bs1 bs2 _ _ (by omega) (len_step g r1 b1 h1) (len_step g r2 b2 h2)
+
+theorem run_append (g : List Bool) : (a b r : List Bool) → run g r (a ++ b) = run g (run g r a) b
+  | [], b, r => by rw [List.nil_append, run_nil]
+  | x :: a, b, r => by rw [List.cons_append, run_cons, run_cons, run_append g a b]
+
+/-- Feeding bits into a register with enough leading zeros only shifts. -/
+theorem runZ (g : List Bool) : (x : List Bool) → (i : Nat) → (y : List Bool) → x.length ≤ i →
+    run g (zs i ++ y) x = zs (i - x.length) ++ (y ++ x)
+  | [], i, y, _ => by rw [run_nil, List.length_nil, List.append_nil, show i - 0 = i by omega]
+  | b :: x, 0, y, h => by rw [List.length_cons] at h; omega
+  | b :: x, i + 1, y, h => by
+    rw [List.length_cons] at h
+    rw [run_cons, zs_succ, List.cons_append, step_cons, sel_f, List.append_assoc, runZ g x i (y ++ [b]) (by omega),
+      List.length_cons, show i + 1 - (x.length + 1) = i - x.length by omega, List.append_assoc, List.cons_append, List.nil_append]
+
+theorem run_zero (g x : List Bool) (h : x.length = g.length) : run g (zs g.length) x = x := by
+  have := runZ g x g.length [] (by omega)
+  rw [List.append_nil, List.nil_append, show g.length - x.length = 0 by omega, zs_zero, List.nil_append] at this
+  exact this
+
+/-! ## Codewords and error detection -/
+
+def crc (g m : List Bool) : List Bool := run g (zs g.length) (m ++ zs g.length)
+
+def syndrome (g c : List Bool) : List Bool := run g (zs g.length) c
+
+theorem syndrome_def (g c : List Bool) : syndrome g c = run g (zs g.length) c unfolding syndrome := rfl
+
+theorem len_run (g : List Bool) : (bs r : List Bool) → r.length = g.length → (run g r bs).length = g.length
+  | [], r, h => by rw [run_nil]; exact h
+  | b :: bs, r, h => by rw [run_cons]; exact len_run g bs _ (len_step g r b h)
+
+/-- **Codewords pass the check.** -/
+theorem crc_check (g m : List Bool) : syndrome g (m ++ crc g m) = zs g.length unfolding syndrome crc := by
+  show run g (zs g.length) (m ++ run g (zs g.length) (m ++ zs g.length)) = zs g.length
+  rw [run_append, run_append]
+  generalize hS : run g (zs g.length) m = S
+  have lS : S.length = g.length := by rw [← hS]; exact len_run g m _ (len_zs _)
+  generalize hr : run g S (zs g.length) = r
+  have lr : r.length = g.length := by rw [← hr]; exact len_run g _ S lS
+  have e := run_lin g (zs g.length) r S (zs g.length) (by rw [len_zs, lr]) lS (len_zs _)
+  rw [xor_zs_r _ S lS, xor_zs_l _ r lr, hr, run_zero g r lr, xor_self, lr] at e
+  exact e
+
+theorem syn_lin (g c e : List Bool) (h : c.length = e.length) :
+    syndrome g (xorL c e) = xorL (syndrome g c) (syndrome g e) unfolding syndrome := by
+  have := run_lin g c e (zs g.length) (zs g.length) h (len_zs _) (len_zs _)
+  rw [xor_self, len_zs] at this
+  exact this
+
+/-- **An error is caught exactly when its own syndrome is nonzero.** -/
+theorem detect (g m e : List Bool) (h : (m ++ crc g m).length = e.length) :
+    syndrome g (xorL (m ++ crc g m) e) = syndrome g e := by
+  rw [syn_lin g _ e h, crc_check]
+  exact xor_zs_l _ _ (by rw [syndrome_def]; exact len_run g e _ (len_zs _))
+
+/-! ## Single-bit errors -/
+
+def anyB : List Bool → Bool
+  | [] => false
+  | x :: l => x || anyB l
+
+theorem anyB_nil : anyB [] = false := by rw [anyB]
+theorem anyB_cons (x : Bool) (l : List Bool) : anyB (x :: l) = (x || anyB l) := by rw [anyB]
+
+theorem anyB_snoc_t : (l : List Bool) → anyB (l ++ [true]) = true
+  | [] => by rw [List.nil_append, anyB_cons]
+  | x :: l => by rw [List.cons_append, anyB_cons, anyB_snoc_t l]; cases x <;> rfl
+
+theorem anyB_snoc_f : (l : List Bool) → anyB (l ++ [false]) = anyB l
+  | [] => by rw [List.nil_append, anyB_cons, anyB_nil]
+  | x :: l => by rw [List.cons_append, anyB_cons, anyB_snoc_f l, anyB_cons]
+
+theorem anyB_zs : (k : Nat) → anyB (zs k) = false
+  | 0 => by rw [zs_zero, anyB_nil]
+  | k + 1 => by rw [zs_succ, anyB_cons, anyB_zs k]
+
+theorem zs_snoc : (k : Nat) → zs k ++ [false] = zs (k + 1)
+  | 0 => by rw [zs_zero, List.nil_append, zs_succ, zs_zero]
+  | k + 1 => by rw [zs_succ, List.cons_append, zs_snoc k, zs_succ (k + 1)]
+
+theorem step_zs_f (g : List Bool) (k : Nat) : step g (zs (k + 1)) false = zs (k + 1) := by
+  rw [zs_succ, step_cons, sel_f, zs_snoc, zs_succ]
+
+theorem run_zs_f (g : List Bool) (k : Nat) : (a : Nat) → run g (zs (k + 1)) (zs a) = zs (k + 1)
+  | 0 => by rw [zs_zero, run_nil]
+  | a + 1 => by rw [zs_succ a, run_cons, step_zs_f, run_zs_f g k a]
+
+/-- With constant term 1, a nonzero register stays nonzero when zeros are fed. -/
+theorem nz_step (g0 : List Bool) : (r : List Bool) → r.length = g0.length + 1 → anyB r = true →
+    anyB (step (g0 ++ [true]) r false) = true
+  | [], h, _ => by rw [List.length_nil] at h; omega
+  | x :: rest, h, nz => by
+    rw [List.length_cons] at h
+    rw [step_cons]
+    cases x
+    · rw [sel_f, anyB_snoc_f]
+      rw [anyB_cons] at nz
+      exact nz
+    · rw [sel_t, xorL_snoc rest g0 false true (by omega), bx_01]
+      exact anyB_snoc_t _
+
+theorem nz_run (g0 : List Bool) : (a : Nat) → (r : List Bool) → r.length = g0.length + 1 → anyB r = true →
+    anyB (run (g0 ++ [true]) r (zs a)) = true
+  | 0, r, _, nz => by rw [zs_zero, run_nil]; exact nz
+  | a + 1, r, h, nz => by
+    rw [zs_succ, run_cons]
+    have l := len_step (g0 ++ [true]) r false (by rw [List.length_append, List.length_cons, List.length_nil]; exact h)
+    rw [List.length_append, List.length_cons, List.length_nil] at l
+    exact nz_run g0 a _ l (nz_step g0 r h nz)
+
+/-- **Every single-bit error is caught** when the generator's constant term is 1. -/
+theorem single_bit (g0 : List Bool) (a b : Nat) :
+    anyB (syndrome (g0 ++ [true]) (zs a ++ true :: zs b)) = true := by
+  have L : (g0 ++ [true]).length = g0.length + 1 := by rw [List.length_append, List.length_cons, List.length_nil]
+  rw [syndrome_def, L, run_append, run_zs_f, run_cons, zs_succ, step_cons]
+  have lr : (zs g0.length ++ [true]).length = g0.length + 1 := by rw [List.length_append, len_zs, List.length_cons, List.length_nil]
+  exact nz_run g0 b _ (by rw [sel_f]; exact lr) (by rw [sel_f]; exact anyB_snoc_t _)
+
+end CRC
+end Leecs

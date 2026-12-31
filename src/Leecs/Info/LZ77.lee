@@ -1,0 +1,179 @@
+/-! # LZ77 compression
+
+A text (a list of symbols) is coded as tokens: a literal symbol, or
+`copy d l`, "repeat `l` symbols starting `d` back in what has been decoded
+so far". Copies may overlap the text they produce (`copy 1 5` after `a`
+gives `aaaaa`). The decoder keeps the decoded text reversed, so the symbol
+`d` back is element `d - 1`.
+
+The encoder looks back over a window of `W` positions, takes the distance
+whose copy matches longest (`ml` measures a match by running the decoder),
+and emits a copy when it covers at least three symbols, a literal otherwise.
+- `copy_ok`: a copy of length at most the match length decodes to exactly the
+  next symbols of the input;
+- **`lz77_correct`**: `decode (encode W s) = s` for every window and text:
+  compression is lossless. -/
+import Std.Arith
+import Std.List
+
+namespace Leecs
+namespace LZ77
+
+inductive Tok where
+  | lit (c : Nat)
+  | copy (d l : Nat)
+
+open Tok
+
+/-- Element `i` (0 if missing). -/
+def at : List Nat → Nat → Nat
+  | [], _ => 0
+  | x :: _, 0 => x
+  | _ :: r, i + 1 => at r i
+
+/-- Push the symbols of `xs` in order onto the reversed text `r`. -/
+def revApp : List Nat → List Nat → List Nat
+  | [], r => r
+  | x :: xs, r => revApp xs (x :: r)
+
+def dp : Nat → List Nat → List Nat
+  | 0, l => l
+  | _ + 1, [] => []
+  | n + 1, _ :: l => dp n l
+
+/-- Copy `l` symbols from distance `d`, one at a time. -/
+def cp (d : Nat) : Nat → List Nat → List Nat
+  | 0, r => r
+  | l + 1, r => cp d l (at r (d - 1) :: r)
+
+def dec1 (r : List Nat) : Tok → List Nat
+  | lit c => c :: r
+  | copy d l => cp d l r
+
+def go (r : List Nat) : List Tok → List Nat
+  | [] => r
+  | t :: ts => go (dec1 r t) ts
+
+def decode (ts : List Tok) : List Nat := (go [] ts).reverse
+
+/-- How far a copy from distance `d` matches the rest of the input. -/
+def ml (d : Nat) : List Nat → List Nat → Nat
+  | _, [] => 0
+  | r, x :: xs => if at r (d - 1) = x then ml d (x :: r) xs + 1 else 0
+
+/-- The distance in `1 … min W |r|` with the longest match. -/
+def better (r rest : List Nat) (b d : Nat) : Nat := if ml b r rest < ml d r rest then d else b
+
+def best (r rest : List Nat) : Nat → Nat
+  | 0 => 1
+  | d + 1 => better r rest (best r rest d) (d + 1)
+
+def hd : List Nat → Nat
+  | [] => 0
+  | x :: _ => x
+def tl : List Nat → List Nat
+  | [] => []
+  | _ :: xs => xs
+
+/-- One encoding step: the token, the decoder's state after it, and the rest of the input. -/
+def pickL (r rest : List Nat) (d l : Nat) : Tok × List Nat × List Nat :=
+  if 3 ≤ l then (copy d l, cp d l r, dp l rest) else (lit (hd rest), hd rest :: r, tl rest)
+
+def pick (W : Nat) (r rest : List Nat) : Tok × List Nat × List Nat :=
+  pickL r rest (best r rest (if W ≤ r.length then W else r.length))
+    (ml (best r rest (if W ≤ r.length then W else r.length)) r rest)
+
+def enc (W : Nat) : Nat → List Nat → List Nat → List Tok
+  | 0, _, rest => rest.map lit
+  | _ + 1, _, [] => []
+  | n + 1, r, x :: xs => (pick W r (x :: xs)).1 :: enc W n (pick W r (x :: xs)).2.1 (pick W r (x :: xs)).2.2
+
+def encode (W : Nat) (s : List Nat) : List Tok := enc W s.length [] s
+
+/-! ## Correctness -/
+
+theorem revApp_nil (r : List Nat) : revApp [] r = r unfolding revApp := rfl
+theorem revApp_cons (x : Nat) (xs r : List Nat) : revApp (x :: xs) r = revApp xs (x :: r) unfolding revApp := rfl
+theorem cp_zero (d : Nat) (r : List Nat) : cp d 0 r = r unfolding cp := rfl
+theorem cp_succ (d l : Nat) (r : List Nat) : cp d (l + 1) r = cp d l (at r (d - 1) :: r) unfolding cp := rfl
+theorem dp_zero (l : List Nat) : dp 0 l = l unfolding dp := by cases l <;> rfl
+theorem dp_succ (n x : Nat) (l : List Nat) : dp (n + 1) (x :: l) = dp n l unfolding dp := rfl
+theorem ml_nil (d : Nat) (r : List Nat) : ml d r [] = 0 unfolding ml := rfl
+theorem ml_cons (d : Nat) (r : List Nat) (x : Nat) (xs : List Nat) :
+    ml d r (x :: xs) = if at r (d - 1) = x then ml d (x :: r) xs + 1 else 0 := by rw [ml]
+theorem go_nil (r : List Nat) : go r [] = r unfolding go := rfl
+theorem go_cons (r : List Nat) (t : Tok) (ts : List Tok) : go r (t :: ts) = go (dec1 r t) ts unfolding go := rfl
+theorem dec1_lit (r : List Nat) (c : Nat) : dec1 r (lit c) = c :: r unfolding dec1 := rfl
+theorem dec1_copy (r : List Nat) (d l : Nat) : dec1 r (copy d l) = cp d l r unfolding dec1 := rfl
+
+/-- **A copy within the match length reproduces the input.** -/
+theorem copy_ok (d : Nat) : (l : Nat) → (r rest : List Nat) → l ≤ ml d r rest → revApp rest r = revApp (dp l rest) (cp d l r)
+  | 0, r, rest, _ => by rw [dp_zero, cp_zero]
+  | l + 1, r, [], h => by rw [ml_nil] at h; omega
+  | l + 1, r, x :: xs, h => by
+    rw [ml_cons] at h
+    by_cases e : at r (d - 1) = x
+    · rw [if_pos e] at h
+      rw [revApp_cons, dp_succ, cp_succ, e]
+      exact copy_ok d l (x :: r) xs (by omega)
+    · rw [if_neg e] at h; omega
+
+theorem hd_cons (x : Nat) (xs : List Nat) : hd (x :: xs) = x unfolding hd := rfl
+theorem tl_cons (x : Nat) (xs : List Nat) : tl (x :: xs) = xs unfolding tl := rfl
+
+theorem pickL_ok (r : List Nat) (x : Nat) (xs : List Nat) (d l : Nat) (hl : l = ml d r (x :: xs)) :
+    dec1 r (pickL r (x :: xs) d l).1 = (pickL r (x :: xs) d l).2.1 ∧
+    revApp (x :: xs) r = revApp (pickL r (x :: xs) d l).2.2 (pickL r (x :: xs) d l).2.1 unfolding pickL := by
+  by_cases h3 : 3 ≤ l
+  · show dec1 r (if 3 ≤ l then (copy d l, cp d l r, dp l (x :: xs)) else (lit (hd (x :: xs)), hd (x :: xs) :: r, tl (x :: xs))).1 =
+        (if 3 ≤ l then (copy d l, cp d l r, dp l (x :: xs)) else (lit (hd (x :: xs)), hd (x :: xs) :: r, tl (x :: xs))).2.1 ∧
+      revApp (x :: xs) r = revApp
+        (if 3 ≤ l then (copy d l, cp d l r, dp l (x :: xs)) else (lit (hd (x :: xs)), hd (x :: xs) :: r, tl (x :: xs))).2.2
+        (if 3 ≤ l then (copy d l, cp d l r, dp l (x :: xs)) else (lit (hd (x :: xs)), hd (x :: xs) :: r, tl (x :: xs))).2.1
+    rw [if_pos h3]
+    exact ⟨dec1_copy r d l, copy_ok d l r (x :: xs) (by rw [hl]; omega)⟩
+  · show dec1 r (if 3 ≤ l then (copy d l, cp d l r, dp l (x :: xs)) else (lit (hd (x :: xs)), hd (x :: xs) :: r, tl (x :: xs))).1 =
+        (if 3 ≤ l then (copy d l, cp d l r, dp l (x :: xs)) else (lit (hd (x :: xs)), hd (x :: xs) :: r, tl (x :: xs))).2.1 ∧
+      revApp (x :: xs) r = revApp
+        (if 3 ≤ l then (copy d l, cp d l r, dp l (x :: xs)) else (lit (hd (x :: xs)), hd (x :: xs) :: r, tl (x :: xs))).2.2
+        (if 3 ≤ l then (copy d l, cp d l r, dp l (x :: xs)) else (lit (hd (x :: xs)), hd (x :: xs) :: r, tl (x :: xs))).2.1
+    rw [if_neg h3]
+    show dec1 r (lit (hd (x :: xs))) = hd (x :: xs) :: r ∧ revApp (x :: xs) r = revApp (tl (x :: xs)) (hd (x :: xs) :: r)
+    rw [hd_cons, tl_cons]
+    exact ⟨dec1_lit r x, revApp_cons x xs r⟩
+
+theorem pick_ok (W : Nat) (r : List Nat) (x : Nat) (xs : List Nat) :
+    dec1 r (pick W r (x :: xs)).1 = (pick W r (x :: xs)).2.1 ∧
+    revApp (x :: xs) r = revApp (pick W r (x :: xs)).2.2 (pick W r (x :: xs)).2.1 unfolding pick :=
+  pickL_ok r x xs _ _ rfl
+
+theorem enc_zero (W : Nat) (r rest : List Nat) : enc W 0 r rest = rest.map lit unfolding enc := rfl
+theorem enc_nil (W n : Nat) (r : List Nat) : enc W (n + 1) r [] = [] unfolding enc := rfl
+theorem enc_cons (W n : Nat) (r : List Nat) (x : Nat) (xs : List Nat) :
+    enc W (n + 1) r (x :: xs) = (pick W r (x :: xs)).1 :: enc W n (pick W r (x :: xs)).2.1 (pick W r (x :: xs)).2.2
+    unfolding enc := rfl
+
+theorem go_lits : (rest r : List Nat) → go r (rest.map lit) = revApp rest r
+  | [], r => by rw [List.map_nil, go_nil, revApp_nil]
+  | x :: xs, r => by rw [List.map_cons, go_cons, dec1_lit, revApp_cons, go_lits xs (x :: r)]
+
+/-- Decoding the encoder's tokens from state `r` pushes the whole input onto `r`. -/
+theorem go_enc (W : Nat) : (n : Nat) → (r rest : List Nat) → go r (enc W n r rest) = revApp rest r
+  | 0, r, rest => by rw [enc_zero, go_lits]
+  | n + 1, r, [] => by rw [enc_nil, go_nil, revApp_nil]
+  | n + 1, r, x :: xs => by
+    have k := pick_ok W r x xs
+    rw [enc_cons, go_cons, k.1, go_enc W n, ← k.2]
+
+theorem revApp_eq : (xs r : List Nat) → revApp xs r = xs.reverse ++ r
+  | [], r => by rw [revApp_nil, List.reverse_nil, List.nil_append]
+  | x :: xs, r => by
+    rw [revApp_cons, revApp_eq xs (x :: r), List.reverse_cons, List.append_assoc, List.cons_append, List.nil_append]
+
+/-- **LZ77 is lossless.** -/
+theorem lz77_correct (W : Nat) (s : List Nat) : decode (encode W s) = s unfolding decode encode := by
+  show (go [] (enc W s.length [] s)).reverse = s
+  rw [go_enc, revApp_eq, List.append_nil, List.reverse_reverse]
+
+end LZ77
+end Leecs

@@ -1,0 +1,29 @@
+-- LZ77: tokens for repetitive texts, and the round trip.
+import Leecs.Info.LZ77
+
+open Leecs Leecs.LZ77 Leecs.LZ77.Tok
+
+def codes (s : String) : List Nat := s.toList.map Char.toNat
+def text (l : List Nat) : String := String.mk (l.map Char.ofNat)
+
+def showT : Tok → String
+  | lit c => text [c]
+  | copy d l => s!"<{d},{l}>"
+
+def report (s : String) : String :=
+  let ts := encode 32 (codes s)
+  s!"{s.length} symbols → {ts.length} tokens: {String.join (ts.map showT)}; decodes back: {text (decode ts) == s}"
+
+def lines : List String :=
+  [report "abracadabra abracadabra",
+   report "aaaaaaaaaaaaaaaaaaaa",
+   report "to be or not to be, that is the question",
+   report "abcabcabcabcabcabcx"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: 23 symbols → 10 tokens: abracad<7,4> <12,11>; decodes back: true
+-- expect: 20 symbols → 2 tokens: a<1,19>; decodes back: true
+-- expect: 40 symbols → 34 tokens: to be or not <13,5>, that is<8,3>e question; decodes back: true
+-- expect: 19 symbols → 5 tokens: abc<3,15>x; decodes back: true

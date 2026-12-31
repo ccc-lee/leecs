@@ -116,6 +116,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.83 | 分散式系統：Paxos（Lamport 的投票演算法）安全性，選定的值唯一 | ✅ |
 | v0.84 | 計算機結構：直接對映的回寫式快取對程式不可見 | ✅ |
 | v0.85 | 資料結構：雜湊表（鏈結法）的映射律，Bloom 過濾器無偽陰性，count-min 不低估 | ✅ |
+| v0.86 | 資訊理論：LZ77 壓縮無損（含重疊複製） | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -745,6 +746,11 @@ Hamming(7,4)：**`hamming_corrects`**（任一單一位元翻轉或無錯，症�
 
 `Algo.Hashing`：鏈結法雜湊表（鍵 k 放在 `h k % m` 號桶，任意雜湊函數皆可）：`lookup_insert_same`、`lookup_insert_other`、`lookup_delete_same`、`lookup_delete_other`（滿足有限映射的定律）。
 Bloom 過濾器（m 個位元，每個雜湊函數設一位）：**`bloom_no_false_negative`**（加入過的元素必回報存在；偽陽性可能發生，測試示範一例）。Count-min sketch（每列一個雜湊函數，估計取各列最小值）：**`cms_no_underestimate`**（估計值不小於真實次數）。
+
+## LZ77 壓縮（v0.86 已完成）
+
+`Info.LZ77`：文字編為記號：字面符號，或 `copy d l`（從已解碼文字往回 d 處重複 l 個符號，可與自身重疊，如 `a` 後接 `copy 1 5` 得 `aaaaa`）。編碼器在 W 個位置的視窗中找最長匹配（`ml` 以執行解碼器量測匹配），至少三個符號才用複製。`copy_ok`（長度不超過匹配長度的複製恰解出輸入的下一段）；
+**`lz77_correct`**（對任何視窗與文字 `decode (encode W s) = s`：壓縮無損）。
 
 ## 尚未做的主題（截至 v0.30）
 

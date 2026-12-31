@@ -105,6 +105,7 @@ lee test         # run tests/
 | `Leecs.Distributed.Paxos` | Paxos | safety of Lamport's voting algorithm: two chosen values are equal |
 | `Leecs.Hardware.Cache` | write-back cache | a direct-mapped write-back cache is invisible to programs |
 | `Leecs.Algo.Hashing` | hashing | chained hash tables obey the map laws; Bloom filters have no false negatives; count-min never underestimates |
+| `Leecs.Info.LZ77` | LZ77 | compression with overlapping copies is lossless: decode (encode s) = s |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

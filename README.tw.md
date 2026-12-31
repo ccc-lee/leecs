@@ -105,6 +105,7 @@ lee test         # 執行 tests/
 | `Leecs.Distributed.Paxos` | Paxos | Lamport 投票演算法的安全性：選定的值唯一 |
 | `Leecs.Hardware.Cache` | 回寫式快取 | 直接對映回寫式快取對程式不可見 |
 | `Leecs.Algo.Hashing` | 雜湊 | 鏈結雜湊表滿足映射律；Bloom 過濾器無偽陰性；count-min 不低估 |
+| `Leecs.Info.LZ77` | LZ77 | 含重疊複製的壓縮無損：decode (encode s) = s |
 | `Leecs.Grammar.CFG` | 上下文無關文法、推導樹語意 | `S → aSb \| ε` 恰好產生 aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | 無限制文法、喬姆斯基層級、BFS 產生器 | 算出的改寫都是推導步；產生的字都在語言中 |
 | `Leecs.Grammar.Examples` | aⁿbᵐ、aⁿbⁿ、回文、括號、aⁿbⁿcⁿ、a^(2^k) | 短字上文法 = 辨識器（測試） |

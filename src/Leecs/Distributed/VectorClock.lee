@@ -1,0 +1,279 @@
+/-! # Vector clocks
+
+Runs, events and happens-before `HB` as in `Distributed.Lamport`. Each process
+keeps a vector with one entry per process (Fidge 1988, Mattern 1989): an event
+at `p` first merges in the vector carried by a received message (pointwise
+maximum), then adds one to entry `p`; a send attaches the new vector. `V ev k`
+is the vector of event `k`.
+- `invC`/`invM`: a process's vector is that of its own latest event (or zero),
+  and a message's vector is that of its send (or zero);
+- **`vc_order`**: if `i` happens before `j` then `V i ≤ V j` pointwise, with
+  strict inequality at `j`'s process (messages are sent once: `OneSend`);
+- **`vc_complete`**: one entry decides causality: `V i p ≤ V j p` for `i`'s
+  process `p` implies `i = j` or `i` happens before `j`;
+- **`strong_clock`**: for `i ≠ j`, `i` happens before `j` exactly when
+  `V i ≤ V j` (Lamport's scalar clocks only give one direction). -/
+import Std.Arith
+import Leecs.Distributed.Lamport
+
+namespace Leecs
+namespace VectorClock
+
+open Leecs.Lamport (Ev proc HB OneSend proc_loc proc_send proc_recv mx le_mx_l le_mx_r)
+
+abbrev Vec := Nat → Nat
+
+def updV (f : Nat → Vec) (x : Nat) (v : Vec) : Nat → Vec := fun y => if y = x then v else f y
+def inc (v : Vec) (p : Nat) : Vec := fun q => if q = p then v q + 1 else v q
+
+theorem updV_same (f : Nat → Vec) (x : Nat) (v : Vec) : updV f x v x = v unfolding updV := by
+  show (if x = x then v else f x) = v; rw [if_pos rfl]
+theorem updV_other (f : Nat → Vec) (x : Nat) (v : Vec) (y : Nat) (h : ¬ y = x) : updV f x v y = f y unfolding updV := by
+  show (if y = x then v else f y) = f y; rw [if_neg h]
+theorem inc_self (v : Vec) (p : Nat) : inc v p p = v p + 1 unfolding inc := by
+  show (if p = p then v p + 1 else v p) = v p + 1; rw [if_pos rfl]
+theorem inc_other (v : Vec) (p q : Nat) (h : ¬ q = p) : inc v p q = v q unfolding inc := by
+  show (if q = p then v q + 1 else v q) = v q; rw [if_neg h]
+theorem inc_ge (v : Vec) (p q : Nat) : v q ≤ inc v p q := by
+  by_cases h : q = p
+  · rw [h, inc_self]; omega
+  · rw [inc_other v p q h]; omega
+
+structure St where
+  C : Nat → Vec
+  M : Nat → Vec
+
+/-- The merged vector before the increment. -/
+def pre (s : St) : Ev → Vec
+  | .loc p => s.C p
+  | .send p _ => s.C p
+  | .recv p m => fun q => mx (s.C p q) (s.M m q)
+
+def newM (s : St) : Ev → Nat → Vec
+  | .loc _ => s.M
+  | .send p m => updV s.M m (inc (s.C p) p)
+  | .recv _ _ => s.M
+
+def apply (s : St) (e : Ev) : St := ⟨updV s.C (proc e) (inc (pre s e) (proc e)), newM s e⟩
+
+def st (ev : Nat → Ev) : Nat → St
+  | 0 => ⟨fun _ _ => 0, fun _ _ => 0⟩
+  | k + 1 => apply (st ev k) (ev k)
+
+/-- The vector of event `k`. -/
+def V (ev : Nat → Ev) (k : Nat) : Vec := inc (pre (st ev k) (ev k)) (proc (ev k))
+
+theorem apply_C (s : St) (e : Ev) : (apply s e).C = updV s.C (proc e) (inc (pre s e) (proc e)) unfolding apply := rfl
+theorem apply_M (s : St) (e : Ev) : (apply s e).M = newM s e unfolding apply := rfl
+theorem st_zero_C (ev : Nat → Ev) (p q : Nat) : (st ev 0).C p q = 0 unfolding st := rfl
+theorem st_zero_M (ev : Nat → Ev) (m q : Nat) : (st ev 0).M m q = 0 unfolding st := rfl
+theorem st_succ (ev : Nat → Ev) (k : Nat) : st ev (k + 1) = apply (st ev k) (ev k) unfolding st := rfl
+theorem V_def (ev : Nat → Ev) (k : Nat) : V ev k = inc (pre (st ev k) (ev k)) (proc (ev k)) unfolding V := rfl
+theorem pre_loc (s : St) (p : Nat) : pre s (.loc p) = s.C p := by rw [pre]
+theorem pre_send (s : St) (p m : Nat) : pre s (.send p m) = s.C p := by rw [pre]
+theorem pre_recv (s : St) (p m q : Nat) : pre s (.recv p m) q = mx (s.C p q) (s.M m q) := by rw [pre]
+theorem newM_loc (s : St) (p : Nat) : newM s (.loc p) = s.M := by rw [newM]
+theorem newM_send (s : St) (p m : Nat) : newM s (.send p m) = updV s.M m (inc (s.C p) p) := by rw [newM]
+theorem newM_recv (s : St) (p m : Nat) : newM s (.recv p m) = s.M := by rw [newM]
+
+theorem C_self (ev : Nat → Ev) (k : Nat) : (st ev (k + 1)).C (proc (ev k)) = V ev k := by
+  rw [st_succ, apply_C, updV_same, V_def]
+theorem C_other (ev : Nat → Ev) (k p : Nat) (h : ¬ p = proc (ev k)) : (st ev (k + 1)).C p = (st ev k).C p := by
+  rw [st_succ, apply_C, updV_other _ _ _ _ h]
+
+theorem pre_ge (s : St) (e : Ev) (q : Nat) : s.C (proc e) q ≤ pre s e q := by
+  cases e with
+  | loc p => rw [proc_loc, pre_loc]; omega
+  | send p m => rw [proc_send, pre_send]; omega
+  | recv p m => rw [proc_recv, pre_recv]; exact le_mx_l _ _
+
+theorem V_ge_pre (ev : Nat → Ev) (k q : Nat) : pre (st ev k) (ev k) q ≤ V ev k q := by rw [V_def]; exact inc_ge _ _ _
+
+/-! ## Vectors only grow -/
+
+theorem C_step (ev : Nat → Ev) (k p q : Nat) : (st ev k).C p q ≤ (st ev (k + 1)).C p q := by
+  by_cases h : p = proc (ev k)
+  · rw [h, C_self]
+    have := pre_ge (st ev k) (ev k) q
+    have := V_ge_pre ev k q
+    omega
+  · rw [C_other ev k p h]; omega
+
+theorem C_mono (ev : Nat → Ev) (k p q : Nat) : (d : Nat) → (st ev k).C p q ≤ (st ev (k + d)).C p q
+  | 0 => by rw [Nat.add_zero]; omega
+  | d + 1 => by
+    have := C_mono ev k p q d
+    have := C_step ev (k + d) p q
+    rw [show k + (d + 1) = k + d + 1 by omega]; omega
+
+theorem V_pos (ev : Nat → Ev) (k : Nat) : 1 ≤ V ev k (proc (ev k)) := by rw [V_def, inc_self]; omega
+
+theorem same_lt (ev : Nat → Ev) (j k : Nat) (h : j < k) (hp : proc (ev j) = proc (ev k)) :
+    V ev j (proc (ev k)) < V ev k (proc (ev k)) := by
+  have a : V ev j (proc (ev k)) = (st ev (j + 1)).C (proc (ev k)) (proc (ev k)) := by rw [← hp, C_self]
+  have b := C_mono ev (j + 1) (proc (ev k)) (proc (ev k)) (k - (j + 1))
+  rw [show j + 1 + (k - (j + 1)) = k by omega] at b
+  have c := pre_ge (st ev k) (ev k) (proc (ev k))
+  have d : V ev k (proc (ev k)) = pre (st ev k) (ev k) (proc (ev k)) + 1 := by rw [V_def, inc_self]
+  omega
+
+/-! ## Where vectors come from -/
+
+theorem invC (ev : Nat → Ev) : (k p : Nat) → (∀ q, (st ev k).C p q = 0) ∨
+    ∃ j, j < k ∧ proc (ev j) = p ∧ ∀ q, (st ev k).C p q = V ev j q
+  | 0, p => Or.inl (fun q => st_zero_C ev p q)
+  | k + 1, p => by
+    by_cases h : p = proc (ev k)
+    · exact Or.inr ⟨k, by omega, h.symm, fun q => by rw [h, C_self]⟩
+    · rw [C_other ev k p h]
+      cases invC ev k p with
+      | inl z => exact Or.inl z
+      | inr x =>
+        obtain ⟨j, lt, pj, e⟩ := x
+        exact Or.inr ⟨j, by omega, pj, e⟩
+
+theorem M_send (ev : Nat → Ev) (k p m : Nat) (h : ev k = .send p m) : (st ev (k + 1)).M m = V ev k := by
+  rw [st_succ, apply_M, h, newM_send, updV_same, V_def, h, pre_send, proc_send]
+
+theorem M_keep (ev : Nat → Ev) (k m : Nat) (h : ∀ p, ev k ≠ .send p m) : (st ev (k + 1)).M m = (st ev k).M m := by
+  rw [st_succ, apply_M]
+  cases e : ev k with
+  | loc p => rw [newM_loc]
+  | send p m' =>
+    rw [newM_send]
+    have ne : ¬ m = m' := fun q => h p (by rw [e, q])
+    rw [updV_other _ _ _ _ ne]
+  | recv p m' => rw [newM_recv]
+
+theorem invM (ev : Nat → Ev) : (k m : Nat) → (∀ q, (st ev k).M m q = 0) ∨
+    ∃ j p, j < k ∧ ev j = .send p m ∧ ∀ q, (st ev k).M m q = V ev j q
+  | 0, m => Or.inl (fun q => st_zero_M ev m q)
+  | k + 1, m => by
+    have old : (∀ p, ev k ≠ .send p m) → (∀ q, (st ev (k + 1)).M m q = 0) ∨
+        ∃ j p, j < k + 1 ∧ ev j = .send p m ∧ ∀ q, (st ev (k + 1)).M m q = V ev j q := fun h => by
+      rw [M_keep ev k m h]
+      cases invM ev k m with
+      | inl z => exact Or.inl z
+      | inr x =>
+        obtain ⟨j, p, lt, ej, e⟩ := x
+        exact Or.inr ⟨j, p, by omega, ej, e⟩
+    cases e : ev k with
+    | loc p => exact old (fun p' q => by rw [e] at q; cases q)
+    | send p m' =>
+      by_cases mm : m' = m
+      · rw [mm] at e
+        exact Or.inr ⟨k, p, by omega, e, fun q => by rw [M_send ev k p m e]⟩
+      · exact old (fun p' q => by rw [e] at q; cases q; exact mm rfl)
+    | recv p m' => exact old (fun p' q => by rw [e] at q; cases q)
+
+theorem M_stays (ev : Nat → Ev) (one : OneSend ev) (i p m : Nat) (h : ev i = .send p m) :
+    (d : Nat) → (st ev (i + 1 + d)).M m = V ev i
+  | 0 => by rw [Nat.add_zero]; exact M_send ev i p m h
+  | d + 1 => by
+    rw [show i + 1 + (d + 1) = i + 1 + d + 1 by omega, M_keep ev _ m (fun p' q => by
+      have := one (i + 1 + d) i p' p m q h
+      omega)]
+    exact M_stays ev one i p m h d
+
+/-! ## Causality from vectors -/
+
+theorem mx_cases (a b c : Nat) (h : c ≤ mx a b) : c ≤ a ∨ c ≤ b := by
+  rw [mx] at h
+  by_cases w : a ≤ b
+  · rw [if_pos w] at h; exact Or.inr h
+  · rw [if_neg w] at h; exact Or.inl h
+
+theorem hb_glue (ev : Nat → Ev) (k j' j : Nat) (a : k = j' ∨ HB ev k j') (b : HB ev j' j) : HB ev k j := by
+  cases a with
+  | inl e => rw [e]; exact b
+  | inr x => exact HB.trans x b
+
+theorem past (ev : Nat → Ev) : (n j k : Nat) → j < n → V ev k (proc (ev k)) ≤ V ev j (proc (ev k)) → k = j ∨ HB ev k j
+  | 0, j, k, h, _ => by omega
+  | n + 1, j, k, hj, le => by
+    by_cases hq : proc (ev j) = proc (ev k)
+    · by_cases jk : j < k
+      · have := same_lt ev j k jk hq; omega
+      · by_cases e : k = j
+        · exact Or.inl e
+        · exact Or.inr (HB.local (by omega) hq.symm)
+    · have ne : ¬ proc (ev k) = proc (ev j) := fun e => hq e.symm
+      have pos := V_pos ev k
+      have le' : V ev k (proc (ev k)) ≤ pre (st ev j) (ev j) (proc (ev k)) := by
+        rw [V_def ev j, inc_other _ _ _ ne] at le; exact le
+      have viaC : V ev k (proc (ev k)) ≤ (st ev j).C (proc (ev j)) (proc (ev k)) → k = j ∨ HB ev k j := fun c => by
+        cases invC ev j (proc (ev j)) with
+        | inl z => rw [z] at c; omega
+        | inr x =>
+          obtain ⟨j', lt, pj, e⟩ := x
+          rw [e] at c
+          exact Or.inr (hb_glue ev k j' j (past ev n j' k (by omega) c) (HB.local lt pj))
+      have viaM : ∀ p m, ev j = .recv p m → V ev k (proc (ev k)) ≤ (st ev j).M m (proc (ev k)) → k = j ∨ HB ev k j :=
+        fun p m hr c => by
+          cases invM ev j m with
+          | inl z => rw [z] at c; omega
+          | inr x =>
+            obtain ⟨s, p', lt, es, e⟩ := x
+            rw [e] at c
+            exact Or.inr (hb_glue ev k s j (past ev n s k (by omega) c) (HB.msg es hr lt))
+      cases ej : ev j with
+      | loc p =>
+        rw [ej, pre_loc] at le'
+        exact viaC (by rw [ej, proc_loc]; exact le')
+      | send p m =>
+        rw [ej, pre_send] at le'
+        exact viaC (by rw [ej, proc_send]; exact le')
+      | recv p m =>
+        rw [ej, pre_recv] at le'
+        cases mx_cases _ _ _ le' with
+        | inl c => exact viaC (by rw [ej, proc_recv]; exact c)
+        | inr c => exact viaM p m ej c
+
+/-- **One entry decides causality.** -/
+theorem vc_complete (ev : Nat → Ev) (i j : Nat) (h : V ev i (proc (ev i)) ≤ V ev j (proc (ev i))) : i = j ∨ HB ev i j :=
+  past ev (j + 1) j i (by omega) h
+
+theorem hb_pre (ev : Nat → Ev) (one : OneSend ev) {i j : Nat} (h : HB ev i j) : ∀ q, V ev i q ≤ pre (st ev j) (ev j) q := by
+  induction h with
+  | @local i j lt hp =>
+    intro q
+    have a : V ev i q = (st ev (i + 1)).C (proc (ev i)) q := by rw [C_self]
+    have b := C_mono ev (i + 1) (proc (ev i)) q (j - (i + 1))
+    rw [show i + 1 + (j - (i + 1)) = j by omega, hp] at b
+    rw [hp] at a
+    have c := pre_ge (st ev j) (ev j) q
+    omega
+  | @msg i j p q' m hs hr lt =>
+    intro q
+    have a := M_stays ev one i p m hs (j - (i + 1))
+    rw [show i + 1 + (j - (i + 1)) = j by omega] at a
+    rw [hr, pre_recv, a]
+    exact le_mx_r _ _
+  | @trans i j k _ _ ih1 ih2 =>
+    intro q
+    have := ih1 q
+    have := V_ge_pre ev j q
+    have := ih2 q
+    omega
+
+/-- **Happens-before implies a strictly larger vector.** -/
+theorem vc_order (ev : Nat → Ev) (one : OneSend ev) {i j : Nat} (h : HB ev i j) :
+    (∀ q, V ev i q ≤ V ev j q) ∧ V ev i (proc (ev j)) < V ev j (proc (ev j)) := by
+  have p := hb_pre ev one h
+  refine ⟨fun q => by have := p q; have := V_ge_pre ev j q; omega, ?_⟩
+  have := p (proc (ev j))
+  have : V ev j (proc (ev j)) = pre (st ev j) (ev j) (proc (ev j)) + 1 := by rw [V_def, inc_self]
+  omega
+
+/-- **The strong clock condition.** -/
+theorem strong_clock (ev : Nat → Ev) (one : OneSend ev) (i j : Nat) (ne : i ≠ j) :
+    (HB ev i j ↔ ∀ q, V ev i q ≤ V ev j q) := by
+  constructor
+  · intro h; exact (vc_order ev one h).1
+  · intro h
+    cases vc_complete ev i j (h (proc (ev i))) with
+    | inl e => exact (ne e).elim
+    | inr x => exact x
+
+end VectorClock
+end Leecs

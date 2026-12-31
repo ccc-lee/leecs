@@ -139,6 +139,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.106 | 演算法：Bloom 過濾器與 Count–Min 草圖 | ✅ |
 | v0.107 | 演算法：A* 搜尋，一致啟發函數下的最佳性 | ✅ |
 | v0.108 | 編碼：CRC 循環冗餘檢查，線性與單位元錯誤偵測 | ✅ |
+| v0.109 | 分散式：向量時鐘與強時鐘條件 | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -861,6 +862,10 @@ Bloom 過濾器（m 個位元，每個雜湊函數設一位）：**`bloom_no_fal
 ## 循環冗餘檢查（v0.108 已完成）
 
 `Coding.CRC`：位元由高位起送入 k 位元移位暫存器；生成多項式 x^k + g 以低次係數 g 表示（|g| = k）。移出的位元為 1 時，暫存器與 g 做 XOR（GF(2) 上的除法，Peterson、Brown 1961）。**`run_lin`**（暫存器映射對 XOR 是線性的）；`crc g m` 是 m·x^k 的餘式，**`crc_check`**（碼字 m ++ crc g m 的 syndrome 為零）；**`detect`**（碼字受錯誤 e 干擾後的 syndrome 等於 e 自己的，所以 e 被抓到若且唯若其 syndrome 非零）；**`single_bit`**（g 的常數項為 1 時，所有單一位元錯誤都會被抓到）。測試：CRC-8 抓到全部 32 個單位元錯誤，等於生成多項式的錯誤則無法察覺。
+
+## 向量時鐘（v0.109 已完成）
+
+`Distributed.VectorClock`：沿用 `Distributed.Lamport` 的執行、事件與 happens-before。每個行程保存一個向量，每個行程一格（Fidge 1988、Mattern 1989）：行程 p 的事件先與收到訊息所帶的向量逐項取最大值，再把第 p 格加一；送出時附上新向量。`invC`/`invM`（行程的向量是其最新事件的向量或零，訊息的向量是其送出事件的向量或零）；**`vc_order`**（i 先於 j 則 V i ≤ V j，且在 j 的行程那格嚴格小於）；**`vc_complete`**（只看一格就能判定：i 的行程 p 上 V i p ≤ V j p 推得 i = j 或 i 先於 j）；**`strong_clock`**（i ≠ j 時，i 先於 j 恰好等價於 V i ≤ V j；Lamport 純量時鐘只有單一方向）。測試：三個行程的執行中有 11 對並行事件。
 
 ## 尚未做的主題（截至 v0.30）
 

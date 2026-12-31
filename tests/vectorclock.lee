@@ -1,0 +1,29 @@
+-- Vector clocks on a three-process run: causality is read off the vectors.
+import Leecs.Distributed.VectorClock
+
+open Leecs Leecs.Lamport Leecs.VectorClock
+
+def run : List Ev :=
+  [.send 0 1, .loc 1, .recv 1 1, .send 1 2, .loc 2, .recv 2 2, .loc 0, .send 2 3, .recv 0 3]
+
+def ev (k : Nat) : Ev := run.getD k (.loc 9)
+def n : Nat := run.length
+
+def vec (k : Nat) : List Nat := [V ev k 0, V ev k 1, V ev k 2]
+def leV (i j : Nat) : Bool := (List.range 3).all (fun q => decide (V ev i q ≤ V ev j q))
+
+def rel (i j : Nat) : String := if leV i j then "→" else if leV j i then "←" else "∥"
+
+def lines : List String :=
+  [s!"vectors: {(List.range n).map vec}",
+   s!"e1 vs e0: {rel 1 0}, e0 vs e5: {rel 0 5}, e6 vs e4: {rel 6 4}, e6 vs e8: {rel 6 8}",
+   s!"concurrent pairs: {((List.range n).flatMap (fun i => ((List.range n).filter (fun j => i < j && rel i j == "∥")).map (fun j => (i, j)))).length}",
+   s!"scalar Lamport clocks: {(List.range n).map (ts ev)} (e6 has 2 < 4 for e5, yet they are concurrent)"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: vectors: [[1, 0, 0], [0, 1, 0], [1, 2, 0], [1, 3, 0], [0, 0, 1], [1, 3, 2], [2, 0, 0], [1, 3, 3], [3, 3, 3]]
+-- expect: e1 vs e0: ∥, e0 vs e5: →, e6 vs e4: ∥, e6 vs e8: →
+-- expect: concurrent pairs: 11
+-- expect: scalar Lamport clocks: [1, 1, 2, 3, 1, 4, 2, 5, 6] (e6 has 2 < 4 for e5, yet they are concurrent)

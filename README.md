@@ -128,6 +128,7 @@ lee test         # run tests/
 | `Leecs.Algo.Sketch` | sketches | Bloom filter has no false negatives; Count–Min never undercounts |
 | `Leecs.Algo.AStar` | A* search | Dijkstra on reduced weights; optimal under a consistent heuristic |
 | `Leecs.Coding.CRC` | CRC | linear shift register; codewords check, single-bit errors caught |
+| `Leecs.Distributed.VectorClock` | vector clocks | strong clock condition: happens-before iff vector ≤ |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

@@ -1,0 +1,53 @@
+-- The IMP optimizer: fold constants, drop dead branches, run both versions.
+import Leecs.Compiler.Optimize
+
+open Leecs Leecs.Hoare Leecs.Optimize
+
+def showA : AE → String
+  | .num n => toString n
+  | .var x => s!"x{x}"
+  | .add a b => s!"({showA a} + {showA b})"
+  | .sub a b => s!"({showA a} - {showA b})"
+  | .mul a b => s!"({showA a} * {showA b})"
+
+def showB : BE → String
+  | .tt => "true"
+  | .ff => "false"
+  | .neg b => s!"¬{showB b}"
+  | .conj a b => s!"({showB a} ∧ {showB b})"
+  | .le a b => s!"{showA a} ≤ {showA b}"
+  | .lt a b => s!"{showA a} < {showA b}"
+
+def showC : Com → String
+  | .skip => "skip"
+  | .assign x a => s!"x{x} := {showA a}"
+  | .seq c d => s!"{showC c}; {showC d}"
+  | .ifte b c d => s!"if {showB b} then ({showC c}) else ({showC d})"
+  | .while b c => s!"while {showB b} do ({showC c})"
+
+/-- x0 := 2*3+1; if 1 < 2 then x1 := x0 * (4 - 4) else x1 := 99; while 3 ≤ 2 do x0 := 0;
+    while x0 < 2*5 do x0 := x0 + (1+1) -/
+def prog : Com :=
+  .seq (.assign 0 (.add (.mul (.num 2) (.num 3)) (.num 1)))
+   (.seq (.ifte (.lt (.num 1) (.num 2)) (.assign 1 (.mul (.var 0) (.sub (.num 4) (.num 4)))) (.assign 1 (.num 99)))
+    (.seq (.while (.le (.num 3) (.num 2)) (.assign 0 (.num 0)))
+      (.while (.lt (.var 0) (.mul (.num 2) (.num 5))) (.assign 0 (.add (.var 0) (.add (.num 1) (.num 1)))))))
+
+def show2 (o : Option St) : String :=
+  match o with
+  | some s => s!"x0 = {s 0}, x1 = {s 1}"
+  | none => "out of fuel"
+
+def lines : List String :=
+  [s!"before: {showC prog}",
+   s!"after:  {showC (opt prog)}",
+   s!"run before: {show2 (run 100 prog (fun _ => 0))}",
+   s!"run after:  {show2 (run 100 (opt prog) (fun _ => 0))}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: before: x0 := ((2 * 3) + 1); if 1 < 2 then (x1 := (x0 * (4 - 4))) else (x1 := 99); while 3 ≤ 2 do (x0 := 0); while x0 < (2 * 5) do (x0 := (x0 + (1 + 1)))
+-- expect: after:  x0 := 7; x1 := (x0 * 0); while x0 < 10 do (x0 := (x0 + 2))
+-- expect: run before: x0 = 11, x1 = 0
+-- expect: run after:  x0 = 11, x1 = 0

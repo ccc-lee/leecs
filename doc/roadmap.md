@@ -83,6 +83,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.50 | 改用 Lee 2.14+ 內建 `DecidableEq`（Char、序對、`Std.DecEq` 的 List），移除 Prelude 的 workaround | ✅ |
 | v0.51 | 分散式系統：兩階段提交的一致性與有效性 | ✅ |
 | v0.52 | 計算機結構：MSI 快取一致性協定，單一寫者與一致性 | ✅ |
+| v0.53 | 編譯器最佳化：IMP 的常數折疊與死分支消除，語意等價 | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -550,6 +551,11 @@ Hamming(7,4)：**`hamming_corrects`**（任一單一位元翻轉或無錯，症�
 
 `Hardware.MSI`：三個快取共享一塊記憶體（原子匯流排），每行 M/S/I 並帶「是否最新」位元。讀失誤時他處的 M 先寫回；寫入時其他行失效；M 行逐出前寫回。
 歸納不變量（432 個狀態逐案檢查）；**`swmr`**（單一寫者、多讀者）、**`coherent`**（每個有效行都是最新值）。測試展示寫入時不失效會破壞一致性。
+
+## 驗證過的最佳化器（v0.53 已完成）
+
+`Compiler.Optimize`：IMP 的常數折疊（`aval_afold`、`bval_bfold`）、死分支消除（`if true/false`、`while false` 成 `skip`、`skip; c` 成 `c`）。
+`Equiv` 對每個語法構造都保持（`while_congr` 對迴圈的執行做歸納）；**`opt_equiv`**（`c` 與 `opt c` 的執行完全相同）。
 
 ## 尚未做的主題（截至 v0.30）
 

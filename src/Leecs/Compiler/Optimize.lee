@@ -1,0 +1,275 @@
+/-! # A verified optimizer for IMP
+
+Constant folding of arithmetic and boolean expressions, then dead-branch
+elimination: `if true`/`if false` keep one branch, `while false` is `skip`,
+`skip; c` is `c`.
+- `aval_afold`, `bval_bfold`: folding keeps the value in every state;
+- congruence: `Equiv` (same runs) is preserved by every construct
+  (`while_congr` by induction on the loop's runs);
+- **`opt_equiv`**: `c` and `opt c` have exactly the same runs. -/
+import Std.Arith
+import Leecs.Compiler.Hoare
+
+namespace Leecs
+namespace Optimize
+
+open Leecs.Hoare
+
+/-! ## Expressions -/
+
+def mkAdd : AE → AE → AE
+  | .num m, .num n => .num (m + n)
+  | a, b => .add a b
+
+def mkSub : AE → AE → AE
+  | .num m, .num n => .num (m - n)
+  | a, b => .sub a b
+
+def mkMul : AE → AE → AE
+  | .num m, .num n => .num (m * n)
+  | a, b => .mul a b
+
+theorem mkAdd_val (s : St) (a b : AE) : aval s (mkAdd a b) = aval s (.add a b) unfolding mkAdd aval := by
+  cases a <;> cases b <;> rfl
+theorem mkSub_val (s : St) (a b : AE) : aval s (mkSub a b) = aval s (.sub a b) unfolding mkSub aval := by
+  cases a <;> cases b <;> rfl
+theorem mkMul_val (s : St) (a b : AE) : aval s (mkMul a b) = aval s (.mul a b) unfolding mkMul aval := by
+  cases a <;> cases b <;> rfl
+
+def afold : AE → AE
+  | .num n => .num n
+  | .var x => .var x
+  | .add a b => mkAdd (afold a) (afold b)
+  | .sub a b => mkSub (afold a) (afold b)
+  | .mul a b => mkMul (afold a) (afold b)
+
+theorem aval_add (s : St) (a b : AE) : aval s (.add a b) = aval s a + aval s b := by rw [aval]
+theorem aval_sub (s : St) (a b : AE) : aval s (.sub a b) = aval s a - aval s b := by rw [aval]
+theorem aval_mul (s : St) (a b : AE) : aval s (.mul a b) = aval s a * aval s b := by rw [aval]
+
+theorem aval_afold (s : St) : (a : AE) → aval s (afold a) = aval s a
+  | .num n => by rw [afold]
+  | .var x => by rw [afold]
+  | .add a b => by rw [afold, mkAdd_val, aval_add, aval_add, aval_afold s a, aval_afold s b]
+  | .sub a b => by rw [afold, mkSub_val, aval_sub, aval_sub, aval_afold s a, aval_afold s b]
+  | .mul a b => by rw [afold, mkMul_val, aval_mul, aval_mul, aval_afold s a, aval_afold s b]
+
+def bconst : Bool → BE
+  | true => .tt
+  | false => .ff
+
+theorem bconst_val (s : St) (b : Bool) : bval s (bconst b) = b := by
+  cases b
+  · rw [bconst, bval]
+  · rw [bconst, bval]
+
+def mkNeg : BE → BE
+  | .tt => .ff
+  | .ff => .tt
+  | b => .neg b
+
+def mkConj : BE → BE → BE
+  | .ff, _ => .ff
+  | .tt, b => b
+  | a, b => .conj a b
+
+def mkLe : AE → AE → BE
+  | .num m, .num n => bconst (decide (m ≤ n))
+  | a, b => .le a b
+
+def mkLt : AE → AE → BE
+  | .num m, .num n => bconst (decide (m < n))
+  | a, b => .lt a b
+
+theorem mkNeg_val (s : St) (b : BE) : bval s (mkNeg b) = bval s (.neg b) unfolding mkNeg bval := by
+  cases b <;> rfl
+
+theorem mkConj_val (s : St) (a b : BE) : bval s (mkConj a b) = bval s (.conj a b) unfolding mkConj bval := by
+  cases a <;> cases b <;> first | rfl | (cases bval s _ <;> rfl)
+
+theorem mkLe_val (s : St) (a b : AE) : bval s (mkLe a b) = bval s (.le a b) unfolding mkLe bval aval := by
+  cases a <;> cases b <;> first | rfl | exact bconst_val s _
+
+theorem mkLt_val (s : St) (a b : AE) : bval s (mkLt a b) = bval s (.lt a b) unfolding mkLt bval aval := by
+  cases a <;> cases b <;> first | rfl | exact bconst_val s _
+
+def bfold : BE → BE
+  | .tt => .tt
+  | .ff => .ff
+  | .neg b => mkNeg (bfold b)
+  | .conj a b => mkConj (bfold a) (bfold b)
+  | .le a b => mkLe (afold a) (afold b)
+  | .lt a b => mkLt (afold a) (afold b)
+
+theorem bval_neg (s : St) (b : BE) : bval s (.neg b) = !bval s b := by rw [bval]
+theorem bval_conj (s : St) (a b : BE) : bval s (.conj a b) = (bval s a && bval s b) := by rw [bval]
+theorem bval_le (s : St) (a b : AE) : bval s (.le a b) = decide (aval s a ≤ aval s b) := by rw [bval]
+theorem bval_lt (s : St) (a b : AE) : bval s (.lt a b) = decide (aval s a < aval s b) := by rw [bval]
+
+theorem bval_bfold (s : St) : (b : BE) → bval s (bfold b) = bval s b
+  | .tt => by rw [bfold]
+  | .ff => by rw [bfold]
+  | .neg b => by rw [bfold, mkNeg_val, bval_neg, bval_neg, bval_bfold s b]
+  | .conj a b => by rw [bfold, mkConj_val, bval_conj, bval_conj, bval_bfold s a, bval_bfold s b]
+  | .le a b => by rw [bfold, mkLe_val, bval_le, bval_le, aval_afold s a, aval_afold s b]
+  | .lt a b => by rw [bfold, mkLt_val, bval_lt, bval_lt, aval_afold s a, aval_afold s b]
+
+/-! ## Commands -/
+
+abbrev Equiv (c d : Com) : Prop := ∀ s t, Exec c s t ↔ Exec d s t
+
+theorem equiv_refl (c : Com) : Equiv c c := fun _ _ => Iff.rfl
+theorem equiv_trans {c d e : Com} (h1 : Equiv c d) (h2 : Equiv d e) : Equiv c e := fun s t => (h1 s t).trans (h2 s t)
+theorem equiv_symm {c d : Com} (h : Equiv c d) : Equiv d c := fun s t => (h s t).symm
+
+theorem assign_congr (x : Nat) (a a' : AE) (h : ∀ s, aval s a = aval s a') : Equiv (.assign x a) (.assign x a') := by
+  intro s t
+  constructor
+  · intro k
+    cases k
+    rw [h s]
+    exact Exec.assign x a' s
+  · intro k
+    cases k
+    rw [← h s]
+    exact Exec.assign x a s
+
+theorem seq_congr {c c' d d' : Com} (hc : Equiv c c') (hd : Equiv d d') : Equiv (.seq c d) (.seq c' d') := by
+  intro s t
+  constructor
+  · intro k
+    cases k with
+    | seq k1 k2 => exact Exec.seq ((hc _ _).mp k1) ((hd _ _).mp k2)
+  · intro k
+    cases k with
+    | seq k1 k2 => exact Exec.seq ((hc _ _).mpr k1) ((hd _ _).mpr k2)
+
+theorem if_congr {b b' : BE} {c c' d d' : Com} (hb : ∀ s, bval s b = bval s b') (hc : Equiv c c') (hd : Equiv d d') :
+    Equiv (.ifte b c d) (.ifte b' c' d') := by
+  intro s t
+  constructor
+  · intro k
+    cases k with
+    | ifT e k1 => exact Exec.ifT (by rw [← hb s]; exact e) ((hc _ _).mp k1)
+    | ifF e k1 => exact Exec.ifF (by rw [← hb s]; exact e) ((hd _ _).mp k1)
+  · intro k
+    cases k with
+    | ifT e k1 => exact Exec.ifT (by rw [hb s]; exact e) ((hc _ _).mpr k1)
+    | ifF e k1 => exact Exec.ifF (by rw [hb s]; exact e) ((hd _ _).mpr k1)
+
+theorem while_half (b b' : BE) (c c' : Com) (hb : ∀ s, bval s b = bval s b') (hc : Equiv c c') :
+    ∀ w s t, Exec w s t → w = .while b c → Exec (.while b' c') s t := by
+  intro w s t h
+  induction h with
+  | skip => intro e; cases e
+  | assign => intro e; cases e
+  | seq => intro e; cases e
+  | ifT => intro e; cases e
+  | ifF => intro e; cases e
+  | whileF hf =>
+    intro e
+    cases e
+    exact Exec.whileF (by rw [← hb]; exact hf)
+  | whileT ht k1 _ _ ih2 =>
+    intro e
+    cases e
+    exact Exec.whileT (by rw [← hb]; exact ht) ((hc _ _).mp k1) (ih2 rfl)
+
+theorem while_congr {b b' : BE} {c c' : Com} (hb : ∀ s, bval s b = bval s b') (hc : Equiv c c') :
+    Equiv (.while b c) (.while b' c') := fun s t =>
+  ⟨fun k => while_half b b' c c' hb hc _ s t k rfl,
+   fun k => while_half b' b c' c (fun s => (hb s).symm) (equiv_symm hc) _ s t k rfl⟩
+
+/-! ## Smart constructors -/
+
+def mkSeq : Com → Com → Com
+  | .skip, d => d
+  | c, d => .seq c d
+
+def mkIf : BE → Com → Com → Com
+  | .tt, c, _ => c
+  | .ff, _, d => d
+  | b, c, d => .ifte b c d
+
+def mkWhile : BE → Com → Com
+  | .ff, _ => .skip
+  | b, c => .while b c
+
+theorem skip_seq (d : Com) : Equiv d (.seq .skip d) := by
+  intro s t
+  constructor
+  · intro k; exact Exec.seq (Exec.skip s) k
+  · intro k
+    cases k with
+    | seq k1 k2 => cases k1; exact k2
+
+theorem mkSeq_equiv (c d : Com) : Equiv (mkSeq c d) (.seq c d) unfolding mkSeq := by
+  cases c
+  · exact skip_seq d
+  all_goals exact equiv_refl _
+
+theorem if_tt (c d : Com) : Equiv c (.ifte .tt c d) := by
+  intro s t
+  constructor
+  · intro k; exact Exec.ifT (by rw [bval]) k
+  · intro k
+    cases k with
+    | ifT _ k1 => exact k1
+    | ifF e _ => rw [bval] at e; exact (Bool.false_ne_true e.symm).elim
+
+theorem if_ff (c d : Com) : Equiv d (.ifte .ff c d) := by
+  intro s t
+  constructor
+  · intro k; exact Exec.ifF (by rw [bval]) k
+  · intro k
+    cases k with
+    | ifT e _ => rw [bval] at e; exact (Bool.false_ne_true e).elim
+    | ifF _ k1 => exact k1
+
+theorem mkIf_equiv (b : BE) (c d : Com) : Equiv (mkIf b c d) (.ifte b c d) unfolding mkIf := by
+  cases b
+  · exact if_tt c d
+  · exact if_ff c d
+  all_goals exact equiv_refl _
+
+theorem while_ff (c : Com) : Equiv .skip (.while .ff c) := by
+  intro s t
+  constructor
+  · intro k; cases k; exact Exec.whileF (by rw [bval])
+  · intro k
+    cases k with
+    | whileF _ => exact Exec.skip s
+    | whileT e _ _ => rw [bval] at e; exact (Bool.false_ne_true e).elim
+
+theorem mkWhile_equiv (b : BE) (c : Com) : Equiv (mkWhile b c) (.while b c) unfolding mkWhile := by
+  cases b
+  · exact equiv_refl _
+  · exact while_ff c
+  all_goals exact equiv_refl _
+
+/-! ## The optimizer -/
+
+def opt : Com → Com
+  | .skip => .skip
+  | .assign x a => .assign x (afold a)
+  | .seq c d => mkSeq (opt c) (opt d)
+  | .ifte b c d => mkIf (bfold b) (opt c) (opt d)
+  | .while b c => mkWhile (bfold b) (opt c)
+
+/-- **The optimizer preserves the meaning of every program.** -/
+theorem opt_equiv : (c : Com) → Equiv c (opt c)
+  | .skip => by rw [opt]; exact equiv_refl _
+  | .assign x a => by rw [opt]; exact assign_congr x a _ (fun s => (aval_afold s a).symm)
+  | .seq c d => by
+    rw [opt]
+    exact equiv_trans (seq_congr (opt_equiv c) (opt_equiv d)) (equiv_symm (mkSeq_equiv _ _))
+  | .ifte b c d => by
+    rw [opt]
+    exact equiv_trans (if_congr (fun s => (bval_bfold s b).symm) (opt_equiv c) (opt_equiv d))
+      (equiv_symm (mkIf_equiv _ _ _))
+  | .while b c => by
+    rw [opt]
+    exact equiv_trans (while_congr (fun s => (bval_bfold s b).symm) (opt_equiv c)) (equiv_symm (mkWhile_equiv _ _))
+
+end Optimize
+end Leecs

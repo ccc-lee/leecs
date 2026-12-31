@@ -81,6 +81,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.48 | 分散式系統：Lamport 邏輯時鐘的時鐘條件 | ✅ |
 | v0.49 | 分散式系統：Peterson 互斥演算法，互斥與無死結 | ✅ |
 | v0.50 | 改用 Lee 2.14+ 內建 `DecidableEq`（Char、序對、`Std.DecEq` 的 List），移除 Prelude 的 workaround | ✅ |
+| v0.51 | 分散式系統：兩階段提交的一致性與有效性 | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -538,6 +539,11 @@ Hamming(7,4)：**`hamming_corrects`**（任一單一位元翻轉或無錯，症�
 
 `Distributed.Peterson`：兩個行程、共享 `flag[0], flag[1], turn`，任意交錯（`Reach`）。歸納不變量 `inv`（旗標反映程式計數器；臨界區內而對方已過 want 時 turn 指向自己），
 `inv_step` 以 128 個狀態逐案檢查；**`mutex`**（兩者不同時在臨界區）、**`no_deadlock`**；`naive_unsafe`（先檢查對方旗標再舉旗的天真協定，給出兩者同入臨界區的執行）。
+
+## 兩階段提交（v0.51 已完成）
+
+`Distributed.TwoPhase`：協調者與兩個參與者，投票 yes/no，任意交錯。歸納不變量 `inv`（75 個狀態逐案檢查）；
+**`agreement`**（不會一方提交、另一方中止）、**`validity`**（提交時兩者都投了 yes）、`progress`（可達狀態不是終態就能前進）。測試列出終態只有全提交或全中止。
 
 ## 尚未做的主題（截至 v0.30）
 

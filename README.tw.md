@@ -71,6 +71,7 @@ lee test         # 執行 tests/
 | `Leecs.Complexity.ThreeSAT` | SAT ≤ 3-SAT | 以新變數切分子句，可滿足性等價 |
 | `Leecs.Distributed.Lamport` | Lamport 邏輯時鐘 | 時鐘條件：happens-before 蘊含時間戳較小 |
 | `Leecs.Distributed.Peterson` | Peterson 演算法 | 以歸納不變量證明互斥與無死結；天真協定失敗 |
+| `Leecs.Distributed.TwoPhase` | 兩階段提交 | 以歸納不變量證明一致性與有效性 |
 | `Leecs.Grammar.CFG` | 上下文無關文法、推導樹語意 | `S → aSb \| ε` 恰好產生 aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | 無限制文法、喬姆斯基層級、BFS 產生器 | 算出的改寫都是推導步；產生的字都在語言中 |
 | `Leecs.Grammar.Examples` | aⁿbᵐ、aⁿbⁿ、回文、括號、aⁿbⁿcⁿ、a^(2^k) | 短字上文法 = 辨識器（測試） |

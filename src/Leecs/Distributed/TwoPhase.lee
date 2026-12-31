@@ -1,0 +1,161 @@
+/-! # Two-phase commit
+
+A coordinator and two participants. Each participant votes `yes` or `no` (a
+`no` voter may abort at once); the coordinator commits only when both voted
+`yes`, and aborts when it sees a `no` or an abort; a `yes` voter then follows
+the coordinator's decision. Steps interleave freely (`Reach`).
+- `inv` is an inductive invariant (`inv_step`, all 75 states by case analysis);
+- **`agreement`**: no reachable state has one participant committed and the
+  other aborted;
+- **`validity`**: a participant commits only if both voted yes (each is `yes`
+  or committed);
+- `progress`: every reachable state is final (everyone decided) or has a move.
+2PC is blocking: a participant that voted yes must wait for the coordinator,
+which is not modelled as failing here. -/
+import Std.Arith
+
+namespace Leecs
+namespace TwoPhase
+
+inductive PS where
+  | init | yes | no | comm | abrt
+
+inductive CS where
+  | wait | comm | abrt
+
+structure St where
+  c : CS
+  p0 : PS
+  p1 : PS
+
+def init : St := ⟨.wait, .init, .init⟩
+
+/-- Moves of one participant, given the coordinator's state. -/
+def pmove (c : CS) : PS → List PS
+  | .init => [.yes, .no]
+  | .no => [.abrt]
+  | .yes =>
+    match c with
+    | .comm => [.comm]
+    | .abrt => [.abrt]
+    | .wait => []
+  | _ => []
+
+def isYes : PS → Bool
+  | .yes => true
+  | _ => false
+
+def bad : PS → Bool
+  | .no => true
+  | .abrt => true
+  | _ => false
+
+def cmove (s : St) : List St :=
+  match s.c with
+  | .wait =>
+    (if (isYes s.p0 && isYes s.p1) = true then [⟨.comm, s.p0, s.p1⟩] else []) ++
+    (if (bad s.p0 || bad s.p1) = true then [⟨.abrt, s.p0, s.p1⟩] else [])
+  | _ => []
+
+def next (s : St) : List St :=
+  cmove s ++ (pmove s.c s.p0).map (fun q => ⟨s.c, q, s.p1⟩) ++ (pmove s.c s.p1).map (fun q => ⟨s.c, s.p0, q⟩)
+
+inductive Reach : St → Prop where
+  | init : Reach init
+  | step {s u : St} : Reach s → u ∈ next s → Reach u
+
+/-! ## The invariant -/
+
+def yesOrComm : PS → Bool
+  | .yes => true
+  | .comm => true
+  | _ => false
+
+def isComm : PS → Bool
+  | .comm => true
+  | _ => false
+
+def isAbrt : PS → Bool
+  | .abrt => true
+  | _ => false
+
+def cComm : CS → Bool
+  | .comm => true
+  | _ => false
+
+def cAbrt : CS → Bool
+  | .abrt => true
+  | _ => false
+
+/-- A committed coordinator has two yes votes; a committed participant follows
+a committed coordinator; an aborted coordinator never committed anyone. -/
+def inv (s : St) : Bool :=
+  (!cComm s.c || (yesOrComm s.p0 && yesOrComm s.p1)) &&
+  (!isComm s.p0 || cComm s.c) && (!isComm s.p1 || cComm s.c)
+
+def allB (f : St → Bool) : List St → Bool
+  | [] => true
+  | x :: l => f x && allB f l
+
+theorem and_tt (a b : Bool) (h : (a && b) = true) : a = true ∧ b = true := by
+  revert h; cases a <;> cases b <;> intro h
+  · cases h
+  · cases h
+  · cases h
+  · exact ⟨rfl, rfl⟩
+
+theorem allB_mem (f : St → Bool) : (l : List St) → allB f l = true → ∀ x, x ∈ l → f x = true
+  | [], _, x, m => by cases m
+  | y :: l, h, x, m => by
+    rw [allB] at h
+    have k := and_tt _ _ h
+    cases List.mem_cons.mp m with
+    | inl e => rw [e]; exact k.1
+    | inr e => exact allB_mem f l k.2 x e
+
+theorem or_left_false (a b : Bool) (h : (!a || b) = true) (ha : a = true) : b = true := by
+  rw [ha] at h; exact h
+
+def agree (s : St) : Bool := !(isComm s.p0 && isAbrt s.p1) && !(isAbrt s.p0 && isComm s.p1)
+def valid (s : St) : Bool := (!isComm s.p0 && !isComm s.p1) || (yesOrComm s.p0 && yesOrComm s.p1)
+def final (s : St) : Bool := (isComm s.p0 || isAbrt s.p0) && (isComm s.p1 || isAbrt s.p1) && !(match s.c with
+  | .wait => true
+  | _ => false)
+
+abbrev stepOK (s : St) : Bool := !inv s || allB inv (next s)
+abbrev agreeOK (s : St) : Bool := !inv s || agree s
+abbrev validOK (s : St) : Bool := !inv s || valid s
+abbrev progOK (s : St) : Bool := !inv s || (final s || !(next s).isEmpty)
+
+theorem all_states (P : St → Bool) (h : ∀ c : CS, ∀ a b : PS, P ⟨c, a, b⟩ = true) (s : St) : P s = true := by
+  cases s with
+  | mk c a b => exact h c a b
+
+theorem stepOK_all (s : St) : stepOK s = true :=
+  all_states stepOK (fun c a b => by cases c <;> cases a <;> cases b <;> decide) s
+theorem agreeOK_all (s : St) : agreeOK s = true :=
+  all_states agreeOK (fun c a b => by cases c <;> cases a <;> cases b <;> decide) s
+theorem validOK_all (s : St) : validOK s = true :=
+  all_states validOK (fun c a b => by cases c <;> cases a <;> cases b <;> decide) s
+theorem progOK_all (s : St) : progOK s = true :=
+  all_states progOK (fun c a b => by cases c <;> cases a <;> cases b <;> decide) s
+
+theorem inv_reach (s : St) (h : Reach s) : inv s = true := by
+  induction h with
+  | init => decide
+  | step _ m ih => exact allB_mem inv _ (or_left_false _ _ (stepOK_all _) ih) _ m
+
+/-- **Agreement.** -/
+theorem agreement (s : St) (h : Reach s) : agree s = true :=
+  or_left_false _ _ (agreeOK_all s) (inv_reach s h)
+
+/-- **Validity.** -/
+theorem validity (s : St) (h : Reach s) : valid s = true :=
+  or_left_false _ _ (validOK_all s) (inv_reach s h)
+
+/-- Final or able to move. -/
+theorem progress (s : St) (h : Reach s) : (final s || !(next s).isEmpty) = true :=
+  or_left_false _ _ (progOK_all s) (inv_reach s h)
+
+end TwoPhase
+end Leecs

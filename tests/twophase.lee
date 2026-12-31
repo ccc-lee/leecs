@@ -1,0 +1,32 @@
+-- Two-phase commit: all interleavings, the final outcomes.
+import Leecs.Distributed.TwoPhase
+
+open Leecs Leecs.TwoPhase
+
+def psN : PS → String
+  | .init => "init" | .yes => "yes" | .no => "no" | .comm => "commit" | .abrt => "abort"
+def csN : CS → String
+  | .wait => "wait" | .comm => "commit" | .abrt => "abort"
+def showS (s : St) : String := s!"coord {csN s.c}, P0 {psN s.p0}, P1 {psN s.p1}"
+
+def addNew (seen : List St) : List St → List St
+  | [] => seen
+  | u :: us => if seen.any (fun v => showS v == showS u) then addNew seen us else addNew (seen ++ [u]) us
+
+def explore : Nat → List St → List St
+  | 0, seen => seen
+  | n + 1, seen => explore n (addNew seen (seen.flatMap next))
+
+def R : List St := explore 10 [init]
+
+def lines : List String :=
+  [s!"{R.length} reachable states; agreement {R.all agree}, validity {R.all valid}",
+   "final states:"] ++ (R.filter final).map (fun s => "  " ++ showS s)
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: 32 reachable states; agreement true, validity true
+-- expect: final states:
+-- expect:   coord commit, P0 commit, P1 commit
+-- expect:   coord abort, P0 abort, P1 abort

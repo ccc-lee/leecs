@@ -107,6 +107,7 @@ lee test         # run tests/
 | `Leecs.Algo.Hashing` | hashing | chained hash tables obey the map laws; Bloom filters have no false negatives; count-min never underestimates |
 | `Leecs.Info.LZ77` | LZ77 | compression with overlapping copies is lossless: decode (encode s) = s |
 | `Leecs.Algo.SortNet` | sorting networks | the 0-1 principle, and a sound finite check (Batcher's network on 8 wires) |
+| `Leecs.Algo.FastMul` | fast multiplication | Karatsuba (recursive, proved = x·y) and Strassen's seven products |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

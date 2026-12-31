@@ -1,0 +1,123 @@
+/-! # Fast multiplication: Karatsuba and Strassen
+
+**Karatsuba (1962).** Split `x = x₁·b + x₀` and `y = y₁·b + y₀`; then
+`x·y = z₂·b² + z₁·b + z₀` with `z₀ = x₀y₀`, `z₂ = x₁y₁` and
+`z₁ = (x₀+x₁)(y₀+y₁) − z₀ − z₂`: three half-size products instead of four,
+so `O(n^log₂3)` digit operations.
+- `kara_step`: the identity, for every base `b`;
+- **`kara_correct`**: the recursive algorithm (any choice of base, any fuel)
+  computes `x · y`.
+
+**Strassen (1969).** Two 2×2 matrices multiply with seven products instead
+of eight (applied to blocks recursively, `O(n^log₂7)`).
+- **`strassen`**: the seven-product formulas give the matrix product
+  (proved over `Int`; Strassen's identities never swap the factors of a
+  product, so they hold for matrix blocks too, but that is not proved here). -/
+import Std.Arith
+import Std.Ring
+import Std.CommRing
+
+namespace Leecs
+namespace FastMul
+
+/-! ## Karatsuba -/
+
+/-- Number of binary digits. -/
+def bl : Nat → Nat → Nat
+  | 0, _ => 0
+  | f + 1, n => if n = 0 then 0 else bl f (n / 2) + 1
+
+def bitlen (n : Nat) : Nat := bl n n
+
+/-- The base: two to half the length of the larger operand. -/
+def base (x y : Nat) : Nat := 2 ^ ((bitlen (if x ≤ y then y else x) + 1) / 2)
+
+/-- Put the three products together. -/
+def comb (b z₀ z₂ p : Nat) : Nat := z₂ * b * b + (p - z₀ - z₂) * b + z₀
+
+def kara : Nat → Nat → Nat → Nat
+  | 0, x, y => x * y
+  | f + 1, x, y =>
+    if x < 16 ∨ y < 16 then x * y
+    else comb (base x y) (kara f (x % base x y) (y % base x y)) (kara f (x / base x y) (y / base x y))
+      (kara f (x % base x y + x / base x y) (y % base x y + y / base x y))
+
+/-- **Karatsuba's identity.** -/
+theorem kara_step (b x₀ x₁ y₀ y₁ : Nat) :
+    comb b (x₀ * y₀) (x₁ * y₁) ((x₀ + x₁) * (y₀ + y₁)) = (b * x₁ + x₀) * (b * y₁ + y₀) unfolding comb := by
+  show x₁ * y₁ * b * b + ((x₀ + x₁) * (y₀ + y₁) - x₀ * y₀ - x₁ * y₁) * b + x₀ * y₀ = (b * x₁ + x₀) * (b * y₁ + y₀)
+  have e : (x₀ + x₁) * (y₀ + y₁) = x₀ * y₀ + x₁ * y₁ + (x₀ * y₁ + x₁ * y₀) := by ring
+  have s : (x₀ + x₁) * (y₀ + y₁) - x₀ * y₀ - x₁ * y₁ = x₀ * y₁ + x₁ * y₀ := by omega
+  rw [s]
+  ring
+
+theorem kara_zero (x y : Nat) : kara 0 x y = x * y := by rw [kara]
+theorem kara_succ (f x y : Nat) : kara (f + 1) x y =
+    if x < 16 ∨ y < 16 then x * y
+    else comb (base x y) (kara f (x % base x y) (y % base x y)) (kara f (x / base x y) (y / base x y))
+      (kara f (x % base x y + x / base x y) (y % base x y + y / base x y)) := by rw [kara]
+
+/-- **Karatsuba multiplication is correct.** -/
+theorem kara_correct : (f x y : Nat) → kara f x y = x * y
+  | 0, x, y => kara_zero x y
+  | f + 1, x, y => by
+    rw [kara_succ]
+    by_cases h : x < 16 ∨ y < 16
+    · rw [if_pos h]
+    · rw [if_neg h, kara_correct f, kara_correct f, kara_correct f, kara_step]
+      rw [Nat.div_add_mod x (base x y), Nat.div_add_mod y (base x y)]
+
+/-- Base multiplications used (for comparison with the four-call method). -/
+def karaMuls : Nat → Nat → Nat → Nat
+  | 0, _, _ => 1
+  | f + 1, x, y =>
+    if x < 16 ∨ y < 16 then 1
+    else karaMuls f (x % base x y) (y % base x y) + karaMuls f (x / base x y) (y / base x y) +
+      karaMuls f (x % base x y + x / base x y) (y % base x y + y / base x y)
+
+def schoolMuls : Nat → Nat → Nat → Nat
+  | 0, _, _ => 1
+  | f + 1, x, y =>
+    if x < 16 ∨ y < 16 then 1
+    else schoolMuls f (x % base x y) (y % base x y) + schoolMuls f (x / base x y) (y / base x y) +
+      schoolMuls f (x % base x y) (y / base x y) + schoolMuls f (x / base x y) (y % base x y)
+
+/-! ## Strassen -/
+
+structure M2 where
+  a : Int
+  b : Int
+  c : Int
+  d : Int
+
+def mul (X Y : M2) : M2 :=
+  ⟨X.a * Y.a + X.b * Y.c, X.a * Y.b + X.b * Y.d, X.c * Y.a + X.d * Y.c, X.c * Y.b + X.d * Y.d⟩
+
+/-- Strassen's seven products. -/
+def strassenMul (X Y : M2) : M2 :=
+  let m1 := (X.a + X.d) * (Y.a + Y.d)
+  let m2 := (X.c + X.d) * Y.a
+  let m3 := X.a * (Y.b - Y.d)
+  let m4 := X.d * (Y.c - Y.a)
+  let m5 := (X.a + X.b) * Y.d
+  let m6 := (X.c - X.a) * (Y.a + Y.b)
+  let m7 := (X.b - X.d) * (Y.c + Y.d)
+  ⟨m1 + m4 - m5 + m7, m3 + m5, m2 + m4, m1 - m2 + m3 + m6⟩
+
+/-- **Strassen's formulas compute the product.** -/
+theorem strassen (X Y : M2) : strassenMul X Y = mul X Y unfolding strassenMul mul := by
+  cases X with
+  | mk a b c d =>
+    cases Y with
+    | mk e f g h =>
+      show (⟨(a + d) * (e + h) + d * (g - e) - (a + b) * h + (b - d) * (g + h), a * (f - h) + (a + b) * h,
+        (c + d) * e + d * (g - e), (a + d) * (e + h) - (c + d) * e + a * (f - h) + (c - a) * (e + f)⟩ : M2) =
+        ⟨a * e + b * g, a * f + b * h, c * e + d * g, c * f + d * h⟩
+      have h1 : (a + d) * (e + h) + d * (g - e) - (a + b) * h + (b - d) * (g + h) = a * e + b * g := by ring
+      have h2 : a * (f - h) + (a + b) * h = a * f + b * h := by ring
+      have h3 : (c + d) * e + d * (g - e) = c * e + d * g := by ring
+      have h4 : (a + d) * (e + h) - (c + d) * e + a * (f - h) + (c - a) * (e + f) = c * f + d * h := by ring
+      rw [h1, h2, h3, h4]
+
+end FastMul
+end Leecs

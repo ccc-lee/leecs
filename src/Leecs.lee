@@ -105,3 +105,4 @@ import Leecs.Hardware.Cache
 import Leecs.Algo.Hashing
 import Leecs.Info.LZ77
 import Leecs.Algo.SortNet
+import Leecs.Algo.FastMul

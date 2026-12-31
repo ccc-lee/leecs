@@ -1,0 +1,23 @@
+-- Karatsuba against the four-product method, and Strassen on a 2×2 example.
+import Leecs.Algo.FastMul
+
+open Leecs Leecs.FastMul
+
+def x : Nat := 3141592653589793238462643383279502884197
+def y : Nat := 2718281828459045235360287471352662497757
+
+def ex : M2 := ⟨1, 2, 3, 4⟩
+def ey : M2 := ⟨5, 6, 7, 8⟩
+def showM (m : M2) : String := s!"[[{m.a}, {m.b}], [{m.c}, {m.d}]]"
+
+def lines : List String :=
+  [s!"Karatsuba on two 40-digit numbers: correct {kara 64 x y == x * y}",
+   s!"  base multiplications: Karatsuba {karaMuls 64 x y}, four-product split {schoolMuls 64 x y}",
+   s!"Strassen: {showM (strassenMul ex ey)}, ordinary: {showM (mul ex ey)}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: Karatsuba on two 40-digit numbers: correct true
+-- expect:   base multiplications: Karatsuba 343, four-product split 1054
+-- expect: Strassen: [[19, 22], [43, 50]], ordinary: [[19, 22], [43, 50]]

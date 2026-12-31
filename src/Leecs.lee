@@ -120,3 +120,4 @@ import Leecs.Database.RelAlg
 import Leecs.Algo.RabinKarp
 import Leecs.Parsing.LL1
 import Leecs.Algo.EditDistance
+import Leecs.Compiler.RegAlloc

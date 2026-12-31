@@ -122,6 +122,7 @@ lee test         # 執行 tests/
 | `Leecs.Algo.RabinKarp` | Rabin–Karp | 滾動雜湊已證，碰撞下結果仍精確 |
 | `Leecs.Parsing.LL1` | LL(1) 剖析 | FIRST/FOLLOW、預測表、剖析器可靠性 |
 | `Leecs.Algo.EditDistance` | 編輯距離 | 最便宜的編輯腳本，表格證明等於規格 |
+| `Leecs.Compiler.RegAlloc` | 暫存器配置 | 圖著色；尊重干擾的改名保持結果 |
 | `Leecs.Grammar.CFG` | 上下文無關文法、推導樹語意 | `S → aSb \| ε` 恰好產生 aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | 無限制文法、喬姆斯基層級、BFS 產生器 | 算出的改寫都是推導步；產生的字都在語言中 |
 | `Leecs.Grammar.Examples` | aⁿbᵐ、aⁿbⁿ、回文、括號、aⁿbⁿcⁿ、a^(2^k) | 短字上文法 = 辨識器（測試） |

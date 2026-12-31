@@ -1,0 +1,206 @@
+/-! # Register allocation by graph coloring
+
+Straight-line code (a basic block) of instructions `x := y ⊕ z` and
+`x := n` over variables. Liveness runs backward from the variables needed
+at the end. Two variables interfere when one is assigned while the other is
+live afterwards; a register assignment `f` must give interfering variables
+different registers (Chaitin 1981).
+- **`alloc_correct`**: if `f` respects interference (`Ok`), running the
+  renamed code on registers computes, in `f v`, the value of every output
+  variable `v` (from states that agree on the live-in variables);
+- `color` assigns registers greedily (smallest free one), and `check`
+  decides `Ok` over a finite set of variables (variables live at entry are
+  also kept apart, since they hold the inputs); **`check_sound`**: a passing
+  check gives `Ok`, so the allocation is correct. -/
+import Std.Arith
+import Std.List
+import Std.ListLemmas
+
+namespace Leecs
+namespace RegAlloc
+
+inductive Ins where
+  | bin (op x y z : Nat)
+  | const (x n : Nat)
+
+open Ins
+
+def opv : Nat → Nat → Nat → Nat
+  | 0, a, b => a + b
+  | 1, a, b => a * b
+  | _, a, b => a - b
+
+abbrev St := Nat → Nat
+abbrev VS := Nat → Bool
+
+def upd (s : St) (x v : Nat) : St := fun y => if y = x then v else s y
+
+def step (s : St) : Ins → St
+  | bin op x y z => upd s x (opv op (s y) (s z))
+  | const x n => upd s x n
+
+def exec (s : St) : List Ins → St
+  | [] => s
+  | i :: p => exec (step s i) p
+
+def dst : Ins → Nat
+  | bin _ x _ _ => x
+  | const x _ => x
+
+/-- Live before `i`, from live after. -/
+def before (L : VS) : Ins → VS
+  | bin _ x y z => fun v => (L v && !(v == x)) || v == y || v == z
+  | const x _ => fun v => L v && !(v == x)
+
+def liveIn (O : VS) : List Ins → VS
+  | [] => O
+  | i :: p => before (liveIn O p) i
+
+def ren (f : Nat → Nat) : Ins → Ins
+  | bin op x y z => bin op (f x) (f y) (f z)
+  | const x n => const (f x) n
+
+/-- `f` separates each assigned variable from everything live after it. -/
+def Ok (f : Nat → Nat) (O : VS) : List Ins → Prop
+  | [] => True
+  | i :: p => (∀ v, liveIn O p v = true → v ≠ dst i → f v ≠ f (dst i)) ∧ Ok f O p
+
+theorem exec_nil (s : St) : exec s [] = s unfolding exec := rfl
+theorem exec_cons (s : St) (i : Ins) (p : List Ins) : exec s (i :: p) = exec (step s i) p unfolding exec := rfl
+theorem liveIn_nil (O : VS) : liveIn O [] = O unfolding liveIn := rfl
+theorem liveIn_cons (O : VS) (i : Ins) (p : List Ins) : liveIn O (i :: p) = before (liveIn O p) i unfolding liveIn := rfl
+theorem ok_cons (f : Nat → Nat) (O : VS) (i : Ins) (p : List Ins) :
+    Ok f O (i :: p) ↔ (∀ v, liveIn O p v = true → v ≠ dst i → f v ≠ f (dst i)) ∧ Ok f O p unfolding Ok := Iff.rfl
+
+theorem upd_eq (s : St) (x v : Nat) : upd s x v x = v unfolding upd := by
+  show (if x = x then v else s x) = v; rw [if_pos rfl]
+theorem upd_ne (s : St) (x v y : Nat) (h : ¬ y = x) : upd s x v y = s y unfolding upd := by
+  show (if y = x then v else s y) = s y; rw [if_neg h]
+
+theorem or_l {a b : Bool} (h : a = true) : (a || b) = true := by rw [h]
+theorem or_r {a b : Bool} (h : b = true) : (a || b) = true := by cases a <;> rw [h] <;> rfl
+theorem beq_self (v : Nat) : (v == v) = true := Nat.beq_refl v
+theorem live_keep {L : VS} {v x : Nat} (h : L v = true) (n : ¬ v = x) : (L v && !(v == x)) = true := by
+  have : (v == x) = false := by
+    cases e : (v == x) with
+    | false => rfl
+    | true => exact (n (Nat.eq_of_beq_eq_true _ _ e)).elim
+  rw [h, this]
+
+/-- One instruction keeps the agreement invariant. -/
+theorem step_agree (f : Nat → Nat) (L : VS) (i : Ins) (s r : St)
+    (ok : ∀ v, L v = true → v ≠ dst i → f v ≠ f (dst i))
+    (ag : ∀ v, before L i v = true → s v = r (f v)) :
+    ∀ v, L v = true → step s i v = step r (ren f i) (f v) unfolding step ren before dst := by
+  intro v hv
+  cases i with
+  | bin op x y z =>
+    show upd s x (opv op (s y) (s z)) v = upd r (f x) (opv op (r (f y)) (r (f z))) (f v)
+    have sy : s y = r (f y) := ag y (by show ((L y && !(y == x)) || ((y == y) || (y == z))) = true; exact or_r (or_l (beq_self y)))
+    have sz : s z = r (f z) := ag z (by show ((L z && !(z == x)) || ((z == y) || (z == z))) = true; exact or_r (or_r (beq_self z)))
+    by_cases e : v = x
+    · rw [e, upd_eq, upd_eq, sy, sz]
+    · have fne : ¬ f v = f x := ok v hv e
+      rw [upd_ne _ _ _ _ e, upd_ne _ _ _ _ fne]
+      exact ag v (by show ((L v && !(v == x)) || ((v == y) || (v == z))) = true; exact or_l (live_keep hv e))
+  | const x n =>
+    show upd s x n v = upd r (f x) n (f v)
+    by_cases e : v = x
+    · rw [e, upd_eq, upd_eq]
+    · have fne : ¬ f v = f x := ok v hv e
+      rw [upd_ne _ _ _ _ e, upd_ne _ _ _ _ fne]
+      exact ag v (by show (L v && !(v == x)) = true; exact live_keep hv e)
+
+/-- **Allocation is correct.** -/
+theorem alloc_correct (f : Nat → Nat) (O : VS) : (p : List Ins) → Ok f O p → (s r : St) →
+    (∀ v, liveIn O p v = true → s v = r (f v)) → ∀ v, O v = true → exec s p v = exec r (p.map (ren f)) (f v)
+  | [], _, s, r, ag, v, hv => by
+    rw [exec_nil, List.map_nil, exec_nil]
+    exact ag v (by rw [liveIn_nil]; exact hv)
+  | i :: p, ok, s, r, ag, v, hv => by
+    have ok' := (ok_cons f O i p).mp ok
+    rw [exec_cons, List.map_cons, exec_cons]
+    refine alloc_correct f O p ok'.2 _ _ (fun u hu => ?_) v hv
+    exact step_agree f (liveIn O p) i s r ok'.1 (fun w hw => ag w (by rw [liveIn_cons]; exact hw)) u hu
+
+/-! ## Greedy coloring and its check -/
+
+def memN (x : Nat) : List Nat → Bool
+  | [] => false
+  | y :: l => (x == y) || memN x l
+
+/-- Interference edges among the variables `U`. -/
+def edges (U : List Nat) (O : VS) : List Ins → List (Nat × Nat)
+  | [] => []
+  | i :: p => (U.filter (fun v => liveIn O p v && !(v == dst i))).map (fun v => (dst i, v)) ++ edges U O p
+
+def firstFree (used : List Nat) : Nat → Nat → Nat
+  | 0, c => c
+  | k + 1, c => if memN c used then firstFree used k (c + 1) else c
+
+def lookupC (col : List (Nat × Nat)) (v : Nat) : Nat :=
+  match col.find? (fun p => p.1 == v) with
+  | some p => p.2
+  | none => 0
+
+/-- Color the variables in order, each with the least register unused by its colored neighbours. -/
+def colorL (E : List (Nat × Nat)) : List Nat → List (Nat × Nat) → List (Nat × Nat)
+  | [], col => col
+  | v :: vs, col =>
+    let used := (col.filter (fun p => E.any (fun e => (e.1 == v && e.2 == p.1) || (e.2 == v && e.1 == p.1)))).map (fun p => p.2)
+    colorL E vs ((v, firstFree used (used.length + 1) 0) :: col)
+
+/-- Variables live at entry hold the inputs: they need distinct registers too. -/
+def entryEdges (U : List Nat) (O : VS) (p : List Ins) : List (Nat × Nat) :=
+  U.flatMap (fun u => (U.filter (fun v => liveIn O p u && liveIn O p v && !(u == v))).map (fun v => (u, v)))
+
+def color (U : List Nat) (O : VS) (p : List Ins) : Nat → Nat :=
+  lookupC (colorL (edges U O p ++ entryEdges U O p) U [])
+
+def allU (q : Nat → Bool) : List Nat → Bool
+  | [] => true
+  | v :: l => q v && allU q l
+
+/-- Check `Ok` over the variables `U`. -/
+def check (f : Nat → Nat) (U : List Nat) (O : VS) : List Ins → Bool
+  | [] => true
+  | i :: p => allU (fun v => !(liveIn O p v && !(v == dst i)) || !(f v == f (dst i))) U && check f U O p
+
+/-- Every variable live somewhere is in `U`. -/
+def Covers (U : List Nat) (O : VS) : List Ins → Prop
+  | [] => ∀ v, O v = true → v ∈ U
+  | i :: p => (∀ v, liveIn O p v = true → v ∈ U) ∧ Covers U O p
+
+theorem covers_cons (U : List Nat) (O : VS) (i : Ins) (p : List Ins) :
+    Covers U O (i :: p) ↔ (∀ v, liveIn O p v = true → v ∈ U) ∧ Covers U O p unfolding Covers := Iff.rfl
+
+theorem and_tt {a b : Bool} (h : (a && b) = true) : a = true ∧ b = true := by
+  cases a <;> cases b <;> first | exact ⟨rfl, rfl⟩ | exact (Bool.false_ne_true h).elim
+
+theorem allU_mem (q : Nat → Bool) : (l : List Nat) → allU q l = true → ∀ v, v ∈ l → q v = true
+  | [], _, v, m => by cases m
+  | w :: l, h, v, m => by
+    rw [allU] at h
+    cases List.mem_cons.mp m with
+    | inl e => rw [e]; exact (and_tt h).1
+    | inr k => exact allU_mem q l (and_tt h).2 v k
+
+theorem entry_ok (L : VS) (x : Nat) (f : Nat → Nat) (v : Nat) (hv : L v = true) (ne : v ≠ x)
+    (h : (!(L v && !(v == x)) || !(f v == f x)) = true) : f v ≠ f x := by
+  intro fe
+  rw [live_keep hv ne, fe, beq_self] at h
+  exact Bool.false_ne_true h
+
+/-- **A passing check certifies the allocation.** -/
+theorem check_sound (f : Nat → Nat) (U : List Nat) (O : VS) : (p : List Ins) → Covers U O p → check f U O p = true → Ok f O p
+  | [], _, _ => by unfold Ok; exact trivial
+  | i :: p, cv, h => by
+    rw [check] at h
+    have h' := and_tt h
+    have cv' := (covers_cons U O i p).mp cv
+    refine (ok_cons f O i p).mpr ⟨fun v hv ne => ?_, check_sound f U O p cv'.2 h'.2⟩
+    have hv' := allU_mem _ U h'.1 v (cv'.1 v hv)
+    exact entry_ok (liveIn O p) (dst i) f v hv ne hv'
+
+end RegAlloc
+end Leecs

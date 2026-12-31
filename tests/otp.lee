@@ -1,0 +1,27 @@
+-- One-time pad: correctness, and every ciphertext equally likely for every message.
+import Leecs.Crypto.OTP
+
+open Leecs Leecs.OTP
+
+def bits (l : List Bool) : String := String.join (l.map (fun b => if b then "1" else "0"))
+
+def m₁ : List Bool := [true, false, true, true]
+def m₂ : List Bool := [false, false, false, false]
+def k : List Bool := [false, true, true, false]
+
+/-- For each ciphertext, how many keys give it from `m`. -/
+def profile (m : List Bool) : List Nat := (allKeys 4).map (fun c => cnt (allKeys 4) m c)
+
+def lines : List String :=
+  [s!"m = {bits m₁}, k = {bits k}: c = {bits (enc k m₁)}, decrypted {bits (enc k (enc k m₁))}",
+   s!"keys of length 4: {(allKeys 4).length}",
+   s!"keys per ciphertext from {bits m₁}: {profile m₁}",
+   s!"keys per ciphertext from {bits m₂}: {profile m₂}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: m = 1011, k = 0110: c = 1101, decrypted 1011
+-- expect: keys of length 4: 16
+-- expect: keys per ciphertext from 1011: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+-- expect: keys per ciphertext from 0000: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]

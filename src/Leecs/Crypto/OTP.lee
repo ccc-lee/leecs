@@ -1,0 +1,188 @@
+/-! # The one-time pad and Shannon's theorem
+
+Messages, keys and ciphertexts of the one-time pad are bit strings of length
+`n`; encryption XORs the key into the message.
+- `otp_correct`: decrypting (XOR again) gives the message back;
+- `allKeys_length`: there are `2ⁿ` keys;
+- **`keys_count`**: for every message `m` and ciphertext `c` of length `n`,
+  exactly one key encrypts `m` to `c`;
+- **`perfect_secrecy`**: so with a uniformly random key every ciphertext has
+  probability `1/2ⁿ`, whatever the message: the ciphertext says nothing about
+  the message (Shannon 1949).
+
+For an arbitrary cipher (messages, keys and ciphertexts coded as numbers):
+- **`shannon`**: if a cipher is perfectly secret (every ciphertext possible
+  for one message is possible for every message) and decryptable (a key
+  determines the message from the ciphertext), it has at least as many keys as
+  messages. So the one-time pad's key length cannot be beaten. -/
+import Std.Arith
+import Std.List
+import Leecs.Algo.StableMatching
+
+namespace Leecs
+namespace OTP
+
+open Leecs.LowerBound (Nodup nodup_nil nodup_cons)
+open Leecs.StableMatching (pigeon nodup_map)
+
+/-! ## The one-time pad -/
+
+def xr : Bool → Bool → Bool
+  | false, b => b
+  | true, b => !b
+
+def enc : List Bool → List Bool → List Bool
+  | [], _ => []
+  | _ :: _, [] => []
+  | k :: ks, m :: ms => xr k m :: enc ks ms
+
+theorem enc_nil (m : List Bool) : enc [] m = [] unfolding enc := rfl
+theorem enc_cons (k m : Bool) (ks ms : List Bool) : enc (k :: ks) (m :: ms) = xr k m :: enc ks ms unfolding enc := rfl
+
+theorem xr_xr (k m : Bool) : xr k (xr k m) = m := by cases k <;> cases m <;> decide
+
+/-- Decryption is encryption with the same key. -/
+theorem otp_correct : (k m : List Bool) → k.length = m.length → enc k (enc k m) = m
+  | [], [], _ => enc_nil (enc [] [])
+  | [], _ :: _, h => by rw [List.length_nil, List.length_cons] at h; omega
+  | _ :: _, [], h => by rw [List.length_nil, List.length_cons] at h; omega
+  | k :: ks, m :: ms, h => by
+    rw [List.length_cons, List.length_cons] at h
+    rw [enc_cons, enc_cons, xr_xr, otp_correct ks ms (by omega)]
+
+def pre (x : Bool) : List (List Bool) → List (List Bool)
+  | [] => []
+  | k :: ks => (x :: k) :: pre x ks
+
+def allKeys : Nat → List (List Bool)
+  | 0 => [[]]
+  | n + 1 => pre false (allKeys n) ++ pre true (allKeys n)
+
+theorem allKeys_zero : allKeys 0 = [[]] := by rw [allKeys]
+theorem allKeys_succ (n : Nat) : allKeys (n + 1) = pre false (allKeys n) ++ pre true (allKeys n) := by rw [allKeys]
+
+theorem pre_length (x : Bool) : (K : List (List Bool)) → (pre x K).length = K.length
+  | [] => by rw [pre]
+  | k :: ks => by rw [pre, List.length_cons, List.length_cons, pre_length x ks]
+
+theorem allKeys_length : (n : Nat) → (allKeys n).length = 2 ^ n
+  | 0 => by rw [allKeys_zero]; decide
+  | n + 1 => by
+    rw [allKeys_succ, List.length_append, pre_length, pre_length, allKeys_length n, Nat.pow_succ_eq]
+    omega
+
+def bq : Bool → Bool → Bool
+  | false, false => true
+  | true, true => true
+  | _, _ => false
+
+def eqB : List Bool → List Bool → Bool
+  | [], [] => true
+  | a :: l, b :: r => bq a b && eqB l r
+  | _, _ => false
+
+theorem eqB_cons (a b : Bool) (l r : List Bool) : eqB (a :: l) (b :: r) = (bq a b && eqB l r) unfolding eqB := rfl
+
+def one : Bool → Nat
+  | true => 1
+  | false => 0
+
+/-- How many keys of `K` encrypt `m` to `c`. -/
+def cnt : List (List Bool) → List Bool → List Bool → Nat
+  | [], _, _ => 0
+  | k :: ks, m, c => one (eqB (enc k m) c) + cnt ks m c
+
+theorem cnt_nil (m c : List Bool) : cnt [] m c = 0 := by rw [cnt]
+theorem cnt_cons (k : List Bool) (ks : List (List Bool)) (m c : List Bool) :
+    cnt (k :: ks) m c = one (eqB (enc k m) c) + cnt ks m c := by rw [cnt]
+
+theorem cnt_append (m c : List Bool) : (A B : List (List Bool)) → cnt (A ++ B) m c = cnt A m c + cnt B m c
+  | [], B => by rw [List.nil_append, cnt_nil]; omega
+  | k :: A, B => by rw [List.cons_append, cnt_cons, cnt_cons, cnt_append m c A B]; omega
+
+theorem cnt_pre_t (x b d : Bool) (m c : List Bool) (h : bq (xr x b) d = true) :
+    (K : List (List Bool)) → cnt (pre x K) (b :: m) (d :: c) = cnt K m c
+  | [] => by rw [pre, cnt_nil, cnt_nil]
+  | k :: K => by
+    rw [pre, cnt_cons, cnt_cons, enc_cons, eqB_cons, h, cnt_pre_t x b d m c h K]
+
+theorem cnt_pre_f (x b d : Bool) (m c : List Bool) (h : bq (xr x b) d = false) :
+    (K : List (List Bool)) → cnt (pre x K) (b :: m) (d :: c) = 0
+  | [] => by rw [pre, cnt_nil]
+  | k :: K => by
+    rw [pre, cnt_cons, enc_cons, eqB_cons, h, cnt_pre_f x b d m c h K]
+    cases eqB (enc k m) c <;> decide
+
+/-- **Exactly one key** encrypts `m` to `c`. -/
+theorem keys_count : (n : Nat) → (m c : List Bool) → m.length = n → c.length = n → cnt (allKeys n) m c = 1
+  | 0, [], [], _, _ => by rw [allKeys_zero]; decide
+  | 0, _ :: _, _, hm, _ => by rw [List.length_cons] at hm; omega
+  | 0, [], _ :: _, _, hc => by rw [List.length_cons] at hc; omega
+  | n + 1, [], _, hm, _ => by rw [List.length_nil] at hm; omega
+  | n + 1, _ :: _, [], _, hc => by rw [List.length_nil] at hc; omega
+  | n + 1, b :: m, d :: c, hm, hc => by
+    rw [List.length_cons] at hm hc
+    have ih := keys_count n m c (by omega) (by omega)
+    rw [allKeys_succ, cnt_append]
+    cases b <;> cases d
+    · rw [cnt_pre_t false false false m c (by decide), cnt_pre_f true false false m c (by decide), ih]; omega
+    · rw [cnt_pre_f false false true m c (by decide), cnt_pre_t true false true m c (by decide), ih]
+    · rw [cnt_pre_f false true false m c (by decide), cnt_pre_t true true false m c (by decide), ih]
+    · rw [cnt_pre_t false true true m c (by decide), cnt_pre_f true true true m c (by decide), ih]; omega
+
+/-- **Perfect secrecy**: the number of keys giving `c` does not depend on the message. -/
+theorem perfect_secrecy (n : Nat) (m₁ m₂ c : List Bool) (h₁ : m₁.length = n) (h₂ : m₂.length = n)
+    (hc : c.length = n) : cnt (allKeys n) m₁ c = cnt (allKeys n) m₂ c := by
+  rw [keys_count n m₁ c h₁ hc, keys_count n m₂ c h₂ hc]
+
+/-! ## Shannon: perfect secrecy needs as many keys as messages -/
+
+section Shannon
+
+variable (E : Nat → Nat → Nat)
+
+/-- The first key of the list that encrypts `m` to `c`. -/
+def pick (m c : Nat) : List Nat → Nat
+  | [] => 0
+  | k :: ks => if E k m = c then k else pick m c ks
+
+theorem pick_spec (m c : Nat) : (K : List Nat) → (∃ k, k ∈ K ∧ E k m = c) → pick E m c K ∈ K ∧ E (pick E m c K) m = c
+  | [], ⟨_, mk, _⟩ => by cases mk
+  | k :: K, ⟨k', mk, e⟩ => by
+    by_cases h : E k m = c
+    · rw [pick, if_pos h]; exact ⟨List.mem_cons_self k K, h⟩
+    · rw [pick, if_neg h]
+      cases List.mem_cons.mp mk with
+      | inl ek => rw [ek] at e; exact (h e).elim
+      | inr k2 =>
+        have r := pick_spec m c K ⟨k', k2, e⟩
+        exact ⟨List.mem_cons_of_mem k r.1, r.2⟩
+
+/-- Every ciphertext possible for one message is possible for every message. -/
+abbrev Secret (K M : List Nat) : Prop :=
+  ∀ m m' c, m ∈ M → m' ∈ M → (∃ k, k ∈ K ∧ E k m = c) → ∃ k, k ∈ K ∧ E k m' = c
+
+/-- Under each key, different messages give different ciphertexts. -/
+abbrev Decryptable (K M : List Nat) : Prop := ∀ k m m', k ∈ K → m ∈ M → m' ∈ M → E k m = E k m' → m = m'
+
+/-- **Shannon's theorem**: a perfectly secret cipher has at least as many keys as messages. -/
+theorem shannon (K M : List Nat) (k₀ m₀ : Nat) (hk : k₀ ∈ K) (hm : m₀ ∈ M) (nd : Nodup M)
+    (sec : Secret E K M) (dec : Decryptable E K M) : M.length ≤ K.length := by
+  have sp : ∀ m, m ∈ M → pick E m (E k₀ m₀) K ∈ K ∧ E (pick E m (E k₀ m₀) K) m = E k₀ m₀ := fun m mm =>
+    pick_spec E m _ K (sec m₀ m _ hm mm ⟨k₀, hk, rfl⟩)
+  have inj : ∀ a b, a ∈ M → b ∈ M → pick E a (E k₀ m₀) K = pick E b (E k₀ m₀) K → a = b := by
+    intro a b ma mb e
+    have ea := (sp a ma).2
+    have eb := (sp b mb).2
+    rw [e] at ea
+    exact dec _ a b (sp b mb).1 ma mb (ea.trans eb.symm)
+  have le := pigeon (M.map (fun m => pick E m (E k₀ m₀) K)) K (nodup_map _ M nd inj) (fun x mx => by
+    obtain ⟨y, my, e⟩ := List.mem_map.mp mx
+    rw [← e]; exact (sp y my).1)
+  rw [List.length_map] at le
+  exact le
+
+end Shannon
+
+end OTP
+end Leecs

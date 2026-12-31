@@ -1,0 +1,254 @@
+/-! # The Chinese remainder theorem
+
+For coprime moduli `m, n ≥ 1`, every pair of residues `(a mod m, b mod n)`
+comes from exactly one `x < m·n`:
+- `lin_inj`: `t ↦ (a + m·t) mod n` is injective on `t < n` (since `gcd m n = 1`);
+- so its `n` values are all the residues below `n` (`perm_of_sub` from
+  `Algo.Euler`), which gives a `t` with `a + m·t ≡ b (mod n)` (`exists_t`);
+- `crt a b m n = a mod m + m·t` (the `t` found by a search) satisfies
+  **`crt_mod_m`**, **`crt_mod_n`**, `crt_lt`;
+- **`crt_unique`**: two numbers below `m·n` with the same residues mod `m` and
+  mod `n` are equal, so **`crt_iff`**: for `x < m·n`,
+  `x ≡ a (mod m) ∧ x ≡ b (mod n) ↔ x = crt a b m n`;
+- `crt_add`, `crt_mul`: the correspondence respects `+` and `·`, so
+  `ℤ/mn ≅ ℤ/m × ℤ/n` as rings. The test uses it for RSA decryption by CRT. -/
+import Std.Arith
+import Std.Nat
+import Std.Gcd
+import Std.Perm
+import Leecs.Algo.NumTheory
+import Leecs.Algo.Euler
+
+namespace Leecs
+namespace CRT
+
+open Leecs.NumTheory (mul_mod mod_mod)
+open Leecs.Euler (perm_of_sub dvd_one)
+open List (Perm Nodup nodup_nil nodup_cons)
+
+/-- If `(a + m·t) mod n = (a + m·u) mod n` with `t ≤ u < n`, then `t = u`. -/
+theorem lin_le (a m n t u : Nat) (hn : 1 ≤ n) (hc : Nat.gcd m n = 1) (hu : u < n) (htu : t ≤ u)
+    (h : (a + m * t) % n = (a + m * u) % n) : t = u unfolding Nat.dvd := by
+  have e1 := Nat.div_add_mod (a + m * t) n
+  have e2 := Nat.div_add_mod (a + m * u) n
+  have mono := Nat.mul_le_mul_left m htu
+  have q : m * (u - t) = n * ((a + m * u) / n - (a + m * t) / n) := by
+    rw [Nat.mul_sub, Nat.mul_sub]
+    omega
+  have d := Nat.dvd_of_dvd_mul_coprime hc ⟨_, q⟩
+  by_cases z : u - t = 0
+  · omega
+  · have := Nat.le_of_dvd (by omega) d
+    omega
+
+theorem lin_inj (a m n t u : Nat) (hn : 1 ≤ n) (hc : Nat.gcd m n = 1) (ht : t < n) (hu : u < n)
+    (h : (a + m * t) % n = (a + m * u) % n) : t = u := by
+  by_cases c : t ≤ u
+  · exact lin_le a m n t u hn hc hu c h
+  · exact (lin_le a m n u t hn hc ht (by omega) h.symm).symm
+
+/-! ## Lists of residues -/
+
+def upto : Nat → List Nat
+  | 0 => []
+  | k + 1 => k :: upto k
+
+theorem upto_zero : upto 0 = [] := by rw [upto]
+theorem upto_succ (k : Nat) : upto (k + 1) = k :: upto k := by rw [upto]
+
+theorem mem_upto (x : Nat) : (k : Nat) → (x ∈ upto k ↔ x < k)
+  | 0 => by rw [upto_zero]; exact ⟨fun m => by cases m, fun h => by omega⟩
+  | k + 1 => by
+    rw [upto_succ]
+    have ih := mem_upto x k
+    constructor
+    · intro m
+      cases List.mem_cons.mp m with
+      | inl e => omega
+      | inr e => have := ih.mp e; omega
+    · intro h
+      by_cases e : x = k
+      · rw [e]; exact List.mem_cons_self k _
+      · exact List.mem_cons_of_mem k (ih.mpr (by omega))
+
+theorem len_upto : (k : Nat) → (upto k).length = k
+  | 0 => by rw [upto_zero, List.length_nil]
+  | k + 1 => by rw [upto_succ, List.length_cons, len_upto k]
+
+theorem nodup_upto : (k : Nat) → Nodup (upto k)
+  | 0 => by rw [upto_zero]; exact nodup_nil
+  | k + 1 => by
+    rw [upto_succ]
+    exact nodup_cons.mpr ⟨fun m => by have := (mem_upto k k).mp m; omega, nodup_upto k⟩
+
+def img (a m n : Nat) : List Nat → List Nat
+  | [] => []
+  | t :: l => ((a + m * t) % n) :: img a m n l
+
+theorem img_nil (a m n : Nat) : img a m n [] = [] := by rw [img]
+theorem img_cons (a m n t : Nat) (l : List Nat) : img a m n (t :: l) = ((a + m * t) % n) :: img a m n l := by rw [img]
+
+theorem len_img (a m n : Nat) : (l : List Nat) → (img a m n l).length = l.length
+  | [] => by rw [img_nil]
+  | t :: l => by rw [img_cons, List.length_cons, List.length_cons, len_img a m n l]
+
+theorem mem_img (a m n z : Nat) : (l : List Nat) → z ∈ img a m n l → ∃ t, t ∈ l ∧ z = (a + m * t) % n
+  | [], h => by rw [img_nil] at h; cases h
+  | t :: l, h => by
+    rw [img_cons] at h
+    cases List.mem_cons.mp h with
+    | inl e => exact ⟨t, List.mem_cons_self t l, e⟩
+    | inr k => obtain ⟨u, mu, eu⟩ := mem_img a m n z l k; exact ⟨u, List.mem_cons_of_mem t mu, eu⟩
+
+theorem nodup_img (a m n : Nat) (hn : 1 ≤ n) (hc : Nat.gcd m n = 1) : (l : List Nat) → Nodup l →
+    (∀ t, t ∈ l → t < n) → Nodup (img a m n l)
+  | [], _, _ => by rw [img_nil]; exact nodup_nil
+  | t :: l, d, hl => by
+    rw [img_cons]
+    obtain ⟨dt, dl⟩ := nodup_cons.mp d
+    refine nodup_cons.mpr ⟨fun mm => ?_, nodup_img a m n hn hc l dl (fun u mu => hl u (List.mem_cons_of_mem t mu))⟩
+    obtain ⟨u, mu, eu⟩ := mem_img a m n _ l mm
+    have e := lin_inj a m n t u hn hc (hl t (List.mem_cons_self t l)) (hl u (List.mem_cons_of_mem t mu)) eu
+    rw [e] at dt; exact dt mu
+
+/-- Some `t < n` hits every residue. -/
+theorem exists_t (a b m n : Nat) (hn : 1 ≤ n) (hc : Nat.gcd m n = 1) : ∃ t, t < n ∧ (a + m * t) % n = b % n := by
+  have p := perm_of_sub (img a m n (upto n)) (upto n)
+    (nodup_img a m n hn hc _ (nodup_upto n) (fun t mt => (mem_upto t n).mp mt)) (nodup_upto n)
+    (fun z mz => by
+      obtain ⟨t, _, e⟩ := mem_img a m n z _ mz
+      rw [e]; exact (mem_upto _ n).mpr (Nat.mod_lt _ n hn))
+    (by rw [len_img])
+  have mb : b % n ∈ img a m n (upto n) := (Perm.symm p).mem ((mem_upto _ n).mpr (Nat.mod_lt b n hn))
+  obtain ⟨t, mt, e⟩ := mem_img a m n _ _ mb
+  exact ⟨t, (mem_upto t n).mp mt, e.symm⟩
+
+/-! ## The solution -/
+
+/-- The last `t < k` with `a + m·t ≡ b (mod n)` (or `0`). -/
+def findT (a b m n : Nat) : Nat → Nat
+  | 0 => 0
+  | k + 1 => if (a + m * k) % n = b % n then k else findT a b m n k
+
+theorem findT_zero (a b m n : Nat) : findT a b m n 0 = 0 := by rw [findT]
+theorem findT_succ (a b m n k : Nat) :
+    findT a b m n (k + 1) = if (a + m * k) % n = b % n then k else findT a b m n k := by rw [findT]
+
+theorem findT_spec (a b m n : Nat) : (k : Nat) → (∃ t, t < k ∧ (a + m * t) % n = b % n) →
+    (a + m * findT a b m n k) % n = b % n
+  | 0, ⟨t, ht, _⟩ => by omega
+  | k + 1, ⟨t, ht, e⟩ => by
+    rw [findT_succ]
+    by_cases g : (a + m * k) % n = b % n
+    · rw [if_pos g]; exact g
+    · rw [if_neg g]
+      by_cases tk : t = k
+      · rw [tk] at e; exact (g e).elim
+      · exact findT_spec a b m n k ⟨t, by omega, e⟩
+
+theorem findT_lt (a b m n : Nat) : (k : Nat) → 1 ≤ k → findT a b m n k < k
+  | 0, h => by omega
+  | k + 1, _ => by
+    rw [findT_succ]
+    by_cases g : (a + m * k) % n = b % n
+    · rw [if_pos g]; omega
+    · rw [if_neg g]
+      cases k with
+      | zero => rw [findT_zero]; omega
+      | succ k' => have := findT_lt a b m n (k' + 1) (by omega); omega
+
+def crt (a b m n : Nat) : Nat := a % m + m * findT (a % m) b m n n
+
+theorem crt_eq (a b m n : Nat) : crt a b m n = a % m + m * findT (a % m) b m n n := by rw [crt]
+
+theorem crt_mod_m (a b m n : Nat) (hm : 1 ≤ m) : crt a b m n % m = a % m := by
+  rw [crt_eq, Nat.add_comm, Nat.mod_add_mul_left _ _ _ hm, mod_mod _ _ hm]
+
+theorem crt_mod_n (a b m n : Nat) (hn : 1 ≤ n) (hc : Nat.gcd m n = 1) : crt a b m n % n = b % n := by
+  rw [crt_eq]
+  obtain ⟨t, ht, e⟩ := exists_t (a % m) b m n hn hc
+  exact findT_spec (a % m) b m n n ⟨t, ht, e⟩
+
+theorem crt_lt (a b m n : Nat) (hm : 1 ≤ m) (hn : 1 ≤ n) : crt a b m n < m * n := by
+  rw [crt_eq]
+  have h1 := Nat.mod_lt a m hm
+  have h2 := findT_lt (a % m) b m n n hn
+  have h3 : m * (findT (a % m) b m n n + 1) ≤ m * n := Nat.mul_le_mul_left m h2
+  rw [Nat.mul_succ] at h3
+  omega
+
+/-- One direction of uniqueness, for `x ≤ y`. -/
+theorem uniq_le (m n x y : Nat) (hm : 1 ≤ m) (hn : 1 ≤ n) (hc : Nat.gcd m n = 1) (hy : y < m * n) (hxy : x ≤ y)
+    (h1 : x % m = y % m) (h2 : x % n = y % n) : x = y unfolding Nat.dvd := by
+  have e1 := Nat.div_add_mod x m
+  have e2 := Nat.div_add_mod y m
+  have f1 := Nat.div_add_mod x n
+  have f2 := Nat.div_add_mod y n
+  have qm : y - x = m * (y / m - x / m) := by rw [Nat.mul_sub]; omega
+  have qn : y - x = n * (y / n - x / n) := by rw [Nat.mul_sub]; omega
+  have dn : Nat.dvd n (m * (y / m - x / m)) := ⟨_, by rw [← qm]; exact qn⟩
+  obtain ⟨j, hj⟩ := Nat.dvd_of_dvd_mul_coprime hc dn
+  rw [hj] at qm
+  by_cases jz : j = 0
+  · rw [jz, Nat.mul_zero] at qm; omega
+  · have h1 : n * 1 ≤ n * j := Nat.mul_le_mul_left n (by omega)
+    rw [Nat.mul_one] at h1
+    have : m * n ≤ m * (n * j) := Nat.mul_le_mul_left m h1
+    omega
+
+/-- **Uniqueness.** -/
+theorem crt_unique (m n x y : Nat) (hm : 1 ≤ m) (hn : 1 ≤ n) (hc : Nat.gcd m n = 1) (hx : x < m * n) (hy : y < m * n)
+    (h1 : x % m = y % m) (h2 : x % n = y % n) : x = y := by
+  by_cases c : x ≤ y
+  · exact uniq_le m n x y hm hn hc hy c h1 h2
+  · exact (uniq_le m n y x hm hn hc hx (by omega) h1.symm h2.symm).symm
+
+/-- **The Chinese remainder theorem.** -/
+theorem crt_iff (a b m n x : Nat) (hm : 1 ≤ m) (hn : 1 ≤ n) (hc : Nat.gcd m n = 1) (hx : x < m * n) :
+    (x % m = a % m ∧ x % n = b % n) ↔ x = crt a b m n := by
+  constructor
+  · intro ⟨h1, h2⟩
+    exact crt_unique m n x _ hm hn hc hx (crt_lt a b m n hm hn)
+      (by rw [crt_mod_m a b m n hm]; exact h1) (by rw [crt_mod_n a b m n hn hc]; exact h2)
+  · intro e
+    rw [e]
+    exact ⟨crt_mod_m a b m n hm, crt_mod_n a b m n hn hc⟩
+
+/-- Every residue mod `m·n` is the solution for its own residues. -/
+theorem crt_self (m n x : Nat) (hm : 1 ≤ m) (hn : 1 ≤ n) (hc : Nat.gcd m n = 1) :
+    crt x x m n = x % (m * n) := by
+  have hmn : 1 ≤ m * n := by
+    have := Nat.mul_le_mul_left m hn
+    rw [Nat.mul_one] at this; omega
+  have l := Nat.mod_lt x (m * n) hmn
+  have mm : x % (m * n) % m = x % m := Nat.mod_mod_of_mul x m n hm hn
+  have mn : x % (m * n) % n = x % n := by
+    rw [Nat.mul_comm]; exact Nat.mod_mod_of_mul x n m hn hm
+  exact ((crt_iff x x m n _ hm hn hc l).mp ⟨mm, mn⟩).symm
+
+theorem crt_add (a b c d m n : Nat) (hm : 1 ≤ m) (hn : 1 ≤ n) (hc : Nat.gcd m n = 1) :
+    (crt a b m n + crt c d m n) % (m * n) = crt (a + c) (b + d) m n := by
+  have k := crt_self m n (crt a b m n + crt c d m n) hm hn hc
+  rw [← k]
+  have l1 : (crt a b m n + crt c d m n) % m = (a + c) % m := by
+    rw [← Nat.mod_add_mod _ _ _ hm, crt_mod_m a b m n hm, Nat.mod_add_mod _ _ _ hm, Nat.add_comm a,
+      ← Nat.mod_add_mod _ _ _ hm, crt_mod_m c d m n hm, Nat.mod_add_mod _ _ _ hm, Nat.add_comm]
+  have l2 : (crt a b m n + crt c d m n) % n = (b + d) % n := by
+    rw [← Nat.mod_add_mod _ _ _ hn, crt_mod_n a b m n hn hc, Nat.mod_add_mod _ _ _ hn, Nat.add_comm b,
+      ← Nat.mod_add_mod _ _ _ hn, crt_mod_n c d m n hn hc, Nat.mod_add_mod _ _ _ hn, Nat.add_comm]
+  exact (crt_iff (a + c) (b + d) m n _ hm hn hc (crt_lt _ _ m n hm hn)).mp
+    ⟨by rw [crt_mod_m _ _ m n hm]; exact l1, by rw [crt_mod_n _ _ m n hn hc]; exact l2⟩
+
+theorem crt_mul (a b c d m n : Nat) (hm : 1 ≤ m) (hn : 1 ≤ n) (hc : Nat.gcd m n = 1) :
+    (crt a b m n * crt c d m n) % (m * n) = crt (a * c) (b * d) m n := by
+  have k := crt_self m n (crt a b m n * crt c d m n) hm hn hc
+  rw [← k]
+  have l1 : (crt a b m n * crt c d m n) % m = (a * c) % m := by
+    rw [mul_mod _ _ _ hm, crt_mod_m a b m n hm, crt_mod_m c d m n hm, ← mul_mod _ _ _ hm]
+  have l2 : (crt a b m n * crt c d m n) % n = (b * d) % n := by
+    rw [mul_mod _ _ _ hn, crt_mod_n a b m n hn hc, crt_mod_n c d m n hn hc, ← mul_mod _ _ _ hn]
+  exact (crt_iff (a * c) (b * d) m n _ hm hn hc (crt_lt _ _ m n hm hn)).mp
+    ⟨by rw [crt_mod_m _ _ m n hm]; exact l1, by rw [crt_mod_n _ _ m n hn hc]; exact l2⟩
+
+end CRT
+end Leecs

@@ -158,6 +158,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.125 | 可計算性：λ 演算的 Church–Rosser 定理 | ✅ |
 | v0.126 | 數論：歐拉定理 a^φ(n) ≡ 1 (mod n) | ✅ |
 | v0.127 | 編譯器/驗證：Hoare 全正確性邏輯的完備性 | ✅ |
+| v0.128 | 數論：中國剩餘定理（存在、唯一、環同構） | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -956,6 +957,10 @@ Bloom 過濾器（m 個位元，每個雜湊函數設一位）：**`bloom_no_fal
 ## Hoare 全正確性的完備性（v0.127 已完成）
 
 `Compiler.TotalComplete`：`Compiler.HoareTotal` 已證全正確性規則的健全性，這裡證明完備性（相對於任意斷言，如同 `Compiler.Hoare`）。`twp c Q`（全最弱前置條件：c 會終止於滿足 Q 的狀態）；`Count b c s n`（從 s 起迴圈主體恰好再執行 n 次；由 Exec 的確定性唯一，`count_det`；迴圈終止時存在，`count_of_exec`）；while 規則的變量就是這個次數 `V s`（以古典選擇定義）；**`twp_der`**（[twp c Q] c [Q] 可推導，對 c 歸納）；**`total_complete`**（每個有效的全正確性三元組都可推導），所以 `tder_iff_tvalid`（可推導與有效等價）。測試：以直譯器計算減法版歐幾里得迴圈的迭代次數，每次迭代恰好減一。
+
+## 中國剩餘定理（v0.128 已完成）
+
+`Algo.CRT`：模數 m、n ≥ 1 互質時，每一對剩餘 (a mod m, b mod n) 恰好對應一個 x < m·n。`lin_inj`（t ↦ (a + m·t) mod n 在 t < n 上是單射）；因此它的 n 個值就是所有小於 n 的剩餘（用 `Algo.Euler` 的 `perm_of_sub`），得到 `exists_t`；`crt a b m n` = a mod m + m·t 滿足 **`crt_mod_m`**、**`crt_mod_n`**、`crt_lt`；**`crt_unique`**（兩個小於 m·n 的數模 m、模 n 都同餘就相等），所以 **`crt_iff`**；`crt_add`、`crt_mul`（對應保持加法與乘法，ℤ/mn ≅ ℤ/m × ℤ/n）。測試：多組模數的雙射、非互質的反例、以 CRT 做 RSA 解密與直接解密一致。
 
 ## 尚未做的主題（截至 v0.30）
 

@@ -1,0 +1,32 @@
+-- The Chinese remainder theorem: solutions, the bijection, and RSA decryption by CRT.
+import Leecs.Algo.CRT
+import Leecs.Algo.NumTheory
+
+open Leecs Leecs.CRT
+
+/-- Every pair of residues mod (m, n) is hit exactly once. -/
+def bijective (m n : Nat) : Bool :=
+  (List.range m).all (fun a => (List.range n).all (fun b =>
+    ((List.range (m * n)).filter (fun x => x % m == a && x % n == b)).length == 1 &&
+    (crt a b m n % m == a && crt a b m n % n == b)))
+
+/-- RSA with p = 61, q = 53, e = 17, d = 2753: decrypt mod p and mod q, then combine. -/
+def rsaCRT (c : Nat) : Nat :=
+  let p := 61
+  let q := 53
+  let d := 2753
+  crt (NumTheory.powMod c (d % 60) p) (NumTheory.powMod c (d % 52) q) p q
+
+def lines : List String :=
+  [s!"x ≡ 2 (mod 3), x ≡ 3 (mod 5): {crt 2 3 3 5}; with x ≡ 2 (mod 7) too: {crt (crt 2 3 3 5) 2 15 7}",
+   s!"bijection for (m, n) in (4,9), (5,6), (7,8), (11,3): {[(4, 9), (5, 6), (7, 8), (11, 3)].all (fun (m, n) => bijective m n)}",
+   s!"not for (4, 6): residues (1, 2) solvable? {((List.range 24).filter (fun x => x % 4 == 1 && x % 6 == 2)).length}",
+   s!"RSA by CRT agrees with direct decryption for all m < 3233 sampled every 7: {(List.range 462).all (fun i => let m := 7 * i; let c := NumTheory.powMod m 17 3233; rsaCRT c == NumTheory.powMod c 2753 3233 && rsaCRT c == m)}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: x ≡ 2 (mod 3), x ≡ 3 (mod 5): 8; with x ≡ 2 (mod 7) too: 23
+-- expect: bijection for (m, n) in (4,9), (5,6), (7,8), (11,3): true
+-- expect: not for (4, 6): residues (1, 2) solvable? 0
+-- expect: RSA by CRT agrees with direct decryption for all m < 3233 sampled every 7: true

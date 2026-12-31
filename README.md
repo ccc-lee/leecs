@@ -147,6 +147,7 @@ lee test         # run tests/
 | `Leecs.Computability.ChurchRosser` | Church–Rosser (λ) | substitution lemmas; parallel reduction; Takahashi; unique normal forms |
 | `Leecs.Algo.Euler` | Euler's theorem | units permuted by multiplication; a^φ(n) ≡ 1 (mod n) |
 | `Leecs.Compiler.TotalComplete` | Total correctness completeness | total wp; iteration count as variant; derivable ⇔ valid |
+| `Leecs.Algo.CRT` | Chinese remainder theorem | counting existence, uniqueness, ring isomorphism; RSA-CRT |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

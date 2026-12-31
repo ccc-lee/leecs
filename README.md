@@ -74,6 +74,7 @@ lee test         # run tests/
 | `Leecs.Distributed.TwoPhase` | two-phase commit | agreement and validity by an inductive invariant |
 | `Leecs.Hardware.MSI` | MSI cache coherence | single writer/multiple readers and coherence by an inductive invariant |
 | `Leecs.Compiler.Optimize` | verified optimizer | constant folding and dead-branch elimination for IMP preserve every run |
+| `Leecs.Complexity.VertexCover` | vertex cover 2-approximation | a maximal matching's endpoints cover at most twice the optimum |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

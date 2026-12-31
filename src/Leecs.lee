@@ -72,3 +72,4 @@ import Leecs.Distributed.Peterson
 import Leecs.Distributed.TwoPhase
 import Leecs.Hardware.MSI
 import Leecs.Compiler.Optimize
+import Leecs.Complexity.VertexCover

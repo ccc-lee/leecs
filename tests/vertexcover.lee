@@ -1,0 +1,36 @@
+-- Vertex cover: greedy matching cover vs the optimum by brute force.
+import Leecs.Complexity.VertexCover
+
+open Leecs Leecs.VertexCover
+
+def subsets : List Nat → List (List Nat)
+  | [] => [[]]
+  | x :: l => (subsets l) ++ (subsets l).map (fun s => x :: s)
+
+def coversB (D : List Nat) (E : List Edge) : Bool := E.all (fun e => D.contains e.1 || D.contains e.2)
+
+def opt (n : Nat) (E : List Edge) : Nat :=
+  ((subsets (List.range n)).filter (fun D => coversB D E)).foldl (fun m D => Nat.min m D.length) n
+
+def report (name : String) (n : Nat) (E : List Edge) : String :=
+  s!"{name}: greedy cover {cover E} (size {(cover E).length}), covers {coversB (cover E) E}, optimum {opt n E}"
+
+/-- A path 0-1-2-3-4-5: optimum 3, greedy takes 6 (the bound is tight). -/
+def path : List Edge := [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5)]
+/-- A star: optimum 1 (the centre), greedy takes 2. -/
+def star : List Edge := [(0, 1), (0, 2), (0, 3), (0, 4)]
+/-- A perfect matching: greedy takes both ends of every edge. -/
+def pm : List Edge := [(0, 1), (2, 3), (4, 5)]
+def petersen : List Edge :=
+  [(0,1),(1,2),(2,3),(3,4),(4,0),(0,5),(1,6),(2,7),(3,8),(4,9),(5,7),(7,9),(9,6),(6,8),(8,5)]
+
+def lines : List String :=
+  [report "path" 6 path, report "star" 5 star, report "matching" 6 pm, report "Petersen" 10 petersen]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: path: greedy cover [4, 5, 2, 3, 0, 1] (size 6), covers true, optimum 3
+-- expect: star: greedy cover [0, 1] (size 2), covers true, optimum 1
+-- expect: matching: greedy cover [4, 5, 2, 3, 0, 1] (size 6), covers true, optimum 3
+-- expect: Petersen: greedy cover [6, 8, 5, 7, 4, 9, 2, 3, 0, 1] (size 10), covers true, optimum 6

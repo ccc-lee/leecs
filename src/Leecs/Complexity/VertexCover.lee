@@ -1,0 +1,267 @@
+/-! # A 2-approximation for vertex cover
+
+Minimum vertex cover is NP-hard (`Complexity.Graph` reduces independent set
+to it), but a maximal matching gives a cover at most twice the optimum:
+scan the edges, keep an edge when neither endpoint is already matched, and
+take all endpoints of the kept edges.
+- `greedy_cover`: the endpoints cover every edge (maximality);
+- `matching_le`: any cover has at least as many vertices as a matching has
+  edges (each matching edge needs its own vertex);
+- **`approx_two`**: the greedy cover has at most `2 · |D|` vertices for every
+  cover `D`. -/
+import Std.Arith
+import Std.List
+
+namespace Leecs
+namespace VertexCover
+
+abbrev Edge := Nat × Nat
+
+abbrev Covers (D : List Nat) (e : Edge) : Prop := e.1 ∈ D ∨ e.2 ∈ D
+abbrev Cover (D : List Nat) (E : List Edge) : Prop := ∀ e, e ∈ E → Covers D e
+
+/-- Does vertex `v` touch an edge of `M`? -/
+def touch (v : Nat) : List Edge → Bool
+  | [] => false
+  | e :: M => if v = e.1 then true else if v = e.2 then true else touch v M
+
+theorem touch_of (v : Nat) : (M : List Edge) → touch v M = false → ∀ e, e ∈ M → v ≠ e.1 ∧ v ≠ e.2
+  | [], _, e, m => by cases m
+  | f :: M, h, e, m => by
+    rw [touch] at h
+    by_cases a : v = f.1
+    · rw [if_pos a] at h; exact (Bool.false_ne_true h.symm).elim
+    · rw [if_neg a] at h
+      by_cases b : v = f.2
+      · rw [if_pos b] at h; exact (Bool.false_ne_true h.symm).elim
+      · rw [if_neg b] at h
+        cases List.mem_cons.mp m with
+        | inl e1 => rw [e1]; exact ⟨a, b⟩
+        | inr e2 => exact touch_of v M h e e2
+
+theorem touch_true (v : Nat) : (M : List Edge) → touch v M = true → ∃ e, e ∈ M ∧ (v = e.1 ∨ v = e.2)
+  | [], h => by rw [touch] at h; exact (Bool.false_ne_true h).elim
+  | f :: M, h => by
+    rw [touch] at h
+    by_cases a : v = f.1
+    · exact ⟨f, List.mem_cons_self f M, Or.inl a⟩
+    · rw [if_neg a] at h
+      by_cases b : v = f.2
+      · exact ⟨f, List.mem_cons_self f M, Or.inr b⟩
+      · rw [if_neg b] at h
+        obtain ⟨e, m, k⟩ := touch_true v M h
+        exact ⟨e, List.mem_cons_of_mem f m, k⟩
+
+/-- Edges that share no endpoint, each new one away from those before. -/
+inductive Matching : List Edge → Prop where
+  | nil : Matching []
+  | cons {e : Edge} {M : List Edge} : (∀ f, f ∈ M → e.1 ≠ f.1 ∧ e.1 ≠ f.2 ∧ e.2 ≠ f.1 ∧ e.2 ≠ f.2) →
+      Matching M → Matching (e :: M)
+
+/-! ## The greedy maximal matching -/
+
+def grd (M : List Edge) : List Edge → List Edge
+  | [] => M
+  | e :: es => if (touch e.1 M || touch e.2 M) = false then grd (e :: M) es else grd M es
+
+theorem grd_nil (M : List Edge) : grd M [] = M unfolding grd := rfl
+theorem grd_cons (M : List Edge) (e : Edge) (es : List Edge) :
+    grd M (e :: es) = if (touch e.1 M || touch e.2 M) = false then grd (e :: M) es else grd M es unfolding grd := rfl
+
+theorem or_false (a b : Bool) (h : (a || b) = false) : a = false ∧ b = false := by
+  revert h; cases a <;> cases b <;> intro h
+  · exact ⟨rfl, rfl⟩
+  · cases h
+  · cases h
+  · cases h
+
+theorem or_true (a b : Bool) (h : ¬ (a || b) = false) : a = true ∨ b = true := by
+  revert h; cases a <;> cases b <;> intro h
+  · exact (h rfl).elim
+  · exact Or.inr rfl
+  · exact Or.inl rfl
+  · exact Or.inl rfl
+
+theorem grd_matching : (es M : List Edge) → Matching M → Matching (grd M es)
+  | [], M, h => by rw [grd_nil]; exact h
+  | e :: es, M, h => by
+    rw [grd_cons]
+    by_cases c : (touch e.1 M || touch e.2 M) = false
+    · rw [if_pos c]
+      have k := or_false _ _ c
+      refine grd_matching es _ (Matching.cons (fun f m => ?_) h)
+      have k1 := touch_of e.1 M k.1 f m
+      have k2 := touch_of e.2 M k.2 f m
+      exact ⟨k1.1, k1.2, k2.1, k2.2⟩
+    · rw [if_neg c]; exact grd_matching es M h
+
+theorem grd_keep : (es M : List Edge) → ∀ f, f ∈ M → f ∈ grd M es
+  | [], M, f, m => by rw [grd_nil]; exact m
+  | e :: es, M, f, m => by
+    rw [grd_cons]
+    by_cases c : (touch e.1 M || touch e.2 M) = false
+    · rw [if_pos c]; exact grd_keep es _ f (List.mem_cons_of_mem e m)
+    · rw [if_neg c]; exact grd_keep es M f m
+
+theorem grd_sub : (es M : List Edge) → ∀ f, f ∈ grd M es → f ∈ M ∨ f ∈ es
+  | [], M, f, m => by rw [grd_nil] at m; exact Or.inl m
+  | e :: es, M, f, m => by
+    rw [grd_cons] at m
+    by_cases c : (touch e.1 M || touch e.2 M) = false
+    · rw [if_pos c] at m
+      cases grd_sub es _ f m with
+      | inl k =>
+        cases List.mem_cons.mp k with
+        | inl x => rw [x]; exact Or.inr (List.mem_cons_self e es)
+        | inr y => exact Or.inl y
+      | inr k => exact Or.inr (List.mem_cons_of_mem e k)
+    · rw [if_neg c] at m
+      cases grd_sub es M f m with
+      | inl k => exact Or.inl k
+      | inr k => exact Or.inr (List.mem_cons_of_mem e k)
+
+/-- The endpoints of a list of edges. -/
+def ends : List Edge → List Nat
+  | [] => []
+  | e :: M => e.1 :: e.2 :: ends M
+
+theorem ends_length : (M : List Edge) → (ends M).length = 2 * M.length
+  | [] => by rw [ends, List.length_nil, List.length_nil]; omega
+  | e :: M => by
+    rw [ends, List.length_cons, List.length_cons, List.length_cons, ends_length M]
+    omega
+
+theorem mem_ends (f : Edge) : (M : List Edge) → f ∈ M → f.1 ∈ ends M ∧ f.2 ∈ ends M
+  | [], m => by cases m
+  | e :: M, m => by
+    rw [ends]
+    cases List.mem_cons.mp m with
+    | inl x => rw [x]; exact ⟨List.mem_cons_self _ _, List.mem_cons_of_mem _ (List.mem_cons_self _ _)⟩
+    | inr y =>
+      have k := mem_ends f M y
+      exact ⟨List.mem_cons_of_mem _ (List.mem_cons_of_mem _ k.1), List.mem_cons_of_mem _ (List.mem_cons_of_mem _ k.2)⟩
+
+theorem touch_ends (v : Nat) (M : List Edge) (h : touch v M = true) : v ∈ ends M := by
+  obtain ⟨e, m, k⟩ := touch_true v M h
+  have k2 := mem_ends e M m
+  cases k with
+  | inl x => rw [x]; exact k2.1
+  | inr y => rw [y]; exact k2.2
+
+/-- Every scanned edge is covered by the endpoints of the final matching. -/
+theorem grd_covers : (es M : List Edge) → ∀ e, e ∈ es → Covers (ends (grd M es)) e
+  | [], M, e, m => by cases m
+  | f :: es, M, e, m => by
+    rw [grd_cons]
+    by_cases c : (touch f.1 M || touch f.2 M) = false
+    · rw [if_pos c]
+      cases List.mem_cons.mp m with
+      | inl x =>
+        rw [x]
+        exact Or.inl (mem_ends f _ (grd_keep es _ f (List.mem_cons_self f M))).1
+      | inr y => exact grd_covers es _ e y
+    · rw [if_neg c]
+      cases List.mem_cons.mp m with
+      | inr y => exact grd_covers es M e y
+      | inl x =>
+        rw [x]
+        -- an endpoint of `f` is matched already, and stays matched
+        cases or_true _ _ c with
+        | inl t =>
+          obtain ⟨g, mg, k⟩ := touch_true f.1 M t
+          have mg' := mem_ends g _ (grd_keep es M g mg)
+          cases k with
+          | inl a => exact Or.inl (by rw [a]; exact mg'.1)
+          | inr a => exact Or.inl (by rw [a]; exact mg'.2)
+        | inr t =>
+          obtain ⟨g, mg, k⟩ := touch_true f.2 M t
+          have mg' := mem_ends g _ (grd_keep es M g mg)
+          cases k with
+          | inl a => exact Or.inr (by rw [a]; exact mg'.1)
+          | inr a => exact Or.inr (by rw [a]; exact mg'.2)
+
+def matching (E : List Edge) : List Edge := grd [] E
+def cover (E : List Edge) : List Nat := ends (matching E)
+
+theorem greedy_cover (E : List Edge) : Cover (cover E) E unfolding cover matching := grd_covers E [] 
+
+/-! ## The lower bound -/
+
+/-- Remove one copy of `v`. -/
+def rm (v : Nat) : List Nat → List Nat
+  | [] => []
+  | x :: l => if x = v then l else x :: rm v l
+
+theorem rm_length (v : Nat) : (l : List Nat) → v ∈ l → (rm v l).length + 1 = l.length
+  | [], m => by cases m
+  | x :: l, m => by
+    rw [rm]
+    by_cases e : x = v
+    · rw [if_pos e, List.length_cons]
+    · rw [if_neg e, List.length_cons, List.length_cons]
+      cases List.mem_cons.mp m with
+      | inl k => exact (e k.symm).elim
+      | inr k => rw [rm_length v l k]
+
+theorem mem_rm (v u : Nat) (h : u ≠ v) : (l : List Nat) → u ∈ l → u ∈ rm v l
+  | [], m => by cases m
+  | x :: l, m => by
+    rw [rm]
+    by_cases e : x = v
+    · rw [if_pos e]
+      cases List.mem_cons.mp m with
+      | inl k => rw [k, e] at h; exact (h rfl).elim
+      | inr k => exact k
+    · rw [if_neg e]
+      cases List.mem_cons.mp m with
+      | inl k => rw [k]; exact List.mem_cons_self _ _
+      | inr k => exact List.mem_cons_of_mem x (mem_rm v u h l k)
+
+theorem cover_rm (e : Edge) (M : List Edge) (sep : ∀ f, f ∈ M → e.1 ≠ f.1 ∧ e.1 ≠ f.2 ∧ e.2 ≠ f.1 ∧ e.2 ≠ f.2)
+    (v : Nat) (hv : v = e.1 ∨ v = e.2) (D : List Nat) (hD : Cover D M) : Cover (rm v D) M := by
+  intro f m
+  have s := sep f m
+  have ne1 : f.1 ≠ v := by
+    intro x
+    cases hv with
+    | inl a => rw [a] at x; exact s.1 x.symm
+    | inr a => rw [a] at x; exact s.2.2.1 x.symm
+  have ne2 : f.2 ≠ v := by
+    intro x
+    cases hv with
+    | inl a => rw [a] at x; exact s.2.1 x.symm
+    | inr a => rw [a] at x; exact s.2.2.2 x.symm
+  cases hD f m with
+  | inl k => exact Or.inl (mem_rm v f.1 ne1 D k)
+  | inr k => exact Or.inr (mem_rm v f.2 ne2 D k)
+
+/-- **A matching is no larger than any cover.** -/
+theorem matching_le (M : List Edge) (hM : Matching M) : ∀ D, Cover D M → M.length ≤ D.length := by
+  induction hM with
+  | nil => intro D _; rw [List.length_nil]; omega
+  | @cons e M sep _ ih =>
+    intro D hD
+    have he := hD e (List.mem_cons_self e M)
+    rw [List.length_cons]
+    have pick : ∃ v, (v = e.1 ∨ v = e.2) ∧ v ∈ D := by
+      cases he with
+      | inl k => exact ⟨e.1, Or.inl rfl, k⟩
+      | inr k => exact ⟨e.2, Or.inr rfl, k⟩
+    obtain ⟨v, hv, mv⟩ := pick
+    have k := ih (rm v D) (cover_rm e M sep v hv D (fun f m => hD f (List.mem_cons_of_mem e m)))
+    have := rm_length v D mv
+    omega
+
+/-- **The greedy cover is within a factor two of every cover.** -/
+theorem approx_two (E : List Edge) (D : List Nat) (hD : Cover D E) : (cover E).length ≤ 2 * D.length
+    unfolding cover matching := by
+  rw [ends_length]
+  have hm := grd_matching E [] Matching.nil
+  have k := matching_le _ hm D (fun f m => by
+    cases grd_sub E [] f m with
+    | inl x => cases x
+    | inr x => exact hD f x)
+  omega
+
+end VertexCover
+end Leecs

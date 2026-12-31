@@ -1,0 +1,95 @@
+/-! # A* search
+
+A heuristic `h` estimates the remaining distance to a target. It is
+*consistent* when `h u ≤ c + h v` on every edge `(u, v, c)`. A* with a
+consistent heuristic is Dijkstra's algorithm on the reduced weights
+`c + h v - h u` (Hart, Nilsson, Raphael 1968): a vertex's key `d(v) + h(v)`
+is its reduced distance plus `h(s)`.
+- `admissible`: a consistent heuristic with `h t = 0` never overestimates
+  the length of a walk to `t`;
+- `to_red`/`of_red`: walks correspond, with reduced weight
+  `w' = w + h v - h s` (the sum telescopes);
+- **`astar_optimal`**: when the run passes Dijkstra's `certify` on the
+  reduced graph, each reported key gives a walk in the original graph whose
+  weight is the least of all walks to that vertex. -/
+import Std.Arith
+import Std.ListLemmas
+import Leecs.Algo.Dijkstra
+
+namespace Leecs
+namespace AStar
+
+open Leecs.BellmanFord Leecs.Dijkstra
+
+abbrev Cons (h : Nat → Nat) (es : List Edge) : Prop := ∀ u v c, (u, v, c) ∈ es → h u ≤ c + h v
+
+def redE (h : Nat → Nat) (e : Edge) : Edge := (e.1, e.2.1, e.2.2 + h e.2.1 - h e.1)
+
+def red (h : Nat → Nat) (es : List Edge) : List Edge := es.map (redE h)
+
+theorem redE_eq (h : Nat → Nat) (u v c : Nat) : redE h (u, v, c) = (u, v, c + h v - h u) unfolding redE := rfl
+
+theorem mem_red (h : Nat → Nat) (es : List Edge) (u v c : Nat) (m : (u, v, c) ∈ es) : (u, v, c + h v - h u) ∈ red h es
+    unfolding red := by
+  rw [← redE_eq]; exact List.mem_map.mpr ⟨_, m, rfl⟩
+
+theorem red_mem (h : Nat → Nat) (es : List Edge) (u v c' : Nat) (m : (u, v, c') ∈ red h es) :
+    ∃ c, (u, v, c) ∈ es ∧ c' = c + h v - h u unfolding red := by
+  obtain ⟨⟨a, b, c⟩, me, e⟩ := List.mem_map.mp m
+  rw [redE_eq] at e
+  cases e
+  exact ⟨c, me, rfl⟩
+
+/-- **Consistent heuristics are admissible.** -/
+theorem admissible (h : Nat → Nat) (es : List Edge) (hc : Cons h es) (s : Nat) {t j w : Nat}
+    (wk : WWalk es s t j w) : h s ≤ w + h t := by
+  induction wk with
+  | nil => omega
+  | @step u v j w c _ me ih => have := hc u v c me; omega
+
+theorem to_red (h : Nat → Nat) (es : List Edge) (hc : Cons h es) (s : Nat) {v j w : Nat}
+    (wk : WWalk es s v j w) : ∃ w', WWalk (red h es) s v j w' ∧ w' + h s = w + h v := by
+  induction wk with
+  | nil => exact ⟨0, WWalk.nil, by omega⟩
+  | @step u v j w c wk' me ih =>
+    obtain ⟨w', r, e⟩ := ih
+    have k := hc u v c me
+    exact ⟨w' + (c + h v - h u), WWalk.step r (mem_red h es u v c me), by omega⟩
+
+theorem of_red (h : Nat → Nat) (es : List Edge) (hc : Cons h es) (s : Nat) {v j w' : Nat}
+    (wk : WWalk (red h es) s v j w') : ∃ w, WWalk es s v j w ∧ w' + h s = w + h v := by
+  induction wk with
+  | nil => exact ⟨0, WWalk.nil, by omega⟩
+  | @step u v j w' c' wk' me ih =>
+    obtain ⟨w, r, e⟩ := ih
+    obtain ⟨c, me', ec⟩ := red_mem h es u v c' me
+    have k := hc u v c me'
+    exact ⟨w + c, WWalk.step r me', by omega⟩
+
+/-- A* = Dijkstra on reduced weights; the table holds `d(v) + h(v) - h(s)`. -/
+def astar (n : Nat) (h : Nat → Nat) (es : List Edge) (s : Nat) : Tab := dijkstra n (red h es) s
+
+/-- **A* is optimal** for a consistent heuristic, whenever the run passes `certify`. -/
+theorem astar_optimal (n : Nat) (h : Nat → Nat) (es : List Edge) (s : Nat) (hc : Cons h es)
+    (ok : certify (red h es) s (astar n h es s) = true) (v d' : Nat) (hv : get (astar n h es s) v = some d') :
+    ∃ j w, WWalk es s v j w ∧ d' + h s = w + h v ∧ ∀ j2 w2, WWalk es s v j2 w2 → w ≤ w2 unfolding astar := by
+  have opt := (dijkstra_optimal n (red h es) s ok).1 v d' hv
+  obtain ⟨j, wk⟩ := opt.1
+  obtain ⟨w, wk0, e⟩ := of_red h es hc s wk
+  refine ⟨j, w, wk0, e, fun j2 w2 wk2 => ?_⟩
+  obtain ⟨w2', r2, e2⟩ := to_red h es hc s wk2
+  have := opt.2 j2 w2' r2
+  omega
+
+/-- Reachable vertices get a key. -/
+theorem astar_complete (n : Nat) (h : Nat → Nat) (es : List Edge) (s : Nat) (hc : Cons h es)
+    (ok : certify (red h es) s (astar n h es s) = true) (v j w : Nat) (wk : WWalk es s v j w) :
+    ∃ d', get (astar n h es s) v = some d' unfolding astar := by
+  obtain ⟨w', r, _⟩ := to_red h es hc s wk
+  exact (dijkstra_optimal n (red h es) s ok).2 v j w' r
+
+/-- Check consistency over the edge list. -/
+def consB (h : Nat → Nat) (es : List Edge) : Bool := es.all (fun e => decide (h e.1 ≤ e.2.2 + h e.2.1))
+
+end AStar
+end Leecs

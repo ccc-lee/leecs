@@ -124,3 +124,4 @@ import Leecs.Compiler.RegAlloc
 import Leecs.Distributed.Raft
 import Leecs.Algo.SegTree
 import Leecs.Algo.Sketch
+import Leecs.Algo.AStar

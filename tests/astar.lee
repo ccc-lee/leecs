@@ -1,0 +1,35 @@
+-- A* on a 5×5 grid with walls, Manhattan heuristic to the far corner, against Dijkstra.
+import Leecs.Algo.AStar
+
+open Leecs Leecs.BellmanFord Leecs.Dijkstra Leecs.AStar
+
+def W : Nat := 5
+def wall (v : Nat) : Bool := [6, 7, 8, 16, 17, 18].contains v
+def cost (v : Nat) : Nat := 1 + v % 3
+
+def es : List Edge :=
+  (List.range 25).flatMap (fun u =>
+    let r := u / W
+    let c := u % W
+    let nb := (if c + 1 < W then [u + 1] else []) ++ (if 0 < c then [u - 1] else []) ++
+      (if r + 1 < W then [u + W] else []) ++ (if 0 < r then [u - W] else [])
+    (nb.filter (fun v => !wall u && !wall v)).map (fun v => (u, v, cost v)))
+
+def t : Nat := 24
+def h (v : Nat) : Nat := (W - 1 - v / W) + (W - 1 - v % W)
+
+def actual (D : Tab) (v : Nat) : Option Nat := (get D v).map (fun d => d + h 0 - h v)
+
+def lines : List String :=
+  [s!"heuristic consistent: {consB h es}; certified: {certify (red h es) 0 (astar 25 h es 0)}",
+   s!"distance to {t}: A* {actual (astar 25 h es 0) t}, Dijkstra {get (dijkstra 25 es 0) t}",
+   s!"all vertices agree: {(List.range 25).all (fun v => actual (astar 25 h es 0) v == get (dijkstra 25 es 0) v)}",
+   s!"3·Manhattan is not consistent: {consB (fun v => 3 * h v) es}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: heuristic consistent: true; certified: true
+-- expect: distance to 24: A* (some 15), Dijkstra (some 15)
+-- expect: all vertices agree: true
+-- expect: 3·Manhattan is not consistent: false

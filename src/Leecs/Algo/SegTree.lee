@@ -1,0 +1,206 @@
+/-! # Segment trees
+
+A segment tree over `2^k` array entries `a lo, …, a (lo + 2^k - 1)` stores at
+each node the sum of its range. A range query `[l, r)` descends only into
+nodes that partly overlap the range (`O(k)` nodes per level boundary); a point
+update rebuilds the path to one leaf.
+- `S_split`: sums over adjacent ranges add;
+- **`query_spec`**: on a well-formed tree, `query l r` is the sum of the
+  entries with index in `[l, r)`;
+- **`update_good`**: after updating position `p` to `v`, the tree is
+  well-formed for the updated array, so later queries see the new value. -/
+import Std.Arith
+
+namespace Leecs
+namespace SegTree
+
+inductive Tree where
+  | leaf (v : Nat)
+  | node (s : Nat) (l r : Tree)
+
+open Tree
+
+/-- `a lo + … + a (lo + n - 1)`. -/
+def S (a : Nat → Nat) (lo : Nat) : Nat → Nat
+  | 0 => 0
+  | n + 1 => S a lo n + a (lo + n)
+
+theorem S_zero (a : Nat → Nat) (lo : Nat) : S a lo 0 = 0 := by rw [S]
+theorem S_succ (a : Nat → Nat) (lo n : Nat) : S a lo (n + 1) = S a lo n + a (lo + n) := by rw [S]
+
+theorem S_split (a : Nat → Nat) (lo m : Nat) : (n : Nat) → S a lo (m + n) = S a lo m + S a (lo + m) n
+  | 0 => by rw [Nat.add_zero, S_zero, Nat.add_zero]
+  | n + 1 => by
+    rw [show m + (n + 1) = m + n + 1 by omega, S_succ, S_split a lo m n, S_succ, show lo + (m + n) = lo + m + n by omega]
+    omega
+
+theorem S_congr (a b : Nat → Nat) (lo : Nat) : (n : Nat) → (∀ i, i < n → a (lo + i) = b (lo + i)) → S a lo n = S b lo n
+  | 0, _ => by rw [S_zero, S_zero]
+  | n + 1, h => by rw [S_succ, S_succ, S_congr a b lo n (fun i hi => h i (by omega)), h n (by omega)]
+
+theorem S_null (a : Nat → Nat) (lo : Nat) : (n : Nat) → (∀ i, i < n → a (lo + i) = 0) → S a lo n = 0
+  | 0, _ => by rw [S_zero]
+  | n + 1, h => by rw [S_succ, S_null a lo n (fun i hi => h i (by omega)), h n (by omega)]; rfl
+
+def root : Tree → Nat
+  | leaf v => v
+  | node s _ _ => s
+
+/-- `t` holds the sums of `a` over `[lo, lo + 2^k)`. -/
+def Good (a : Nat → Nat) : Tree → Nat → Nat → Prop
+  | leaf v, 0, lo => v = a lo
+  | node s l r, k + 1, lo => s = S a lo (2 ^ (k + 1)) ∧ Good a l k lo ∧ Good a r k (lo + 2 ^ k)
+  | _, _, _ => False
+
+theorem good_leaf (a : Nat → Nat) (v lo : Nat) : Good a (leaf v) 0 lo ↔ v = a lo unfolding Good := Iff.rfl
+theorem good_node (a : Nat → Nat) (s : Nat) (l r : Tree) (k lo : Nat) :
+    Good a (node s l r) (k + 1) lo ↔ s = S a lo (2 ^ (k + 1)) ∧ Good a l k lo ∧ Good a r k (lo + 2 ^ k) unfolding Good := Iff.rfl
+theorem good_leaf_succ (a : Nat → Nat) (v k lo : Nat) : ¬ Good a (leaf v) (k + 1) lo unfolding Good := fun h => h
+theorem good_node_zero (a : Nat → Nat) (s : Nat) (l r : Tree) (lo : Nat) : ¬ Good a (node s l r) 0 lo unfolding Good := fun h => h
+
+theorem pow2 (k : Nat) : 2 ^ (k + 1) = 2 ^ k + 2 ^ k := by rw [Nat.pow_succ_eq]; omega
+
+theorem root_good (a : Nat → Nat) : (t : Tree) → (k lo : Nat) → Good a t k lo → root t = S a lo (2 ^ k)
+  | leaf v, 0, lo, g => by
+    rw [root, (good_leaf a v lo).mp g, Nat.pow_zero_eq, S_succ, S_zero, Nat.zero_add, Nat.add_zero]
+  | leaf v, k + 1, lo, g => (good_leaf_succ a v k lo g).elim
+  | node s l r, 0, lo, g => (good_node_zero a s l r lo g).elim
+  | node s l r, k + 1, lo, g => by rw [root]; exact ((good_node a s l r k lo).mp g).1
+
+/-- Build the tree for `a` over `[lo, lo + 2^k)`. -/
+def build (a : Nat → Nat) : Nat → Nat → Tree
+  | 0, lo => leaf (a lo)
+  | k + 1, lo => mk (build a k lo) (build a k (lo + 2 ^ k))
+where
+  mk (l r : Tree) : Tree := node (root l + root r) l r
+
+theorem build_good (a : Nat → Nat) : (k lo : Nat) → Good a (build a k lo) k lo
+  | 0, lo => by rw [build]; exact (good_leaf a _ lo).mpr rfl
+  | k + 1, lo => by
+    rw [build, build.mk]
+    have gl := build_good a k lo
+    have gr := build_good a k (lo + 2 ^ k)
+    refine (good_node a _ _ _ k lo).mpr ⟨?_, gl, gr⟩
+    rw [root_good a _ k lo gl, root_good a _ k _ gr, pow2, S_split]
+
+/-! ## Queries -/
+
+/-- `a i` inside `[l, r)`, else 0. -/
+def ind (a : Nat → Nat) (l r i : Nat) : Nat := if l ≤ i ∧ i < r then a i else 0
+
+theorem ind_eq (a : Nat → Nat) (l r i : Nat) : ind a l r i = (if l ≤ i ∧ i < r then a i else 0) unfolding ind := rfl
+
+def query (l r : Nat) : Tree → Nat → Nat → Nat
+  | leaf v, _, lo => if l ≤ lo ∧ lo < r then v else 0
+  | node s tl tr, k, lo =>
+    if r ≤ lo ∨ lo + 2 ^ k ≤ l then 0
+    else if l ≤ lo ∧ lo + 2 ^ k ≤ r then s
+    else query l r tl (k - 1) lo + query l r tr (k - 1) (lo + 2 ^ (k - 1))
+
+theorem query_leaf (l r v k lo : Nat) : query l r (leaf v) k lo = if l ≤ lo ∧ lo < r then v else 0 := by rw [query]
+theorem query_node (l r s : Nat) (tl tr : Tree) (k lo : Nat) : query l r (node s tl tr) k lo =
+    (if r ≤ lo ∨ lo + 2 ^ k ≤ l then 0
+    else if l ≤ lo ∧ lo + 2 ^ k ≤ r then s
+    else query l r tl (k - 1) lo + query l r tr (k - 1) (lo + 2 ^ (k - 1))) := by rw [query]
+
+/-- **Range queries are correct.** -/
+theorem query_spec (a : Nat → Nat) (l r : Nat) : (t : Tree) → (k lo : Nat) → Good a t k lo →
+    query l r t k lo = S (ind a l r) lo (2 ^ k)
+  | leaf v, 0, lo, g => by
+    rw [query_leaf, (good_leaf a v lo).mp g, Nat.pow_zero_eq, S_succ, S_zero, Nat.zero_add, Nat.add_zero, ind_eq]
+  | leaf v, k + 1, lo, g => (good_leaf_succ a v k lo g).elim
+  | node s tl tr, 0, lo, g => (good_node_zero a s tl tr lo g).elim
+  | node s tl tr, k + 1, lo, g => by
+    have g' := (good_node a s tl tr k lo).mp g
+    rw [query_node, show k + 1 - 1 = k by omega]
+    by_cases d : r ≤ lo ∨ lo + 2 ^ (k + 1) ≤ l
+    · rw [if_pos d]
+      refine (S_null _ lo _ (fun i hi => ?_)).symm
+      rw [ind_eq]
+      have nc : ¬ (l ≤ lo + i ∧ lo + i < r) := by
+        intro c
+        cases d with
+        | inl x => omega
+        | inr x => rw [pow2] at x hi; omega
+      rw [if_neg nc]
+    · rw [if_neg d]
+      by_cases c : l ≤ lo ∧ lo + 2 ^ (k + 1) ≤ r
+      · rw [if_pos c, g'.1]
+        refine S_congr _ _ lo _ (fun i hi => ?_)
+        rw [ind_eq]
+        have hp : l ≤ lo + i ∧ lo + i < r := ⟨by omega, by omega⟩
+        rw [if_pos hp]
+      · rw [if_neg c, query_spec a l r tl k lo g'.2.1, query_spec a l r tr k _ g'.2.2, pow2, S_split]
+
+/-! ## Point updates -/
+
+def setA (a : Nat → Nat) (p v : Nat) (i : Nat) : Nat := if i = p then v else a i
+
+theorem setA_eq (a : Nat → Nat) (p v i : Nat) : setA a p v i = (if i = p then v else a i) unfolding setA := rfl
+
+def update (p v : Nat) : Tree → Nat → Nat → Tree
+  | leaf _, _, _ => leaf v
+  | node s tl tr, k, lo =>
+    if p < lo + 2 ^ (k - 1) then build.mk (update p v tl (k - 1) lo) tr
+    else build.mk tl (update p v tr (k - 1) (lo + 2 ^ (k - 1)))
+
+theorem update_leaf (p v w k lo : Nat) : update p v (leaf w) k lo = leaf v := by rw [update]
+theorem update_node (p v s : Nat) (tl tr : Tree) (k lo : Nat) : update p v (node s tl tr) k lo =
+    (if p < lo + 2 ^ (k - 1) then build.mk (update p v tl (k - 1) lo) tr
+    else build.mk tl (update p v tr (k - 1) (lo + 2 ^ (k - 1)))) := by rw [update]
+
+theorem good_congr (a b : Nat → Nat) : (t : Tree) → (k lo : Nat) → (∀ i, i < 2 ^ k → a (lo + i) = b (lo + i)) →
+    Good a t k lo → Good b t k lo
+  | leaf v, 0, lo, h, g => by
+    refine (good_leaf b v lo).mpr ?_
+    rw [(good_leaf a v lo).mp g]
+    have := h 0 (by rw [Nat.pow_zero_eq]; omega)
+    rw [Nat.add_zero] at this; exact this
+  | leaf v, k + 1, lo, _, g => (good_leaf_succ a v k lo g).elim
+  | node s tl tr, 0, lo, _, g => (good_node_zero a s tl tr lo g).elim
+  | node s tl tr, k + 1, lo, h, g => by
+    have g' := (good_node a s tl tr k lo).mp g
+    refine (good_node b s tl tr k lo).mpr ⟨?_, good_congr a b tl k lo (fun i hi => h i (by rw [pow2]; omega)) g'.2.1,
+      good_congr a b tr k _ (fun i hi => by
+        have := h (2 ^ k + i) (by rw [pow2]; omega)
+        rw [show lo + 2 ^ k + i = lo + (2 ^ k + i) by omega]; exact this) g'.2.2⟩
+    rw [g'.1]; exact S_congr a b lo _ h
+
+/-- **Updates keep the tree well-formed for the new array.** -/
+theorem update_good (a : Nat → Nat) (p v : Nat) : (t : Tree) → (k lo : Nat) → lo ≤ p → p < lo + 2 ^ k →
+    Good a t k lo → Good (setA a p v) (update p v t k lo) k lo
+  | leaf w, 0, lo, h1, h2, g => by
+    rw [update_leaf]
+    refine (good_leaf _ v lo).mpr ?_
+    have e : p = lo := by rw [Nat.pow_zero_eq] at h2; omega
+    rw [setA_eq]
+    rw [if_pos e.symm]
+  | leaf w, k + 1, lo, _, _, g => (good_leaf_succ a w k lo g).elim
+  | node s tl tr, 0, lo, _, _, g => (good_node_zero a s tl tr lo g).elim
+  | node s tl tr, k + 1, lo, h1, h2, g => by
+    have g' := (good_node a s tl tr k lo).mp g
+    rw [update_node, show k + 1 - 1 = k by omega]
+    rw [pow2] at h2
+    have off : ∀ (lo' : Nat), (lo' + 2 ^ k ≤ p ∨ p < lo') → ∀ i, i < 2 ^ k → a (lo' + i) = setA a p v (lo' + i) :=
+      fun lo' hp i hi => by
+        rw [setA_eq]
+        have ne : ¬ (lo' + i = p) := by
+          intro e
+          cases hp with
+          | inl x => omega
+          | inr x => omega
+        rw [if_neg ne]
+    by_cases c : p < lo + 2 ^ k
+    · rw [if_pos c, build.mk]
+      have gl := update_good a p v tl k lo h1 c g'.2.1
+      have gr := good_congr a (setA a p v) tr k _ (off (lo + 2 ^ k) (Or.inr (by omega))) g'.2.2
+      refine (good_node _ _ _ _ k lo).mpr ⟨?_, gl, gr⟩
+      rw [root_good _ _ k lo gl, root_good _ _ k _ gr, pow2, S_split]
+    · rw [if_neg c, build.mk]
+      have gl := good_congr a (setA a p v) tl k lo (off lo (Or.inl (by omega))) g'.2.1
+      have gr := update_good a p v tr k (lo + 2 ^ k) (by omega) (by omega) g'.2.2
+      refine (good_node _ _ _ _ k lo).mpr ⟨?_, gl, gr⟩
+      rw [root_good _ _ k lo gl, root_good _ _ k _ gr, pow2, S_split]
+
+end SegTree
+end Leecs

@@ -1,0 +1,26 @@
+-- Segment tree over 16 entries: range sums and point updates against direct sums.
+import Leecs.Algo.SegTree
+
+open Leecs Leecs.SegTree
+
+def a0 (i : Nat) : Nat := (i * 7 + 3) % 10
+def t0 : Tree := build a0 4 0
+
+def direct (a : Nat → Nat) (l r : Nat) : Nat := ((List.range 16).filter (fun i => l ≤ i && i < r)).foldl (fun s i => s + a i) 0
+
+def qs : List (Nat × Nat) := [(0, 16), (3, 11), (5, 6), (7, 7), (10, 16)]
+
+def t1 : Tree := update 6 100 t0 4 0
+def a1 : Nat → Nat := setA a0 6 100
+
+def lines : List String :=
+  [s!"array: {(List.range 16).map a0}",
+   s!"queries (tree, direct): {qs.map (fun q => (query q.1 q.2 t0 4 0, direct a0 q.1 q.2))}",
+   s!"after a[6] := 100: {qs.map (fun q => (query q.1 q.2 t1 4 0, direct a1 q.1 q.2))}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: array: [3, 0, 7, 4, 1, 8, 5, 2, 9, 6, 3, 0, 7, 4, 1, 8]
+-- expect: queries (tree, direct): [(68, 68), (38, 38), (8, 8), (0, 0), (23, 23)]
+-- expect: after a[6] := 100: [(163, 163), (133, 133), (8, 8), (0, 0), (23, 23)]

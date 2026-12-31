@@ -11,7 +11,7 @@ with the least tentative distance and relaxes its out-edges.
   `dijkstra_sound`, **`dijkstra_optimal`**: when the check passes, every
   reported distance is the least walk weight and every reachable vertex has
   one (a certifying algorithm: the general invariant proof that settled
-  vertices are final is not done; each run is checked instead);
+  vertices are final is in `Algo.DijkstraInv`; here each run is checked);
 - the test compares with Bellman–Ford on a CLRS example and generated graphs,
   and every run passes `certify`. -/
 import Std.Arith

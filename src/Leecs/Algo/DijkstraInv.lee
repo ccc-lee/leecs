@@ -1,0 +1,457 @@
+/-! # Dijkstra's algorithm, proved by its invariant
+
+Graphs and walks as in `Algo.BellmanFord` (`WWalk es s v j w`: a walk from `s`
+to `v` with `j` edges and weight `w`); vertices are `0, …, n-1`. The state is a
+tentative distance `D v` (`none` = ∞) and a settled flag `S v`. A round settles
+the unsettled vertex with the least finite distance and relaxes its out-edges.
+The invariant `Inv` (Dijkstra 1959; the textbook proof):
+- every finite `D v` is the weight of a walk;
+- a settled vertex's distance is the least weight of any walk to it;
+- every edge `(u, x, c)` out of a settled `u` is relaxed: `D x ≤ D u + c`.
+Then:
+- **`frontier`**: a walk to an unsettled vertex passes an unsettled vertex `y`
+  with `D y` at most the walk's weight (the first unsettled vertex on it);
+- `round_inv`: settling the minimum keeps the invariant (weights are `Nat`,
+  so nonnegative: this is where negative edges would break it);
+- `loop_done`: each round settles one more of the `n` vertices, so after `n + 1`
+  rounds nothing is left to pick;
+- **`dijkstra_correct`**: every reported distance is the least walk weight, and
+  every reachable vertex gets one (`Algo.Dijkstra` checked each run instead). -/
+import Std.Arith
+import Leecs.Algo.BellmanFord
+
+namespace Leecs
+namespace DijkstraInv
+
+open Leecs.BellmanFord (Edge WWalk)
+
+abbrev Dist := Nat → Option Nat
+
+def upd {α : Type} (f : Nat → α) (x : Nat) (v : α) : Nat → α := fun y => if y = x then v else f y
+
+theorem upd_eq {α : Type} (f : Nat → α) (x : Nat) (v : α) : upd f x v x = v unfolding upd := by
+  show (if x = x then v else f x) = v; rw [if_pos rfl]
+theorem upd_ne {α : Type} (f : Nat → α) (x : Nat) (v : α) (y : Nat) (h : ¬ y = x) : upd f x v y = f y unfolding upd := by
+  show (if y = x then v else f y) = f y; rw [if_neg h]
+
+/-- `o ≤ w` with `o` finite. -/
+abbrev FinLe (o : Option Nat) (w : Nat) : Prop := ∃ d, o = some d ∧ d ≤ w
+
+def minO : Option Nat → Nat → Option Nat
+  | none, y => some y
+  | some x, y => some (if x ≤ y then x else y)
+
+theorem minO_le_r (o : Option Nat) (y : Nat) : FinLe (minO o y) y := by
+  cases o with
+  | none => exact ⟨y, by rw [minO], by omega⟩
+  | some x =>
+    refine ⟨if x ≤ y then x else y, by rw [minO], ?_⟩
+    by_cases h : x ≤ y
+    · rw [if_pos h]; exact h
+    · rw [if_neg h]; omega
+
+theorem minO_le_l (o : Option Nat) (y w : Nat) (h : FinLe o w) : FinLe (minO o y) w := by
+  obtain ⟨d, e, le⟩ := h
+  rw [e]
+  refine ⟨if d ≤ y then d else y, by rw [minO], ?_⟩
+  by_cases c : d ≤ y
+  · rw [if_pos c]; exact le
+  · rw [if_neg c]; omega
+
+theorem minO_keep (x y : Nat) (h : x ≤ y) : minO (some x) y = some x := by rw [minO, if_pos h]
+
+theorem minO_cases (o : Option Nat) (y : Nat) (r : Nat) (h : minO o y = some r) : r = y ∨ o = some r := by
+  cases o with
+  | none => rw [minO] at h; cases h; exact Or.inl rfl
+  | some x =>
+    rw [minO] at h
+    by_cases c : x ≤ y
+    · rw [if_pos c] at h; cases h; exact Or.inr rfl
+    · rw [if_neg c] at h; cases h; exact Or.inl rfl
+
+/-! ## Relaxing the out-edges of one vertex -/
+
+def relax (v d : Nat) : List Edge → Dist → Dist
+  | [], D => D
+  | (a, b, c) :: es, D => relax v d es (if a = v then upd D b (minO (D b) (d + c)) else D)
+
+theorem relax_nil (v d : Nat) (D : Dist) : relax v d [] D = D := by rw [relax]
+theorem relax_cons (v d a b c : Nat) (es : List Edge) (D : Dist) :
+    relax v d ((a, b, c) :: es) D = relax v d es (if a = v then upd D b (minO (D b) (d + c)) else D) := by rw [relax]
+
+/-- One relaxation only lowers distances. -/
+theorem one_mono (v d a b c : Nat) (D : Dist) (x w : Nat) (h : FinLe (D x) w) :
+    FinLe ((if a = v then upd D b (minO (D b) (d + c)) else D) x) w := by
+  by_cases e : a = v
+  · rw [if_pos e]
+    by_cases xb : x = b
+    · rw [xb, upd_eq]; rw [xb] at h; exact minO_le_l _ _ _ h
+    · rw [upd_ne _ _ _ _ xb]; exact h
+  · rw [if_neg e]; exact h
+
+theorem relax_mono (v d : Nat) : (es : List Edge) → (D : Dist) → ∀ x w, FinLe (D x) w → FinLe (relax v d es D x) w
+  | [], D, x, w, h => by rw [relax_nil]; exact h
+  | (a, b, c) :: es, D, x, w, h => by
+    rw [relax_cons]; exact relax_mono v d es _ x w (one_mono v d a b c D x w h)
+
+theorem relax_bound (v d : Nat) : (es : List Edge) → (D : Dist) → ∀ x c, (v, x, c) ∈ es → FinLe (relax v d es D x) (d + c)
+  | [], D, x, c, m => by cases m
+  | (a, b, c') :: es, D, x, c, m => by
+    rw [relax_cons]
+    cases List.mem_cons.mp m with
+    | inl e =>
+      cases e
+      refine relax_mono v d es _ x _ ?_
+      rw [if_pos rfl, upd_eq]
+      exact minO_le_r _ _
+    | inr k => exact relax_bound v d es _ x c k
+
+/-- Every new value is `d + c` for an edge out of `v`, or an old value. -/
+theorem relax_src (v d : Nat) : (es : List Edge) → (D : Dist) → ∀ x r, relax v d es D x = some r →
+    D x = some r ∨ ∃ c, (v, x, c) ∈ es ∧ r = d + c
+  | [], D, x, r, h => by rw [relax_nil] at h; exact Or.inl h
+  | (a, b, c) :: es, D, x, r, h => by
+    rw [relax_cons] at h
+    cases relax_src v d es _ x r h with
+    | inr ex =>
+      obtain ⟨c', m, e⟩ := ex
+      exact Or.inr ⟨c', List.mem_cons_of_mem _ m, e⟩
+    | inl h1 =>
+      by_cases av : a = v
+      · rw [if_pos av] at h1
+        by_cases xb : x = b
+        · rw [xb, upd_eq] at h1
+          cases minO_cases _ _ _ h1 with
+          | inl e => rw [← av, xb]; exact Or.inr ⟨c, List.mem_cons_self _ _, e⟩
+          | inr e => rw [xb]; exact Or.inl e
+        · rw [upd_ne _ _ _ _ xb] at h1; exact Or.inl h1
+      · rw [if_neg av] at h1; exact Or.inl h1
+
+/-- A value no larger than every offered `d + c` stays. -/
+theorem relax_keep (v d : Nat) : (es : List Edge) → (D : Dist) → ∀ x r, D x = some r →
+    (∀ c, (v, x, c) ∈ es → r ≤ d + c) → relax v d es D x = some r
+  | [], D, x, r, h, _ => by rw [relax_nil]; exact h
+  | (a, b, c) :: es, D, x, r, h, hk => by
+    rw [relax_cons]
+    refine relax_keep v d es _ x r ?_ (fun c' m => hk c' (List.mem_cons_of_mem _ m))
+    by_cases av : a = v
+    · rw [if_pos av]
+      by_cases xb : x = b
+      · rw [xb, upd_eq]; rw [xb] at h; rw [h]
+        rw [← xb, ← av] at hk
+        exact minO_keep r (d + c) (hk c (List.mem_cons_self _ _))
+      · rw [upd_ne _ _ _ _ xb]; exact h
+    · rw [if_neg av]; exact h
+
+/-! ## Picking the minimum -/
+
+structure St where
+  D : Dist
+  S : Nat → Bool
+
+def val : Option Nat → Nat
+  | some d => d
+  | none => 0
+
+def better (D : Dist) (k : Nat) : Option Nat → Option Nat
+  | none => some k
+  | some u => if val (D u) ≤ val (D k) then some u else some k
+
+def isCandV : Bool → Option Nat → Bool
+  | false, some _ => true
+  | false, none => false
+  | true, _ => false
+
+def isCand (st : St) (k : Nat) : Bool := isCandV (st.S k) (st.D k)
+
+theorem isCand_def (st : St) (k : Nat) : isCand st k = isCandV (st.S k) (st.D k) unfolding isCand := rfl
+
+def best (st : St) : Nat → Option Nat
+  | 0 => none
+  | k + 1 => if isCand st k = true then better st.D k (best st k) else best st k
+
+theorem isCand_iff (st : St) (k : Nat) : isCand st k = true ↔ st.S k = false ∧ ∃ d, st.D k = some d := by
+  rw [isCand_def]
+  cases st.S k <;> cases st.D k
+  · exact ⟨fun h => by rw [isCandV] at h; cases h, fun ⟨_, d, e⟩ => by cases e⟩
+  · exact ⟨fun _ => ⟨rfl, _, rfl⟩, fun _ => by rw [isCandV]⟩
+  · exact ⟨fun h => by rw [isCandV] at h; cases h, fun ⟨e, _⟩ => by cases e⟩
+  · exact ⟨fun h => by rw [isCandV] at h; cases h, fun ⟨e, _⟩ => by cases e⟩
+
+abbrev Best (st : St) (k v : Nat) : Prop :=
+  v < k ∧ st.S v = false ∧ ∃ d, st.D v = some d ∧ ∀ y e, y < k → st.S y = false → st.D y = some e → d ≤ e
+
+theorem best_spec (st : St) : (k : Nat) → (∀ v, best st k = some v → Best st k v) ∧
+    (best st k = none → ∀ y, y < k → st.S y = false → st.D y = none)
+  | 0 => ⟨fun v h => by rw [best] at h; cases h, fun _ y hy => by omega⟩
+  | k + 1 => by
+    obtain ⟨ih1, ih2⟩ := best_spec st k
+    rw [best]
+    by_cases c : isCand st k = true
+    · rw [if_pos c]
+      obtain ⟨sk, dk, hdk⟩ := (isCand_iff st k).mp c
+      refine ⟨fun v h => ?_, fun h => ?_⟩
+      · cases hb : best st k with
+        | none =>
+          rw [hb, better] at h
+          cases h
+          refine ⟨by omega, sk, dk, hdk, fun y e hy sy dy => ?_⟩
+          by_cases yk : y = k
+          · rw [yk, hdk] at dy; cases dy; omega
+          · rw [ih2 hb y (by omega) sy] at dy; cases dy
+        | some u =>
+          obtain ⟨ul, su, du, hdu, umin⟩ := ih1 u hb
+          rw [hb, better] at h
+          by_cases le : val (st.D u) ≤ val (st.D k)
+          · rw [if_pos le] at h
+            cases h
+            refine ⟨by omega, su, du, hdu, fun y e hy sy dy => ?_⟩
+            by_cases yk : y = k
+            · rw [yk, hdk] at dy; cases dy
+              rw [hdu, hdk, val, val] at le; exact le
+            · exact umin y e (by omega) sy dy
+          · rw [if_neg le] at h
+            cases h
+            rw [hdu, hdk, val, val] at le
+            refine ⟨by omega, sk, dk, hdk, fun y e hy sy dy => ?_⟩
+            by_cases yk : y = k
+            · rw [yk, hdk] at dy; cases dy; omega
+            · have := umin y e (by omega) sy dy; omega
+      · cases hb : best st k with
+        | none => rw [hb, better] at h; cases h
+        | some u =>
+          rw [hb, better] at h
+          by_cases le : val (st.D u) ≤ val (st.D k)
+          · rw [if_pos le] at h; cases h
+          · rw [if_neg le] at h; cases h
+    · rw [if_neg c]
+      refine ⟨fun v h => ?_, fun h y hy sy => ?_⟩
+      · obtain ⟨vl, sv, dv, hdv, vmin⟩ := ih1 v h
+        refine ⟨by omega, sv, dv, hdv, fun y e hy sy dy => ?_⟩
+        by_cases yk : y = k
+        · rw [yk] at sy dy
+          exact (c ((isCand_iff st k).mpr ⟨sy, e, dy⟩)).elim
+        · exact vmin y e (by omega) sy dy
+      · by_cases yk : y = k
+        · rw [yk] at sy ⊢
+          cases e : st.D k with
+          | none => rfl
+          | some d => exact (c ((isCand_iff st k).mpr ⟨sy, d, e⟩)).elim
+        · exact ih2 h y (by omega) sy
+
+/-! ## Rounds -/
+
+def step (es : List Edge) (st : St) : Option Nat → St
+  | none => st
+  | some v => ⟨relax v (val (st.D v)) es st.D, upd st.S v true⟩
+
+def loop (n : Nat) (es : List Edge) : Nat → St → St
+  | 0, st => st
+  | f + 1, st => loop n es f (step es st (best st n))
+
+def init (s : Nat) : St := ⟨upd (fun _ => none) s (some 0), fun _ => false⟩
+
+def dijkstra (n : Nat) (es : List Edge) (s : Nat) : Dist := (loop n es (n + 1) (init s)).D
+
+theorem step_none (es : List Edge) (st : St) : step es st none = st := by rw [step]
+theorem step_some (es : List Edge) (st : St) (v : Nat) :
+    step es st (some v) = ⟨relax v (val (st.D v)) es st.D, upd st.S v true⟩ := by rw [step]
+theorem loop_zero (n : Nat) (es : List Edge) (st : St) : loop n es 0 st = st := by rw [loop]
+theorem loop_succ (n : Nat) (es : List Edge) (f : Nat) (st : St) :
+    loop n es (f + 1) st = loop n es f (step es st (best st n)) := by rw [loop]
+
+/-! ## The invariant -/
+
+abbrev Inv (n : Nat) (es : List Edge) (s : Nat) (st : St) : Prop :=
+  st.D s = some 0 ∧
+  (∀ x d, st.D x = some d → ∃ j, WWalk es s x j d) ∧
+  (∀ x, st.S x = true → ∃ d, st.D x = some d ∧ ∀ j w, WWalk es s x j w → d ≤ w) ∧
+  (∀ u x c, st.S u = true → (u, x, c) ∈ es → ∃ du, st.D u = some du ∧ FinLe (st.D x) (du + c)) ∧
+  (∀ x d, st.D x = some d → x < n)
+
+/-- **The first unsettled vertex on a walk.** -/
+theorem frontier (n : Nat) (es : List Edge) (s : Nat) (st : St) (iv : Inv n es s st) {x j w : Nat}
+    (wk : WWalk es s x j w) :
+    (st.S x = true → FinLe (st.D x) w) ∧ (st.S x = false → ∃ y, st.S y = false ∧ FinLe (st.D y) w) := by
+  obtain ⟨i0, _, i2, i5, _⟩ := iv
+  induction wk with
+  | nil =>
+    exact ⟨fun _ => ⟨0, i0, by omega⟩, fun hs => ⟨s, hs, 0, i0, by omega⟩⟩
+  | @step u v j w c wk' me ih =>
+    have dv : st.S v = true → FinLe (st.D v) (w + c) := fun hv => by
+      obtain ⟨d, hd, opt⟩ := i2 v hv
+      exact ⟨d, hd, opt _ _ (WWalk.step wk' me)⟩
+    cases hu : st.S u with
+    | true =>
+      obtain ⟨du, hdu, le⟩ := ih.1 hu
+      obtain ⟨du', hdu', dx, hdx, lex⟩ := i5 u v c hu me
+      rw [hdu] at hdu'
+      cases hdu'
+      refine ⟨dv, fun hv => ⟨v, hv, dx, hdx, by omega⟩⟩
+    | false =>
+      obtain ⟨y, sy, dy, hdy, ley⟩ := ih.2 hu
+      exact ⟨dv, fun _ => ⟨y, sy, dy, hdy, by omega⟩⟩
+
+theorem inv_init (n : Nat) (es : List Edge) (s : Nat) (hs : s < n) : Inv n es s (init s) unfolding init := by
+  refine ⟨upd_eq _ _ _, fun x d h0 => ?_, fun x h => by cases h, fun u x c h => by cases h, fun x d h0 => ?_⟩
+  · have h : upd (fun _ => none) s (some 0) x = some d := h0
+    by_cases e : x = s
+    · rw [e, upd_eq] at h; cases h; rw [e]; exact ⟨0, WWalk.nil⟩
+    · rw [upd_ne _ _ _ _ e] at h; cases h
+  · have h : upd (fun _ => none) s (some 0) x = some d := h0
+    by_cases e : x = s
+    · rw [e]; exact hs
+    · rw [upd_ne _ _ _ _ e] at h; cases h
+
+abbrev InRange (n : Nat) (es : List Edge) : Prop := ∀ a b c, (a, b, c) ∈ es → b < n
+
+/-- **Settling the minimum keeps the invariant.** -/
+theorem round_inv (n : Nat) (es : List Edge) (s : Nat) (hr : InRange n es) (st : St) (iv : Inv n es s st) (v : Nat)
+    (hb : Best st n v) : Inv n es s (step es st (some v)) := by
+  rw [step_some]
+  obtain ⟨vl, sv, d, hdv, vmin⟩ := hb
+  have iv0 := iv
+  obtain ⟨i0, i1, i2, i5, i6⟩ := iv
+  rw [hdv, val]
+  -- v's distance is optimal
+  have vopt : ∀ j w, WWalk es s v j w → d ≤ w := fun j w wk => by
+    obtain ⟨y, sy, dy, hdy, ley⟩ := (frontier n es s st iv0 wk).2 sv
+    have := vmin y dy (i6 y dy hdy) sy hdy
+    omega
+  obtain ⟨jv, wkv⟩ := i1 v d hdv
+  -- settled vertices keep their distance
+  have keep : ∀ x dx, st.D x = some dx → (∀ j w, WWalk es s x j w → dx ≤ w) → relax v d es st.D x = some dx :=
+    fun x dx hx opt => relax_keep v d es st.D x dx hx (fun c m => opt _ _ (WWalk.step wkv m))
+  refine ⟨keep s 0 i0 (fun _ _ _ => by omega), fun x r h => ?_, fun x hx => ?_, fun u x c hu me => ?_, fun x r h => ?_⟩
+  · cases relax_src v d es st.D x r h with
+    | inl e => exact i1 x r e
+    | inr ex =>
+      obtain ⟨c, m, e⟩ := ex
+      rw [e]; exact ⟨jv + 1, WWalk.step wkv m⟩
+  · show ∃ d', relax v d es st.D x = some d' ∧ ∀ j w, WWalk es s x j w → d' ≤ w
+    by_cases xv : x = v
+    · rw [xv]; exact ⟨d, keep v d hdv vopt, vopt⟩
+    · have hx2 : upd st.S v true x = true := hx
+      have hx' : st.S x = true := by rw [upd_ne _ _ _ _ xv] at hx2; exact hx2
+      obtain ⟨dx, hdx, opt⟩ := i2 x hx'
+      exact ⟨dx, keep x dx hdx opt, opt⟩
+  · show ∃ du, relax v d es st.D u = some du ∧ FinLe (relax v d es st.D x) (du + c)
+    by_cases uv : u = v
+    · rw [uv]; rw [uv] at me
+      exact ⟨d, keep v d hdv vopt, relax_bound v d es st.D x c me⟩
+    · have hu2 : upd st.S v true u = true := hu
+      have hu' : st.S u = true := by rw [upd_ne _ _ _ _ uv] at hu2; exact hu2
+      obtain ⟨du, hdu, fle⟩ := i5 u x c hu' me
+      obtain ⟨du', hdu', opt⟩ := i2 u hu'
+      rw [hdu] at hdu'; cases hdu'
+      exact ⟨du, keep u du hdu opt, relax_mono v d es st.D x _ fle⟩
+  · cases relax_src v d es st.D x r h with
+    | inl e => exact i6 x r e
+    | inr ex =>
+      obtain ⟨c, m, _⟩ := ex
+      exact hr v x c m
+
+/-! ## Termination -/
+
+def bit : Bool → Nat
+  | true => 1
+  | false => 0
+
+def cnt (S : Nat → Bool) : Nat → Nat
+  | 0 => 0
+  | k + 1 => cnt S k + bit (S k)
+
+theorem bit_f : bit false = 0 := by rw [bit]
+theorem bit_t : bit true = 1 := by rw [bit]
+
+theorem bit_le (b : Bool) : bit b ≤ 1 := by cases b <;> decide
+
+theorem cnt_le (S : Nat → Bool) : (k : Nat) → cnt S k ≤ k
+  | 0 => by rw [cnt]; omega
+  | k + 1 => by rw [cnt]; have := cnt_le S k; have := bit_le (S k); omega
+
+theorem cnt_set (S : Nat → Bool) (v : Nat) (hv : S v = false) : (k : Nat) →
+    cnt (upd S v true) k = cnt S k + (if v < k then 1 else 0)
+  | 0 => by rw [cnt, cnt, if_neg (by omega)] <;> omega
+  | k + 1 => by
+    rw [cnt, cnt, cnt_set S v hv k]
+    by_cases kv : k = v
+    · rw [kv, upd_eq, hv, if_neg (by omega), if_pos (by omega)]
+      rw [bit_t, bit_f]
+    · rw [upd_ne _ _ _ _ kv]
+      by_cases lt : v < k
+      · rw [if_pos lt, if_pos (by omega)]; omega
+      · rw [if_neg lt, if_neg (by omega)] <;> omega
+
+
+theorem loop_inv (n : Nat) (es : List Edge) (s : Nat) (hr : InRange n es) : (f : Nat) → (st : St) → Inv n es s st →
+    Inv n es s (loop n es f st)
+  | 0, st, iv => by rw [loop_zero]; exact iv
+  | f + 1, st, iv => by
+    rw [loop_succ]
+    refine loop_inv n es s hr f _ ?_
+    cases hb : best st n with
+    | none => rw [step_none]; exact iv
+    | some v => exact round_inv n es s hr st iv v ((best_spec st n).1 v hb)
+
+/-- After enough rounds nothing is left to pick. -/
+theorem loop_done (n : Nat) (es : List Edge) : (f : Nat) → (st : St) → n < cnt st.S n + f →
+    best (loop n es f st) n = none
+  | 0, st, h => by have := cnt_le st.S n; omega
+  | f + 1, st, h => by
+    rw [loop_succ]
+    cases hb : best st n with
+    | none =>
+      rw [step_none]
+      cases f with
+      | zero => rw [loop_zero]; exact hb
+      | succ f' =>
+        have : loop n es (f' + 1) st = st := by
+          have gen : ∀ g, loop n es g st = st := fun g => by
+            induction g with
+            | zero => rw [loop_zero]
+            | succ g ih => rw [loop_succ, hb, step_none, ih]
+          exact gen _
+        rw [this]; exact hb
+    | some v =>
+      obtain ⟨vl, sv, _⟩ := (best_spec st n).1 v hb
+      refine loop_done n es f _ ?_
+      rw [step_some]
+      show n < cnt (upd st.S v true) n + f
+      rw [cnt_set st.S v sv n, if_pos vl]
+      omega
+
+/-- **Dijkstra's algorithm is correct.** -/
+theorem dijkstra_correct (n : Nat) (es : List Edge) (s : Nat) (hs : s < n) (hr : InRange n es) :
+    (∀ x d, dijkstra n es s x = some d → (∃ j, WWalk es s x j d) ∧ ∀ j w, WWalk es s x j w → d ≤ w) ∧
+    (∀ x j w, WWalk es s x j w → ∃ d, dijkstra n es s x = some d) unfolding dijkstra := by
+  have iv := loop_inv n es s hr (n + 1) (init s) (inv_init n es s hs)
+  have done := loop_done n es (n + 1) (init s) (by omega)
+  obtain ⟨F, hF⟩ : ∃ F, loop n es (n + 1) (init s) = F := ⟨_, rfl⟩
+  rw [hF] at iv done
+  show (∀ x d, (loop n es (n + 1) (init s)).D x = some d → (∃ j, WWalk es s x j d) ∧ ∀ j w, WWalk es s x j w → d ≤ w) ∧
+    (∀ x j w, WWalk es s x j w → ∃ d, (loop n es (n + 1) (init s)).D x = some d)
+  rw [hF]
+  have none_left : ∀ y, F.S y = false → F.D y = none := fun y sy => by
+    cases e : F.D y with
+    | none => rfl
+    | some d =>
+      have := (best_spec F n).2 done y (iv.2.2.2.2 y d e) sy
+      rw [e] at this; cases this
+  refine ⟨fun x d h => ?_, fun x j w wk => ?_⟩
+  · cases sx : F.S x with
+    | false => rw [none_left x sx] at h; cases h
+    | true =>
+      obtain ⟨d', hd', opt⟩ := iv.2.2.1 x sx
+      rw [hd'] at h; cases h
+      exact ⟨iv.2.1 x d' hd', opt⟩
+  · cases sx : F.S x with
+    | true =>
+      obtain ⟨d', hd', _⟩ := iv.2.2.1 x sx
+      exact ⟨d', hd'⟩
+    | false =>
+      obtain ⟨y, sy, dy, hdy, _⟩ := (frontier n es s F iv wk).2 sx
+      rw [none_left y sy] at hdy; cases hdy
+
+end DijkstraInv
+end Leecs

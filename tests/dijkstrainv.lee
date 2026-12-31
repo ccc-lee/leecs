@@ -1,0 +1,24 @@
+-- The proved Dijkstra against Bellman–Ford on the CLRS example and generated graphs.
+import Leecs.Algo.DijkstraInv
+import Leecs.Algo.BellmanFord
+
+open Leecs Leecs.BellmanFord
+
+-- CLRS Figure 24.6: s=0, t=1, x=2, y=3, z=4
+def clrs : List Edge := [(0,1,10), (0,3,5), (1,2,1), (1,3,2), (2,4,4), (3,1,3), (3,2,9), (3,4,2), (4,0,7), (4,2,6)]
+
+def gen (n seed : Nat) : List Edge :=
+  (List.range (3 * n)).map (fun i => ((i * 7 + seed) % n, (i * 13 + seed * 3 + 1) % n, (i * 31 + seed) % 17))
+
+def agree (n : Nat) (es : List Edge) : Bool :=
+  (List.range n).all (fun v => DijkstraInv.dijkstra n es 0 v == bf n es 0 n v)
+
+def lines : List String :=
+  [s!"CLRS: {(List.range 5).map (DijkstraInv.dijkstra 5 clrs 0)}",
+   s!"agrees with Bellman–Ford on CLRS and 20 generated graphs: {agree 5 clrs && (List.range 20).all (fun k => agree (6 + k % 5) (gen (6 + k % 5) k))}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: CLRS: [(some 0), (some 8), (some 9), (some 5), (some 7)]
+-- expect: agrees with Bellman–Ford on CLRS and 20 generated graphs: true

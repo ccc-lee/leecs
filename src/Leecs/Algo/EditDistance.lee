@@ -1,0 +1,185 @@
+/-! # Edit distance (Levenshtein)
+
+An edit script turns `a` into `b` by deleting, inserting and substituting
+symbols, each costing one (keeping an equal symbol costs nothing): the
+inductive relation `Edits a b k`. `ed a b` is the recursive specification
+(Levenshtein 1965; Wagner–Fischer 1974 for the table).
+- **`ed_sound`**: some script of cost `ed a b` exists;
+- **`ed_optimal`**: every script costs at least `ed a b`;
+- `table` computes one row per symbol of `a` (`O(|a|·|b|)`), and
+  **`table_spec`**: its answer is `ed a b`. -/
+import Std.Arith
+import Std.List
+
+namespace Leecs
+namespace EditDistance
+
+def cost (x y : Nat) : Nat := if x = y then 0 else 1
+
+def mn (a b : Nat) : Nat := if a ≤ b then a else b
+def mn3 (a b c : Nat) : Nat := mn a (mn b c)
+
+theorem mn_le_l (a b : Nat) : mn a b ≤ a unfolding mn := by
+  show (if a ≤ b then a else b) ≤ a
+  by_cases h : a ≤ b
+  · rw [if_pos h]; omega
+  · rw [if_neg h]; omega
+theorem mn_le_r (a b : Nat) : mn a b ≤ b unfolding mn := by
+  show (if a ≤ b then a else b) ≤ b
+  by_cases h : a ≤ b
+  · rw [if_pos h]; exact h
+  · rw [if_neg h]; omega
+theorem mn_eq (a b : Nat) : mn a b = a ∨ mn a b = b unfolding mn := by
+  show (if a ≤ b then a else b) = a ∨ (if a ≤ b then a else b) = b
+  by_cases h : a ≤ b
+  · rw [if_pos h]; exact Or.inl rfl
+  · rw [if_neg h]; exact Or.inr rfl
+
+theorem mn3_le1 (a b c : Nat) : mn3 a b c ≤ a unfolding mn3 := mn_le_l _ _
+theorem mn3_le2 (a b c : Nat) : mn3 a b c ≤ b unfolding mn3 := by
+  show mn a (mn b c) ≤ b
+  have := mn_le_r a (mn b c); have := mn_le_l b c; omega
+theorem mn3_le3 (a b c : Nat) : mn3 a b c ≤ c unfolding mn3 := by
+  show mn a (mn b c) ≤ c
+  have := mn_le_r a (mn b c); have := mn_le_r b c; omega
+theorem mn3_eq (a b c : Nat) : mn3 a b c = a ∨ mn3 a b c = b ∨ mn3 a b c = c unfolding mn3 := by
+  cases mn_eq a (mn b c) with
+  | inl h => exact Or.inl h
+  | inr h =>
+    cases mn_eq b c with
+    | inl k => exact Or.inr (Or.inl (h.trans k))
+    | inr k => exact Or.inr (Or.inr (h.trans k))
+
+/-! ## Scripts -/
+
+inductive Edits : List Nat → List Nat → Nat → Prop where
+  | nil : Edits [] [] 0
+  | del (x : Nat) {a b : List Nat} {k : Nat} : Edits a b k → Edits (x :: a) b (k + 1)
+  | ins (y : Nat) {a b : List Nat} {k : Nat} : Edits a b k → Edits a (y :: b) (k + 1)
+  | sub (x y : Nat) {a b : List Nat} {k : Nat} : Edits a b k → Edits (x :: a) (y :: b) (k + cost x y)
+
+/-! ## The specification -/
+
+/-- Row for `x :: a`, given `r = ed a`. -/
+def edCons (x : Nat) (la : Nat) (r : List Nat → Nat) : List Nat → Nat
+  | [] => la + 1
+  | y :: b => mn3 (r (y :: b) + 1) (edCons x la r b + 1) (r b + cost x y)
+
+def ed : List Nat → List Nat → Nat
+  | [], b => b.length
+  | x :: a, b => edCons x a.length (ed a) b
+
+theorem ed_nil (b : List Nat) : ed [] b = b.length := by rw [ed]
+theorem ed_cons_nil (x : Nat) (a : List Nat) : ed (x :: a) [] = a.length + 1 := by rw [ed, edCons]
+theorem ed_cons_cons (x : Nat) (a : List Nat) (y : Nat) (b : List Nat) :
+    ed (x :: a) (y :: b) = mn3 (ed a (y :: b) + 1) (ed (x :: a) b + 1) (ed a b + cost x y) := by
+  rw [ed, edCons, ← ed]
+
+theorem ed_nil_r : (a : List Nat) → ed a [] = a.length
+  | [] => by rw [ed_nil]
+  | x :: a => by rw [ed_cons_nil, List.length_cons]
+
+/-! ## Soundness and optimality -/
+
+theorem inserts : (b : List Nat) → Edits [] b b.length
+  | [] => by rw [List.length_nil]; exact Edits.nil
+  | y :: b => by rw [List.length_cons]; exact Edits.ins y (inserts b)
+
+theorem deletes : (a : List Nat) → Edits a [] a.length
+  | [] => by rw [List.length_nil]; exact Edits.nil
+  | x :: a => by rw [List.length_cons]; exact Edits.del x (deletes a)
+
+theorem ed_sound_cons (x : Nat) (a : List Nat) (ih : ∀ b, Edits a b (ed a b)) : (b : List Nat) → Edits (x :: a) b (ed (x :: a) b)
+  | [] => by rw [ed_cons_nil]; exact Edits.del x (by have := deletes a; exact this)
+  | y :: b => by
+    rw [ed_cons_cons]
+    cases mn3_eq (ed a (y :: b) + 1) (ed (x :: a) b + 1) (ed a b + cost x y) with
+    | inl e => rw [e]; exact Edits.del x (ih (y :: b))
+    | inr e =>
+      cases e with
+      | inl e => rw [e]; exact Edits.ins y (ed_sound_cons x a ih b)
+      | inr e => rw [e]; exact Edits.sub x y (ih b)
+
+/-- **Some script costs exactly `ed a b`.** -/
+theorem ed_sound : (a b : List Nat) → Edits a b (ed a b)
+  | [], b => by rw [ed_nil]; exact inserts b
+  | x :: a, b => ed_sound_cons x a (ed_sound a) b
+
+theorem del_le (x : Nat) (a : List Nat) : (b : List Nat) → ed (x :: a) b ≤ ed a b + 1
+  | [] => by rw [ed_cons_nil, ed_nil_r]; omega
+  | y :: b => by rw [ed_cons_cons]; exact mn3_le1 _ _ _
+
+theorem ins_le (y : Nat) (b : List Nat) : (a : List Nat) → ed a (y :: b) ≤ ed a b + 1
+  | [] => by rw [ed_nil, ed_nil, List.length_cons]; omega
+  | x :: a => by rw [ed_cons_cons]; exact mn3_le2 _ _ _
+
+/-- **No script is cheaper.** -/
+theorem ed_optimal {a b : List Nat} {k : Nat} (h : Edits a b k) : ed a b ≤ k := by
+  induction h with
+  | nil => rw [ed_nil, List.length_nil]; omega
+  | del x _ ih => have := del_le x _ _; omega
+  | ins y _ ih => have := ins_le y _ _; omega
+  | sub x y _ ih => rw [ed_cons_cons]; have := mn3_le3 (ed _ (y :: _) + 1) (ed (x :: _) _ + 1) (ed _ _ + cost x y); omega
+
+/-! ## The table -/
+
+/-- `ed a` on every suffix of `b`, longest first. -/
+def rowSpec (a : List Nat) : List Nat → List Nat
+  | [] => [ed a []]
+  | y :: b => ed a (y :: b) :: rowSpec a b
+
+def hd : List Nat → Nat
+  | [] => 0
+  | x :: _ => x
+
+def tl : List Nat → List Nat
+  | [] => []
+  | _ :: l => l
+
+def stepR (x y p0 p1 : Nat) (rest : List Nat) : List Nat := mn3 (p0 + 1) (hd rest + 1) (p1 + cost x y) :: rest
+
+/-- The row for `x :: a` from the row for `a`. -/
+def nextRow (x : Nat) : List Nat → List Nat → List Nat
+  | [], p => [hd p + 1]
+  | y :: b, p => stepR x y (hd p) (hd (tl p)) (nextRow x b (tl p))
+
+theorem nextRow_nil (x : Nat) (p : List Nat) : nextRow x [] p = [hd p + 1] unfolding nextRow := rfl
+theorem nextRow_cons (x y : Nat) (b p : List Nat) :
+    nextRow x (y :: b) p = stepR x y (hd p) (hd (tl p)) (nextRow x b (tl p)) unfolding nextRow := rfl
+theorem stepR_eq (x y p0 p1 : Nat) (rest : List Nat) :
+    stepR x y p0 p1 rest = mn3 (p0 + 1) (hd rest + 1) (p1 + cost x y) :: rest unfolding stepR := rfl
+
+def baseRow : List Nat → List Nat
+  | [] => [0]
+  | y :: b => (b.length + 1) :: baseRow b
+
+def rows (b : List Nat) : List Nat → List Nat
+  | [] => baseRow b
+  | x :: a => nextRow x b (rows b a)
+
+def table (a b : List Nat) : Nat := hd (rows b a)
+
+theorem hd_rowSpec (a : List Nat) : (b : List Nat) → hd (rowSpec a b) = ed a b
+  | [] => by rw [rowSpec, hd]
+  | y :: b => by rw [rowSpec, hd]
+
+theorem base_spec : (b : List Nat) → baseRow b = rowSpec [] b
+  | [] => by rw [baseRow, rowSpec, ed_nil, List.length_nil]
+  | y :: b => by rw [baseRow, rowSpec, ed_nil, List.length_cons, base_spec b]
+
+theorem next_spec (x : Nat) (a : List Nat) : (b : List Nat) → nextRow x b (rowSpec a b) = rowSpec (x :: a) b
+  | [] => by rw [nextRow_nil, rowSpec, rowSpec, hd, ed_nil_r, ed_cons_nil]
+  | y :: b => by
+    rw [nextRow_cons, rowSpec, hd, tl, next_spec x a b, stepR_eq, rowSpec, hd_rowSpec, hd_rowSpec, ed_cons_cons]
+
+theorem rows_spec (b : List Nat) : (a : List Nat) → rows b a = rowSpec a b
+  | [] => by rw [rows, base_spec]
+  | x :: a => by rw [rows, rows_spec b a, next_spec]
+
+/-- **The table computes the edit distance.** -/
+theorem table_spec (a b : List Nat) : table a b = ed a b unfolding table := by
+  show hd (rows b a) = ed a b
+  rw [rows_spec, hd_rowSpec]
+
+end EditDistance
+end Leecs

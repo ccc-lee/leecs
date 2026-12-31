@@ -1,0 +1,22 @@
+-- Levenshtein distance by the row table, against the recursive specification.
+import Leecs.Algo.EditDistance
+
+open Leecs Leecs.EditDistance
+
+def codes (s : String) : List Nat := s.toList.map Char.toNat
+
+def d (a b : String) : String := s!"{a} → {b}: table {table (codes a) (codes b)}, spec {ed (codes a) (codes b)}"
+
+def lines : List String :=
+  [d "kitten" "sitting", d "flaw" "lawn", d "intention" "execution", d "" "abc", d "same" "same",
+   s!"two 300-symbol strings (table only): {table ((List.range 300).map (· % 7)) ((List.range 300).map (· % 5))}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: kitten → sitting: table 3, spec 3
+-- expect: flaw → lawn: table 2, spec 2
+-- expect: intention → execution: table 5, spec 5
+-- expect:  → abc: table 3, spec 3
+-- expect: same → same: table 0, spec 0
+-- expect: two 300-symbol strings (table only): 136

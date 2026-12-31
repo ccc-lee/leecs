@@ -119,6 +119,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.86 | 資訊理論：LZ77 壓縮無損（含重疊複製） | ✅ |
 | v0.87 | 演算法：排序網路的 0-1 原理，與有限檢查的可靠性 | ✅ |
 | v0.88 | 演算法：快速乘法，Karatsuba（遞迴版正確）與 Strassen 七乘積公式 | ✅ |
+| v0.89 | 可計算性：Ackermann 函數不是原始遞迴（以支配證明） | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -761,6 +762,10 @@ Bloom 過濾器（m 個位元，每個雜湊函數設一位）：**`bloom_no_fal
 ## 快速乘法（v0.88 已完成）
 
 `Algo.FastMul`：Karatsuba（1962）把 `x = x₁·b + x₀`、`y = y₁·b + y₀`，以三個半長乘積代替四個。`kara_step`（對任意基底 b 的恆等式）、**`kara_correct`**（遞迴演算法在任何基底選擇與 fuel 下都算出 `x · y`）。Strassen（1969）：**`strassen`**（2×2 矩陣以七個乘積算出乘積，於 `Int` 上證明）。測試：兩個 40 位數相乘，Karatsuba 用 343 次基本乘法，四乘積分治用 1054 次。
+
+## Ackermann 函數不是原始遞迴（v0.89 已完成）
+
+`Computability.Ackermann`：原始遞迴碼（零、後繼、投影、配對、合成、原始遞迴）與其求值器；以迭代定義的 Ackermann 函數 `A`（可計算）。`ack_gt`、`ack_lt_succ`、`ack_succ_le`、`ack_lt_ack`（對兩個參數遞增，對第一個更快）；`ack_comp`、`ack_add`（巢狀與加法只多用兩、四層）；**`majorize`**（每個原始遞迴函數 f 都有 k 使 `Σ f(x) < A k (Σ x)`）；**`ack_not_pr`**（沒有原始遞迴碼計算 `n ↦ A n n`）。
 
 ## 尚未做的主題（截至 v0.30）
 

@@ -1,0 +1,282 @@
+/-! # The Ackermann function is not primitive recursive
+
+Primitive recursive functions are given by codes for functions from lists
+of numbers to lists of numbers: zero, successor, projections, pairing
+(`f x ++ g x`), composition and primitive recursion on the first argument.
+The Ackermann function `A 0 n = n + 1`, `A (m+1) 0 = A m 1`,
+`A (m+1) (n+1) = A m (A (m+1) n)` is defined here by iteration
+(`A (m+1) n = (A m)^(n+1) 1`) and is computable.
+- `ack_gt`, `ack_lt_succ`, `ack_succ_le`, `ack_lt_ack`: `A` grows in both
+  arguments, and faster in the first;
+- `ack_comp`, `ack_add`: `A m (A m' n)` and `A m n + A m' n` are below
+  `A (max m m' + 2) n` and `A (max m m' + 4) n`;
+- **`majorize`**: for every primitive recursive `f` there is a `k` with
+  `Σ f(x) < A k (Σ x)` for all `x`;
+- **`ack_not_pr`**: no primitive recursive code computes `n ↦ A n n`
+  (it would have to be below `A k k` at `n = k`). -/
+import Std.Arith
+import Std.List
+
+namespace Leecs
+namespace Ackermann
+
+/-! ## The Ackermann function -/
+
+def iter (f : Nat → Nat) : Nat → Nat → Nat
+  | 0, x => x
+  | k + 1, x => f (iter f k x)
+
+def ack : Nat → Nat → Nat
+  | 0, n => n + 1
+  | m + 1, n => iter (ack m) (n + 1) 1
+
+theorem iter_zero (f : Nat → Nat) (x : Nat) : iter f 0 x = x := by rw [iter]
+theorem iter_succ (f : Nat → Nat) (k x : Nat) : iter f (k + 1) x = f (iter f k x) := by rw [iter]
+
+theorem ack_zero (n : Nat) : ack 0 n = n + 1 := by rw [ack]
+theorem ack_succ_zero (m : Nat) : ack (m + 1) 0 = ack m 1 := by rw [ack, iter_succ, iter_zero]
+theorem ack_succ_succ (m n : Nat) : ack (m + 1) (n + 1) = ack m (ack (m + 1) n) := by
+  rw [ack, iter_succ, ack]
+
+theorem ack_gt_aux (m : Nat) (ih : ∀ n, n < ack m n) : (n : Nat) → n < ack (m + 1) n
+  | 0 => by rw [ack_succ_zero]; have := ih 1; omega
+  | n + 1 => by
+    rw [ack_succ_succ]
+    have := ih (ack (m + 1) n)
+    have := ack_gt_aux m ih n
+    omega
+
+theorem ack_gt : (m : Nat) → ∀ n, n < ack m n
+  | 0 => fun n => by rw [ack_zero]; omega
+  | m + 1 => ack_gt_aux m (ack_gt m)
+
+theorem ack_lt_succ : (m n : Nat) → ack m n < ack m (n + 1)
+  | 0, n => by rw [ack_zero, ack_zero]; omega
+  | m + 1, n => by rw [ack_succ_succ]; exact ack_gt m _
+
+theorem ack_mono_n (m n : Nat) : (d : Nat) → ack m n ≤ ack m (n + d)
+  | 0 => by rw [Nat.add_zero]; omega
+  | d + 1 => by
+    have := ack_mono_n m n d
+    have := ack_lt_succ m (n + d)
+    rw [show n + (d + 1) = n + d + 1 by omega]
+    omega
+
+theorem ack_le_n (m n n' : Nat) (h : n ≤ n') : ack m n ≤ ack m n' := by
+  have := ack_mono_n m n (n' - n)
+  rw [show n + (n' - n) = n' by omega] at this
+  exact this
+
+theorem ack_succ_le : (m n : Nat) → ack m (n + 1) ≤ ack (m + 1) n
+  | m, 0 => by rw [ack_succ_zero]; omega
+  | m, n + 1 => by
+    rw [ack_succ_succ]
+    have ih := ack_succ_le m n
+    have := ack_gt m (n + 1)
+    exact ack_le_n m _ _ (by omega)
+
+theorem ack_lt_ack (m n : Nat) : ack m n < ack (m + 1) n := by
+  have := ack_lt_succ m n
+  have := ack_succ_le m n
+  omega
+
+theorem ack_mono_m (m n : Nat) : (d : Nat) → ack m n ≤ ack (m + d) n
+  | 0 => by rw [Nat.add_zero]; omega
+  | d + 1 => by
+    have := ack_mono_m m n d
+    have := ack_lt_ack (m + d) n
+    rw [show m + (d + 1) = m + d + 1 by omega]
+    omega
+
+theorem ack_le_m (m m' n : Nat) (h : m ≤ m') : ack m n ≤ ack m' n := by
+  have := ack_mono_m m n (m' - m)
+  rw [show m + (m' - m) = m' by omega] at this
+  exact this
+
+theorem ack_one : (n : Nat) → ack 1 n = n + 2
+  | 0 => by rw [ack_succ_zero, ack_zero]; omega
+  | n + 1 => by rw [ack_succ_succ, ack_one n, ack_zero]; omega
+
+theorem ack_two : (n : Nat) → ack 2 n = 2 * n + 3
+  | 0 => by rw [ack_succ_zero, ack_one]; omega
+  | n + 1 => by rw [ack_succ_succ, ack_two n, ack_one]; omega
+
+def mx (a b : Nat) : Nat := if a ≤ b then b else a
+theorem le_mx_l (a b : Nat) : a ≤ mx a b unfolding mx := by
+  show a ≤ (if a ≤ b then b else a)
+  by_cases h : a ≤ b
+  · rw [if_pos h]; exact h
+  · rw [if_neg h]; omega
+theorem le_mx_r (a b : Nat) : b ≤ mx a b unfolding mx := by
+  show b ≤ (if a ≤ b then b else a)
+  by_cases h : a ≤ b
+  · rw [if_pos h]; omega
+  · rw [if_neg h]; omega
+
+theorem mx_self (a : Nat) : mx a a = a unfolding mx := by
+  show (if a ≤ a then a else a) = a; rw [if_pos (Nat.le_refl a)]
+
+/-- Nesting costs two levels. -/
+theorem ack_comp (m m' n : Nat) : ack m (ack m' n) < ack (mx m m' + 2) n := by
+  have h1 : ack m (ack m' n) ≤ ack (mx m m') (ack (mx m m') n) := by
+    have a := ack_le_n m _ _ (ack_le_m m' (mx m m') n (le_mx_r m m'))
+    have b := ack_le_m m (mx m m') (ack (mx m m') n) (le_mx_l m m')
+    omega
+  have h2 : ack (mx m m') (ack (mx m m') n) < ack (mx m m') (ack (mx m m' + 1) n) := by
+    have := ack_lt_ack (mx m m') n
+    have := ack_le_n (mx m m') (ack (mx m m') n + 1) (ack (mx m m' + 1) n) (by omega)
+    have := ack_lt_succ (mx m m') (ack (mx m m') n)
+    omega
+  have h3 := ack_succ_succ (mx m m') n
+  have h4 := ack_succ_le (mx m m' + 1) n
+  omega
+
+/-- Adding costs four levels. -/
+theorem ack_add (m m' n : Nat) : ack m n + ack m' n < ack (mx m m' + 4) n := by
+  have a := ack_le_m m (mx m m') n (le_mx_l m m')
+  have b := ack_le_m m' (mx m m') n (le_mx_r m m')
+  have c := ack_two (ack (mx m m') n)
+  have d := ack_comp 2 (mx m m') n
+  have e := ack_le_m (mx 2 (mx m m') + 2) (mx m m' + 4) n (by
+    have := le_mx_l 2 (mx m m')
+    show mx 2 (mx m m') + 2 ≤ mx m m' + 4
+    unfold mx
+    by_cases h : 2 ≤ mx m m'
+    · rw [if_pos h]; omega
+    · rw [if_neg h]; omega)
+  omega
+
+/-! ## Primitive recursive codes -/
+
+inductive PR where
+  | zero
+  | succ
+  | proj (i : Nat)
+  | pair (f g : PR)
+  | comp (f g : PR)
+  | prec (f g : PR)
+
+open PR
+
+def hd : List Nat → Nat
+  | [] => 0
+  | x :: _ => x
+def tl : List Nat → List Nat
+  | [] => []
+  | _ :: x => x
+def at : List Nat → Nat → Nat
+  | [], _ => 0
+  | x :: _, 0 => x
+  | _ :: l, i + 1 => at l i
+
+def sum : List Nat → Nat
+  | [] => 0
+  | x :: l => x + sum l
+
+/-- Primitive recursion: `h (0 :: x) = F x`, `h (n+1 :: x) = G (n :: h (n :: x) ++ x)`. -/
+def precIt (F G : List Nat → List Nat) : Nat → List Nat → List Nat
+  | 0, x => F x
+  | n + 1, x => G (n :: (precIt F G n x ++ x))
+
+def eval : PR → List Nat → List Nat
+  | zero, _ => [0]
+  | succ, x => [hd x + 1]
+  | proj i, x => [at x i]
+  | pair f g, x => eval f x ++ eval g x
+  | comp f g, x => eval f (eval g x)
+  | prec f g, x => precIt (eval f) (eval g) (hd x) (tl x)
+
+theorem sum_nil : sum [] = 0 := by rw [sum]
+theorem sum_cons (x : Nat) (l : List Nat) : sum (x :: l) = x + sum l := by rw [sum]
+theorem sum_append : (A B : List Nat) → sum (A ++ B) = sum A + sum B
+  | [], B => by rw [List.nil_append, sum_nil]; omega
+  | x :: A, B => by rw [List.cons_append, sum_cons, sum_cons, sum_append A B]; omega
+theorem sum_single (x : Nat) : sum [x] = x := by rw [sum_cons, sum_nil]; omega
+
+theorem hd_tl (x : List Nat) : sum x = hd x + sum (tl x) := by
+  cases x with
+  | nil => rw [hd, tl, sum_nil]; omega
+  | cons a l => rw [hd, tl, sum_cons]
+
+theorem at_le : (x : List Nat) → (i : Nat) → at x i ≤ sum x
+  | [], i => by rw [at, sum_nil]; omega
+  | a :: l, 0 => by rw [at, sum_cons]; omega
+  | a :: l, i + 1 => by rw [at, sum_cons]; have := at_le l i; omega
+
+theorem precIt_zero (F G : List Nat → List Nat) (x : List Nat) : precIt F G 0 x = F x := by rw [precIt]
+theorem precIt_succ (F G : List Nat → List Nat) (n : Nat) (x : List Nat) :
+    precIt F G (n + 1) x = G (n :: (precIt F G n x ++ x)) := by rw [precIt]
+
+/-- The recursion step stays below `A (max kf kg + 5)`. -/
+theorem prec_bound (F G : List Nat → List Nat) (kf kg : Nat) (hF : ∀ x, sum (F x) < ack kf (sum x))
+    (hG : ∀ x, sum (G x) < ack kg (sum x)) :
+    (n : Nat) → (x : List Nat) → sum (precIt F G n x) + n + sum x < ack (mx kf kg + 5) (n + sum x)
+  | 0, x => by
+    rw [precIt_zero, Nat.zero_add]
+    have a := hF x
+    have b := ack_gt kf (sum x)
+    have c := ack_add kf kf (sum x)
+    have d := ack_le_m (mx kf kf + 4) (mx kf kg + 5) (sum x) (by
+      have := le_mx_l kf kg
+      rw [mx_self]; omega)
+    omega
+  | n + 1, x => by
+    rw [precIt_succ]
+    have ih := prec_bound F G kf kg hF hG n x
+    have g := hG (n :: (precIt F G n x ++ x))
+    rw [sum_cons, sum_append] at g
+    -- t is the sum of G's arguments
+    have t1 := ack_gt kg (n + (sum (precIt F G n x) + sum x))
+    have t2 := ack_add kg kg (n + (sum (precIt F G n x) + sum x))
+    have t3 := ack_lt_succ (mx kg kg + 4) (n + (sum (precIt F G n x) + sum x))
+    have t4 := ack_le_m (mx kg kg + 4) (mx kf kg + 4) (n + (sum (precIt F G n x) + sum x) + 1) (by
+      have := le_mx_r kf kg
+      rw [mx_self]; omega)
+    have t5 := ack_le_n (mx kf kg + 4) (n + (sum (precIt F G n x) + sum x) + 1) (ack (mx kf kg + 5) (n + sum x))
+      (by omega)
+    have t6 := ack_succ_succ (mx kf kg + 4) (n + sum x)
+    rw [show n + 1 + sum x = n + sum x + 1 by omega]
+    omega
+
+/-- **Every primitive recursive function is dominated by a level of Ackermann's function.** -/
+theorem majorize : (f : PR) → ∃ k, ∀ x, sum (eval f x) < ack k (sum x)
+  | zero => ⟨0, fun x => by rw [eval, sum_single, ack_zero]; omega⟩
+  | succ => ⟨1, fun x => by rw [eval, sum_single, ack_one, hd_tl x]; omega⟩
+  | proj i => ⟨0, fun x => by rw [eval, sum_single, ack_zero]; have := at_le x i; omega⟩
+  | pair f g => by
+    obtain ⟨kf, hf⟩ := majorize f
+    obtain ⟨kg, hg⟩ := majorize g
+    refine ⟨mx kf kg + 4, fun x => ?_⟩
+    rw [eval, sum_append]
+    have := hf x
+    have := hg x
+    have := ack_add kf kg (sum x)
+    omega
+  | comp f g => by
+    obtain ⟨kf, hf⟩ := majorize f
+    obtain ⟨kg, hg⟩ := majorize g
+    refine ⟨mx kf kg + 2, fun x => ?_⟩
+    rw [eval]
+    have a := hf (eval g x)
+    have b := ack_le_n kf _ _ (by have := hg x; omega : sum (eval g x) ≤ ack kg (sum x))
+    have c := ack_comp kf kg (sum x)
+    omega
+  | prec f g => by
+    obtain ⟨kf, hf⟩ := majorize f
+    obtain ⟨kg, hg⟩ := majorize g
+    refine ⟨mx kf kg + 5, fun x => ?_⟩
+    rw [eval]
+    have := prec_bound (eval f) (eval g) kf kg hf hg (hd x) (tl x)
+    rw [hd_tl x]
+    omega
+
+/-- **Ackermann's function is not primitive recursive.** -/
+theorem ack_not_pr : ¬ ∃ f : PR, ∀ n, eval f [n] = [ack n n] := by
+  intro ⟨f, hf⟩
+  obtain ⟨k, hk⟩ := majorize f
+  have := hk [k]
+  rw [hf k, sum_single, sum_single] at this
+  omega
+
+end Ackermann
+end Leecs

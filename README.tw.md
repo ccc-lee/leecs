@@ -108,6 +108,7 @@ lee test         # 執行 tests/
 | `Leecs.Info.LZ77` | LZ77 | 含重疊複製的壓縮無損：decode (encode s) = s |
 | `Leecs.Algo.SortNet` | 排序網路 | 0-1 原理與可靠的有限檢查（8 線 Batcher 網路） |
 | `Leecs.Algo.FastMul` | 快速乘法 | Karatsuba（遞迴，證明等於 x·y）與 Strassen 七乘積 |
+| `Leecs.Computability.Ackermann` | Ackermann 函數 | 可計算但非原始遞迴（支配論證） |
 | `Leecs.Grammar.CFG` | 上下文無關文法、推導樹語意 | `S → aSb \| ε` 恰好產生 aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | 無限制文法、喬姆斯基層級、BFS 產生器 | 算出的改寫都是推導步；產生的字都在語言中 |
 | `Leecs.Grammar.Examples` | aⁿbᵐ、aⁿbⁿ、回文、括號、aⁿbⁿcⁿ、a^(2^k) | 短字上文法 = 辨識器（測試） |

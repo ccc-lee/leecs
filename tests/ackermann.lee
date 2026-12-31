@@ -1,0 +1,22 @@
+-- Ackermann's function grows past every primitive recursive function.
+import Leecs.Computability.Ackermann
+
+open Leecs Leecs.Ackermann Leecs.Ackermann.PR
+
+def add : PR := prec (proj 0) (comp succ (proj 1))
+def mul : PR := prec zero (comp add (pair (proj 1) (proj 2)))
+def pow2 : PR := prec (comp succ zero) (comp add (pair (proj 1) (proj 1)))
+
+def lines : List String :=
+  [s!"A(m, n) for m ≤ 3, n ≤ 4: {(List.range 4).map (fun m => (List.range 5).map (ack m))}",
+   s!"A(3, 6) = {ack 3 6}, A(4, 0) = {ack 4 0}",
+   s!"primitive recursive codes: add [3, 4] = {eval add [3, 4]}, mul [6, 7] = {eval mul [6, 7]}, pow2 [10] = {eval pow2 [10]}",
+   s!"diagonal n ↦ A(n, n): {(List.range 4).map (fun n => ack n n)} …"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: A(m, n) for m ≤ 3, n ≤ 4: [[1, 2, 3, 4, 5], [2, 3, 4, 5, 6], [3, 5, 7, 9, 11], [5, 13, 29, 61, 125]]
+-- expect: A(3, 6) = 509, A(4, 0) = 13
+-- expect: primitive recursive codes: add [3, 4] = [7], mul [6, 7] = [42], pow2 [10] = [1024]
+-- expect: diagonal n ↦ A(n, n): [1, 3, 7, 61] …

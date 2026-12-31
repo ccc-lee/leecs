@@ -107,6 +107,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.74 | 作業系統：以鎖的順序預防死結（無等待環、無死結集合） | ✅ |
 | v0.75 | 資訊安全：資訊流型別系統（IMP），型別正確保證非干擾 | ✅ |
 | v0.76 | 程式語言：IMP 的小步語意，與大步語意等價 | ✅ |
+| v0.77 | 資料庫：無損連接分解，屬性閉包測試是精確的 | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -692,6 +693,11 @@ Hamming(7,4)：**`hamming_corrects`**（任一單一位元翻轉或無錯，症�
 
 `Compiler.SmallStep`：一步改寫組態 `(c, s)`（賦值變 skip、`skip; d` 變 `d`、條件式選分支、`while` 展開成 `if`）。`progress`（skip 以外的命令都能走一步）、`step_det`（一步是確定的）、`big_small`（`star_seq`）、`step_big`；
 **`big_iff_small`**（`Exec c s t ↔ (c, s) →* (skip, t)`）。測試印出逐步軌跡並與大步解譯器比較。
+
+## 無損連接分解（v0.77 已完成）
+
+`Database.Decompose`：把屬性 `R = X ∪ Y` 上的關係拆成兩個投影；`InJoin`（`π_X r ⋈ π_Y r`）。`join_contains`；**`lossless_of_fd`**（共同屬性決定 X 或 Y 時連接無損）；`lossless_test`（以屬性閉包檢查 `X ⊆ I⁺` 或 `Y ⊆ I⁺`，對所有滿足 F 的關係都無損）；
+**`lossy_of_test`**（測試失敗時，有滿足 F 的兩元組關係在連接中出現虛假元組：測試是精確的）。
 
 ## 尚未做的主題（截至 v0.30）
 

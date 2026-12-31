@@ -1,0 +1,162 @@
+/-! # Lossless-join decomposition
+
+Splitting a relation over attributes `R` into its projections on `X` and `Y`
+(with `R = X ∪ Y`) loses information when joining the projections back gives
+tuples that were not there. A tuple `u` is in the join `π_X r ⋈ π_Y r` when
+some tuple of `r` agrees with it on `X` and some on `Y`.
+- `join_contains`: every tuple of `r` is in the join;
+- **`lossless_of_fd`**: if the common attributes `I = X ∩ Y` determine `X`
+  (or `Y`) in `r`, the join gives back exactly `r`;
+- `lossless_test`: checking `X ⊆ I⁺` or `Y ⊆ I⁺` with the attribute closure
+  (`Database.FD`) guarantees a lossless join for every relation satisfying `F`;
+- **`lossy_of_test`**: if the test fails, a two-tuple relation satisfying `F`
+  has a spurious tuple in the join: the test is exact (Heath, Aho–Beeri–Ullman). -/
+import Std.Arith
+import Std.List
+import Leecs.Database.FD
+
+namespace Leecs
+namespace Decompose
+
+open Leecs.FD (Tuple Dep Agree Sat SatAll Implies closure implied_iff closure_closed subB subB_iff Closed zero mark
+  mark_zero armstrong_sat)
+
+/-- `u` is in `π_X r ⋈ π_Y r`. -/
+abbrev InJoin (r : List Tuple) (X Y : List Nat) (u : Tuple) : Prop :=
+  ∃ t₁ t₂, t₁ ∈ r ∧ t₂ ∈ r ∧ Agree t₁ u X ∧ Agree t₂ u Y
+
+/-- The join gives back only tuples of `r` (on the attributes `R`). -/
+abbrev Lossless (r : List Tuple) (X Y R : List Nat) : Prop := ∀ u, InJoin r X Y u → ∃ t, t ∈ r ∧ Agree t u R
+
+theorem join_contains (r : List Tuple) (X Y : List Nat) (t : Tuple) (h : t ∈ r) : InJoin r X Y t :=
+  ⟨t, t, h, h, fun _ _ => rfl, fun _ _ => rfl⟩
+
+/-- The common attributes. -/
+abbrev common (X Y : List Nat) : List Nat := X.filter (fun a => decide (a ∈ Y))
+
+theorem mem_common (X Y : List Nat) (a : Nat) : a ∈ common X Y ↔ a ∈ X ∧ a ∈ Y :=
+  ⟨fun m => ⟨(List.mem_filter.mp m).1, of_decide_eq_true (List.mem_filter.mp m).2⟩,
+   fun h => List.mem_filter.mpr ⟨h.1, FD.dec_true h.2⟩⟩
+
+/-- **The common attributes determine `X`: lossless.** -/
+theorem lossless_of_fd (r : List Tuple) (X Y R : List Nat) (cover : ∀ a, a ∈ R → a ∈ X ∨ a ∈ Y)
+    (fd : ∀ t₁ t₂, t₁ ∈ r → t₂ ∈ r → Agree t₁ t₂ (common X Y) → Agree t₁ t₂ X) : Lossless r X Y R := by
+  intro u ⟨t₁, t₂, m₁, m₂, a₁, a₂⟩
+  have ag : Agree t₁ t₂ (common X Y) := fun a m => by
+    have k := (mem_common X Y a).mp m
+    rw [a₁ a k.1, a₂ a k.2]
+  have ax := fd t₁ t₂ m₁ m₂ ag
+  refine ⟨t₂, m₂, fun a m => ?_⟩
+  cases cover a m with
+  | inl k => rw [← ax a k]; exact a₁ a k
+  | inr k => exact a₂ a k
+
+theorem lossless_of_fd' (r : List Tuple) (X Y R : List Nat) (cover : ∀ a, a ∈ R → a ∈ X ∨ a ∈ Y)
+    (fd : ∀ t₁ t₂, t₁ ∈ r → t₂ ∈ r → Agree t₁ t₂ (common X Y) → Agree t₁ t₂ Y) : Lossless r X Y R := by
+  intro u ⟨t₁, t₂, m₁, m₂, a₁, a₂⟩
+  have ag : Agree t₁ t₂ (common X Y) := fun a m => by
+    have k := (mem_common X Y a).mp m
+    rw [a₁ a k.1, a₂ a k.2]
+  have ay := fd t₁ t₂ m₁ m₂ ag
+  refine ⟨t₁, m₁, fun a m => ?_⟩
+  cases cover a m with
+  | inl k => exact a₁ a k
+  | inr k => rw [ay a k]; exact a₂ a k
+
+/-- The test: `X ⊆ I⁺` or `Y ⊆ I⁺`. -/
+def test (F : List Dep) (X Y : List Nat) : Bool :=
+  subB X (closure F (common X Y)) || subB Y (closure F (common X Y))
+
+theorem or_tt {a b : Bool} (h : (a || b) = true) : a = true ∨ b = true := by
+  cases a <;> cases b <;> first | exact Or.inl rfl | exact Or.inr rfl | exact (Bool.false_ne_true h).elim
+
+/-- **The test guarantees a lossless join** for every relation satisfying `F`. -/
+theorem lossless_test (F : List Dep) (X Y R : List Nat) (h : test F X Y = true)
+    (cover : ∀ a, a ∈ R → a ∈ X ∨ a ∈ Y) (r : List Tuple) (sat : SatAll r F) : Lossless r X Y R unfolding test := by
+  cases or_tt h with
+  | inl hx =>
+    refine lossless_of_fd r X Y R cover (fun t₁ t₂ m₁ m₂ ag a ma => ?_)
+    exact (implied_iff F _ a).mp ((subB_iff _ _).mp hx a ma) r sat t₁ t₂ m₁ m₂ ag
+  | inr hy =>
+    refine lossless_of_fd' r X Y R cover (fun t₁ t₂ m₁ m₂ ag a ma => ?_)
+    exact (implied_iff F _ a).mp ((subB_iff _ _).mp hy a ma) r sat t₁ t₂ m₁ m₂ ag
+
+theorem all_or_not (C : List Nat) : (X : List Nat) → (∀ a, a ∈ X → a ∈ C) ∨ ∃ a, a ∈ X ∧ ¬ a ∈ C
+  | [] => Or.inl (fun a m => by cases m)
+  | x :: X => by
+    by_cases hx : x ∈ C
+    · cases all_or_not C X with
+      | inl k => exact Or.inl (fun a m => by
+          cases List.mem_cons.mp m with
+          | inl e => rw [e]; exact hx
+          | inr k2 => exact k a k2)
+      | inr k =>
+        obtain ⟨a, ma, na⟩ := k
+        exact Or.inr ⟨a, List.mem_cons_of_mem x ma, na⟩
+    · exact Or.inr ⟨x, List.mem_cons_self x X, hx⟩
+
+theorem zero_eq (c : Nat) : zero c = 0 unfolding zero := rfl
+
+/-- The spurious tuple: `0` on `X`, like `mark C` elsewhere. -/
+def spur (X C : List Nat) : Tuple := fun c => if c ∈ X then 0 else mark C c
+
+theorem spur_in (X C : List Nat) (c : Nat) (h : c ∈ X) : spur X C c = 0 unfolding spur := by
+  show (if c ∈ X then 0 else mark C c) = 0
+  rw [if_pos h]
+theorem spur_out (X C : List Nat) (c : Nat) (h : ¬ c ∈ X) : spur X C c = mark C c unfolding spur := by
+  show (if c ∈ X then 0 else mark C c) = mark C c
+  rw [if_neg h]
+
+/-- **The test is exact**: if it fails, some relation satisfying `F` has a lossy join. -/
+theorem lossy_of_test (F : List Dep) (X Y R : List Nat) (h : test F X Y = false)
+    (hX : ∀ a, a ∈ X → a ∈ R) (hY : ∀ a, a ∈ Y → a ∈ R) :
+    ∃ r, SatAll r F ∧ ¬ Lossless r X Y R unfolding test := by
+  have h' : (subB X (closure F (common X Y)) || subB Y (closure F (common X Y))) = false := h
+  generalize hC : closure F (common X Y) = C at h'
+  have cl : Closed F C := by rw [← hC]; exact closure_closed F _
+  have iC : ∀ c, c ∈ common X Y → c ∈ C := fun c m => by
+    rw [← hC]; exact (implied_iff F _ c).mpr (fun _ _ t u _ _ ag => ag c m)
+  have hx : subB X C = false := by
+    cases e : subB X C with
+    | false => rfl
+    | true => rw [e] at h'; exact (Bool.false_ne_true h'.symm).elim
+  have hy : subB Y C = false := by
+    cases e : subB Y C with
+    | false => rfl
+    | true => rw [e, hx] at h'; exact (Bool.false_ne_true h'.symm).elim
+  have wa : ∃ a, a ∈ X ∧ ¬ a ∈ C := by
+    cases all_or_not C X with
+    | inl k => rw [(subB_iff X C).mpr k] at hx; exact (Bool.false_ne_true hx.symm).elim
+    | inr k => exact k
+  have wb : ∃ b, b ∈ Y ∧ ¬ b ∈ C := by
+    cases all_or_not C Y with
+    | inl k => rw [(subB_iff Y C).mpr k] at hy; exact (Bool.false_ne_true hy.symm).elim
+    | inr k => exact k
+  obtain ⟨a, ma, na⟩ := wa
+  obtain ⟨b, mb, nb⟩ := wb
+  refine ⟨[zero, mark C], armstrong_sat F C cl, fun ll => ?_⟩
+  have inj : InJoin [zero, mark C] X Y (spur X C) := by
+    refine ⟨zero, mark C, List.mem_cons_self _ _, List.mem_cons_of_mem _ (List.mem_cons_self _ _),
+      fun c m => ?_, fun c m => ?_⟩
+    · rw [spur_in X C c m, zero_eq]
+    · by_cases cx : c ∈ X
+      · rw [spur_in X C c cx]
+        exact (mark_zero C c).mpr (iC c ((mem_common X Y c).mpr ⟨cx, m⟩))
+      · rw [spur_out X C c cx]
+  obtain ⟨t, mt, ag⟩ := ll _ inj
+  have bx : ¬ b ∈ X := fun k => nb (iC b ((mem_common X Y b).mpr ⟨k, mb⟩))
+  cases List.mem_cons.mp mt with
+  | inl et =>
+    have e := ag b (hY b mb)
+    rw [et, spur_out X C b bx, zero_eq] at e
+    exact nb ((mark_zero C b).mp e.symm)
+  | inr k =>
+    cases List.mem_cons.mp k with
+    | inl et =>
+      have e := ag a (hX a ma)
+      rw [et, spur_in X C a ma] at e
+      exact na ((mark_zero C a).mp e)
+    | inr k2 => cases k2
+
+end Decompose
+end Leecs

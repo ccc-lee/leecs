@@ -96,6 +96,7 @@ lee test         # run tests/
 | `Leecs.OS.Deadlock` | deadlock prevention | lock ordering: no wait-for cycle, no deadlocked set (dining philosophers) |
 | `Leecs.Security.NonInterference` | information flow | a security type system for IMP guarantees noninterference |
 | `Leecs.Compiler.SmallStep` | small-step semantics | IMP's small-step and big-step semantics agree; progress and determinism |
+| `Leecs.Database.Decompose` | lossless-join decomposition | the attribute-closure test is exact (lossless for all relations satisfying F, else a lossy instance) |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

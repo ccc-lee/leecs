@@ -59,7 +59,7 @@ lee test         # run tests/
 | `Leecs.Compiler.HoareTotal` | Hoare total correctness | while rule with a variant, sound; mult always terminates |
 | `Leecs.Algo.NumTheory` | number theory | fast modular power, extended Euclid with Bézout, modular inverse; RSA example |
 | `Leecs.Algo.StringMatch` | string matching | naive matcher proved; KMP checked against it exhaustively |
-| `Leecs.Algo.Dijkstra` | Dijkstra | every reported distance is a walk weight; checked against Bellman–Ford |
+| `Leecs.Algo.Dijkstra` | Dijkstra, certified | every reported distance is a walk weight; optimal whenever the one-pass `certify` check passes |
 | `Leecs.Algo.Fermat` | Fermat's little theorem, CRT for two primes, RSA correctness |
 | `Leecs.Logic.Normalize` | STLC normalization | Tait's logical relation over closures: typed closed terms evaluate |
 | `Leecs.Verify.LTL` | LTL | decidable on lasso words, checker proved correct |

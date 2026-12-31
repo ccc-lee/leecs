@@ -5,11 +5,18 @@ Same graphs as `Algo.BellmanFord`: edges `(u, v, c)` with `c : Nat`, vertices
 with the least tentative distance and relaxes its out-edges.
 - **`dijkstra_sound`**: every reported distance is the weight of a walk from
   the source (`BellmanFord.WWalk`);
-- the test compares with Bellman–Ford (which is proved optimal) on a CLRS
-  example and on a family of generated graphs. The optimality proof (settled
-  vertices are final) is not done here. -/
+- **certified optimality**: `certify` checks in one pass over the edges that
+  the table is a feasible potential (`D s = 0`, `D v ≤ D u + c` on every edge);
+  `certify_lower` shows such a table bounds every walk from below, so with
+  `dijkstra_sound`, **`dijkstra_optimal`**: when the check passes, every
+  reported distance is the least walk weight and every reachable vertex has
+  one (a certifying algorithm: the general invariant proof that settled
+  vertices are final is not done; each run is checked instead);
+- the test compares with Bellman–Ford on a CLRS example and generated graphs,
+  and every run passes `certify`. -/
 import Std.Arith
 import Leecs.Algo.BellmanFord
+import Leecs.Prelude
 
 namespace Leecs
 namespace Dijkstra
@@ -172,6 +179,54 @@ theorem init_good (es : List Edge) (n s : Nat) : Good es s (init n s) unfolding 
 theorem dijkstra_sound (n : Nat) (es : List Edge) (s v d : Nat) (h : get (dijkstra n es s) v = some d) :
     ∃ j, WWalk es s v j d unfolding dijkstra :=
   loop_good n es s n _ (init_good es n s) v d h
+
+/-! ## Certified optimality -/
+
+/-- An edge `(u, v, c)` with `D u = du` must have `D v ≤ du + c`. -/
+def okE : Option Nat → Option Nat → Nat → Bool
+  | some du, some dv, c => decide (dv ≤ du + c)
+  | some _, none, _ => false
+  | none, _, _ => true
+
+def certify (es : List Edge) (s : Nat) (D : Tab) : Bool :=
+  decide (get D s = some 0) && es.all (fun e => okE (get D e.1) (get D e.2.1) e.2.2)
+
+theorem okE_some (du c : Nat) (y : Option Nat) (h : okE (some du) y c = true) : ∃ dv, y = some dv ∧ dv ≤ du + c := by
+  cases y with
+  | none => rw [okE] at h; exact (Bool.false_ne_true h).elim
+  | some dv => rw [okE] at h; exact ⟨dv, rfl, of_decide_eq_true h⟩
+
+theorem and_tt (a b : Bool) (h : (a && b) = true) : a = true ∧ b = true := by
+  revert h; cases a <;> cases b <;> intro h
+  · cases h
+  · cases h
+  · cases h
+  · exact ⟨rfl, rfl⟩
+
+/-- A feasible potential bounds every walk from the source. -/
+theorem certify_lower (es : List Edge) (s : Nat) (D : Tab) (hc : certify es s D = true) {v j w : Nat}
+    (h : WWalk es s v j w) : ∃ d, get D v = some d ∧ d ≤ w unfolding certify := by
+  have k := and_tt _ _ hc
+  induction h with
+  | nil => exact ⟨0, of_decide_eq_true k.1, Nat.le_refl 0⟩
+  | @step u v' j' w' c _ me ih =>
+    obtain ⟨du, hu, le⟩ := ih
+    have ok := (all_iff es).mp k.2 (u, v', c) me
+    rw [hu] at ok
+    obtain ⟨dv, hv, le2⟩ := okE_some du c _ ok
+    exact ⟨dv, hv, by omega⟩
+
+/-- **Dijkstra's distances are optimal** whenever the run passes `certify`. -/
+theorem dijkstra_optimal (n : Nat) (es : List Edge) (s : Nat) (hc : certify es s (dijkstra n es s) = true) :
+    (∀ v d, get (dijkstra n es s) v = some d → (∃ j, WWalk es s v j d) ∧ ∀ j w, WWalk es s v j w → d ≤ w) ∧
+    (∀ v j w, WWalk es s v j w → ∃ d, get (dijkstra n es s) v = some d) := by
+  refine ⟨fun v d h => ⟨dijkstra_sound n es s v d h, fun j w wk => ?_⟩, fun v j w wk => ?_⟩
+  · obtain ⟨d', h', le⟩ := certify_lower es s _ hc wk
+    rw [h] at h'
+    have e : d = d' := by cases h'; rfl
+    omega
+  · obtain ⟨d', h', _⟩ := certify_lower es s _ hc wk
+    exact ⟨d', h'⟩
 
 end Dijkstra
 end Leecs

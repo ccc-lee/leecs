@@ -59,7 +59,7 @@ lee test         # 執行 tests/
 | `Leecs.Compiler.HoareTotal` | Hoare 全正確性 | 帶變量的 while 規則，健全；mult 必終止 |
 | `Leecs.Algo.NumTheory` | 數論 | 快速模冪、擴展歐幾里得（Bézout）、模反元素；RSA 範例 |
 | `Leecs.Algo.StringMatch` | 字串比對 | 樸素法證明；KMP 窮舉對照 |
-| `Leecs.Algo.Dijkstra` | Dijkstra | 回報距離皆有路徑達成；與 Bellman–Ford 對照 |
+| `Leecs.Algo.Dijkstra` | Dijkstra（認證） | 回報距離皆有路徑達成；通過一次掃描的 `certify` 檢查即為最短 |
 | `Leecs.Algo.Fermat` | 費馬小定理、中國剩餘、RSA 正確性 |
 | `Leecs.Logic.Normalize` | STLC 正規化 | Tait 邏輯關係（閉包）：封閉型別項必求得值 |
 | `Leecs.Verify.LTL` | LTL | lasso 字上可判定，判定程序證明正確 |

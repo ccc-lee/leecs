@@ -27,6 +27,8 @@ def lines : List String :=
   [s!"CLRS from s: {(List.range 5).map (fun v => showO (get (dijkstra 5 clrs 0) v))}",
    s!"Bellman–Ford: {(List.range 5).map (fun v => showO (bf 5 clrs 0 4 v))}",
    s!"agrees with Bellman–Ford on 40 generated graphs: {(List.range 40).all agrees}",
+   s!"every run certified optimal: {certify clrs 0 (dijkstra 5 clrs 0) && (List.range 40).all (fun g => certify (gen g) 0 (dijkstra 7 (gen g) 0))}",
+   s!"a wrong table fails the check: {certify clrs 0 ((dijkstra 5 clrs 0).map (fun o => o.map (· + 1)))}",
    s!"finite distances among those graphs: {((List.range 40).map (fun g => ((List.range 7).filter (fun v => (get (dijkstra 7 (gen g) 0) v).isSome)).length)).foldl (· + ·) 0} of 280"]
 
 def main : IO Unit := do
@@ -35,4 +37,6 @@ def main : IO Unit := do
 -- expect: CLRS from s: [0, 8, 9, 5, 7]
 -- expect: Bellman–Ford: [0, 8, 9, 5, 7]
 -- expect: agrees with Bellman–Ford on 40 generated graphs: true
+-- expect: every run certified optimal: true
+-- expect: a wrong table fails the check: false
 -- expect: finite distances among those graphs: 157 of 280

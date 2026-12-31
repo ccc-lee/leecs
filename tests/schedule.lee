@@ -1,0 +1,24 @@
+-- Shortest job first vs every order of the jobs.
+import Leecs.OS.Schedule
+
+open Leecs Leecs.Schedule Leecs.Sorting
+
+def perms : List Nat → List (List Nat)
+  | [] => [[]]
+  | x :: l => (perms l).flatMap (fun p => (List.range (p.length + 1)).map (fun i => p.take i ++ x :: p.drop i))
+
+def J : List Nat := [8, 3, 6, 1, 4]
+
+def lines : List String :=
+  [s!"jobs {J}: total completion time {finish 0 J}",
+   s!"shortest first {isort J}: {finish 0 (isort J)} (average {finish 0 (isort J) / J.length})",
+   s!"longest first: {finish 0 (isort J).reverse}",
+   s!"best over all {(perms J).length} orders: {(perms J).foldl (fun m p => Nat.min m (finish 0 p)) 1000}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: jobs [8, 3, 6, 1, 4]: total completion time 76
+-- expect: shortest first [1, 3, 4, 6, 8]: 49 (average 9)
+-- expect: longest first: 83
+-- expect: best over all 120 orders: 49

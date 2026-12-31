@@ -1,0 +1,138 @@
+/-! # Scheduling: shortest job first
+
+Jobs with running times run one after another on one processor. The total
+completion time of an order is `finish 0 l` (each job's completion time is
+the sum of the running times up to it); `cost` computes it directly.
+- `finish_cost`: the simulation agrees with `cost`;
+- `ins_comm`, `isort_perm_eq`: insertion sort gives the same list for any
+  ordering of the same jobs;
+- `ins_cost`, `isort_cost`: inserting a job before the first longer one does
+  not increase the total;
+- **`sjf_optimal`**: running the jobs shortest first minimizes the total
+  (equivalently the average) completion time over all orders. -/
+import Std.Arith
+import Std.Ring
+import Std.ListLemmas
+import Std.Perm
+import Leecs.Algo.Sorting
+
+namespace Leecs
+namespace Schedule
+
+open List Leecs.Sorting
+
+/-- Run the jobs from time `t`; the sum of their completion times. -/
+def finish (t : Nat) : List Nat → Nat
+  | [] => 0
+  | x :: l => (t + x) + finish (t + x) l
+
+/-- Total completion time: the first job is waited for by everyone. -/
+def cost : List Nat → Nat
+  | [] => 0
+  | x :: l => (l.length + 1) * x + cost l
+
+theorem cost_nil : cost [] = 0 := by rw [cost]
+theorem cost_cons (x : Nat) (l : List Nat) : cost (x :: l) = (l.length + 1) * x + cost l := by rw [cost]
+
+theorem finish_gen : (l : List Nat) → (t : Nat) → finish t l = l.length * t + cost l
+  | [], t => by rw [finish, cost_nil, List.length_nil]; omega
+  | x :: l, t => by
+    rw [finish, finish_gen l (t + x), cost_cons, List.length_cons]
+    have e1 : l.length * (t + x) = l.length * t + l.length * x := Nat.mul_add _ _ _
+    have e2 : (l.length + 1) * t = l.length * t + t := by ring
+    have e3 : (l.length + 1) * x = l.length * x + x := by ring
+    rw [e1, e2, e3]
+    omega
+
+theorem finish_cost (l : List Nat) : finish 0 l = cost l := by
+  rw [finish_gen l 0]
+  have : l.length * 0 = 0 := Nat.mul_zero _
+  omega
+
+/-! ## Insertion commutes -/
+
+theorem ins_comm (x y : Nat) : (s : List Nat) → ins x (ins y s) = ins y (ins x s)
+  | [] => by
+    rw [ins_nil, ins_nil, ins_cons, ins_cons]
+    by_cases a : x ≤ y
+    · by_cases b : y ≤ x
+      · have e : x = y := by omega
+        rw [e]
+      · rw [if_pos a, if_neg b, ins_nil]
+    · have b : y ≤ x := by omega
+      rw [if_neg a, if_pos b, ins_nil]
+  | z :: s => by
+    by_cases yz : y ≤ z
+    · rw [ins_cons y z s, if_pos yz]
+      by_cases xz : x ≤ z
+      · rw [ins_cons x z s, if_pos xz, ins_cons x y, ins_cons y x]
+        by_cases a : x ≤ y
+        · by_cases b : y ≤ x
+          · have e : x = y := by omega
+            rw [e]
+          · rw [if_pos a, if_neg b, ins_cons y z s, if_pos yz]
+        · have b : y ≤ x := by omega
+          rw [if_neg a, if_pos b, ins_cons x z s, if_pos xz]
+      · have a : ¬ x ≤ y := by omega
+        rw [ins_cons x y, if_neg a, ins_cons x z s, if_neg xz, ins_cons y z, if_pos yz]
+    · rw [ins_cons y z s, if_neg yz]
+      by_cases xz : x ≤ z
+      · have b : ¬ y ≤ x := by omega
+        rw [ins_cons x z, if_pos xz, ins_cons x z s, if_pos xz, ins_cons y x, if_neg b, ins_cons y z s, if_neg yz]
+      · rw [ins_cons x z, if_neg xz, ins_cons x z s, if_neg xz, ins_cons y z, if_neg yz, ins_comm x y s]
+
+theorem isort_cons' (x : Nat) (l : List Nat) : isort (x :: l) = ins x (isort l) := by rw [isort]
+
+/-- Insertion sort depends only on the multiset of jobs. -/
+theorem isort_perm_eq {l m : List Nat} (h : Perm l m) : isort l = isort m := by
+  induction h with
+  | nil => rfl
+  | cons x _ ih => rw [isort_cons', isort_cons', ih]
+  | swap x y l => rw [isort_cons', isort_cons', isort_cons', isort_cons', ins_comm]
+  | trans _ _ ih1 ih2 => rw [ih1, ih2]
+
+/-! ## Shortest first is optimal -/
+
+theorem ins_length (x : Nat) : (s : List Nat) → (ins x s).length = s.length + 1
+  | [] => by rw [ins_nil, List.length_cons, List.length_nil]
+  | y :: s => by
+    rw [ins_cons]
+    by_cases a : x ≤ y
+    · rw [if_pos a, List.length_cons]
+    · rw [if_neg a, List.length_cons, List.length_cons, ins_length x s]
+
+theorem ins_cost (x : Nat) : (s : List Nat) → cost (ins x s) ≤ cost (x :: s)
+  | [] => by rw [ins_nil]; omega
+  | y :: s => by
+    rw [ins_cons]
+    by_cases a : x ≤ y
+    · rw [if_pos a]; omega
+    · rw [if_neg a, cost_cons, ins_length, cost_cons, cost_cons, List.length_cons]
+      have ih := ins_cost x s
+      rw [cost_cons] at ih
+      have e1 : (s.length + 1 + 1) * y = s.length * y + 2 * y := by ring
+      have e2 : (s.length + 1) * x = s.length * x + x := by ring
+      have e3 : (s.length + 1 + 1) * x = s.length * x + 2 * x := by ring
+      have e4 : (s.length + 1) * y = s.length * y + y := by ring
+      rw [e1, e3, e4]
+      rw [e2] at ih
+      omega
+
+theorem isort_cost : (l : List Nat) → cost (isort l) ≤ cost l
+  | [] => by rw [isort]; omega
+  | x :: l => by
+    rw [isort_cons']
+    have k1 := ins_cost x (isort l)
+    have k2 := isort_cost l
+    have hl : (isort l).length = l.length := (isort_perm l).length_eq
+    rw [cost_cons, hl] at k1
+    rw [cost_cons]
+    omega
+
+/-- **Shortest job first is optimal**: for every order `l` of the jobs `J`. -/
+theorem sjf_optimal (J l : List Nat) (h : Perm l J) : finish 0 (isort J) ≤ finish 0 l := by
+  rw [finish_cost, finish_cost, ← isort_perm_eq h]
+  exact isort_cost l
+
+end Schedule
+end Leecs

@@ -1,0 +1,41 @@
+-- Dining philosophers: wait-for cycles with and without lock ordering.
+import Leecs.OS.Deadlock
+
+open Leecs Leecs.Deadlock
+
+/-- Everyone has picked up the left fork `i` and waits for the right fork `i+1 mod 5`. -/
+def heldA (p : Nat) : List Nat := [p]
+def waitsA (p : Nat) : Option Nat := some ((p + 1) % 5)
+
+/-- Forks taken smaller first: philosopher 4 wants fork 0 first, which philosopher 0 holds,
+    so he holds nothing; philosopher 3 can take fork 4. -/
+def heldB (p : Nat) : List Nat := if p == 4 then [] else [p]
+def waitsB (p : Nat) : Option Nat := if p == 4 then some 0 else some (p + 1)
+
+def holder (held : Nat → List Nat) (r : Nat) : Option Nat := (List.range 5).find? (fun q => (held q).contains r)
+
+def next (held : Nat → List Nat) (waits : Nat → Option Nat) (p : Nat) : Option Nat :=
+  match waits p with
+  | some r => holder held r
+  | none => none
+
+def follow (held : Nat → List Nat) (waits : Nat → Option Nat) : Nat → Nat → List Nat
+  | 0, _ => []
+  | k + 1, p => match next held waits p with
+    | some q => q :: follow held waits k q
+    | none => []
+
+def orderedB (held : Nat → List Nat) (waits : Nat → Option Nat) : Bool :=
+  (List.range 5).all (fun p => match waits p with
+    | some r => (held p).all (fun h => h < r)
+    | none => true)
+
+def lines : List String :=
+  [s!"left fork first: ordered {orderedB heldA waitsA}; wait-for from 0: {follow heldA waitsA 6 0} (a cycle)",
+   s!"smaller fork first: ordered {orderedB heldB waitsB}; wait-for from 0: {follow heldB waitsB 6 0} (3 waits for a free fork)"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: left fork first: ordered false; wait-for from 0: [1, 2, 3, 4, 0, 1] (a cycle)
+-- expect: smaller fork first: ordered true; wait-for from 0: [1, 2, 3] (3 waits for a free fork)

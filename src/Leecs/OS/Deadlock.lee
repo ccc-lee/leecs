@@ -1,0 +1,100 @@
+/-! # Deadlock prevention by lock ordering
+
+Process `p` holds the locks `held p` and may be waiting for the lock
+`waits p`. `p` waits for `q` when `q` holds the lock `p` is waiting for.
+A set of processes is deadlocked when each of them waits for a lock held by
+a member of the set (no one can proceed). The discipline: a process only
+requests a lock larger than every lock it holds (`Ordered`).
+- **`no_cycle`**: under the discipline the wait-for relation has no cycle
+  (along a chain the requested locks increase);
+- **`no_deadlock`**: no nonempty set of processes is deadlocked (the member
+  requesting the largest lock waits for someone requesting a larger one);
+- the test shows the dining philosophers: all taking the left fork first
+  deadlock; numbering the forks and taking the smaller first does not. -/
+import Std.Arith
+import Std.List
+
+namespace Leecs
+namespace Deadlock
+
+variable (held : Nat → List Nat) (waits : Nat → Option Nat)
+
+/-- `p` waits for a lock that `q` holds. -/
+abbrev WaitFor (p q : Nat) : Prop := ∃ r, waits p = some r ∧ r ∈ held q
+
+/-- Every request is larger than every lock held. -/
+abbrev Ordered : Prop := ∀ p r, waits p = some r → ∀ h, h ∈ held p → h < r
+
+/-- A chain of one or more wait-for steps. -/
+inductive Chain (held : Nat → List Nat) (waits : Nat → Option Nat) : Nat → Nat → Prop where
+  | one {p q : Nat} : WaitFor held waits p q → Chain held waits p q
+  | more {p q u : Nat} : WaitFor held waits p q → Chain held waits q u → Chain held waits p u
+
+theorem chain_waits {p u : Nat} (c : Chain held waits p u) : ∃ b, waits p = some b := by
+  cases c with
+  | one w => obtain ⟨r, e, _⟩ := w; exact ⟨r, e⟩
+  | more w _ => obtain ⟨r, e, _⟩ := w; exact ⟨r, e⟩
+
+theorem chain_up (o : Ordered held waits) {p u : Nat} (c : Chain held waits p u) :
+    ∀ a, waits p = some a → ∃ h, h ∈ held u ∧ a ≤ h := by
+  induction c with
+  | one w =>
+    intro a ha
+    obtain ⟨r, e, m⟩ := w
+    rw [ha] at e
+    cases e
+    exact ⟨a, m, Nat.le_refl a⟩
+  | more w c2 ih =>
+    intro a ha
+    obtain ⟨r, e, m⟩ := w
+    rw [ha] at e
+    cases e
+    obtain ⟨b, hb⟩ := chain_waits held waits c2
+    have lt := o _ b hb a m
+    obtain ⟨h, mh, le⟩ := ih b hb
+    exact ⟨h, mh, by omega⟩
+
+/-- **No wait-for cycle** under the lock ordering. -/
+theorem no_cycle (o : Ordered held waits) (p : Nat) : ¬ Chain held waits p p := by
+  intro c
+  obtain ⟨a, ha⟩ := chain_waits held waits c
+  obtain ⟨h, mh, le⟩ := chain_up held waits o c a ha
+  have := o p a ha h mh
+  omega
+
+def getO : Option Nat → Nat
+  | some r => r
+  | none => 0
+
+theorem exists_max (f : Nat → Nat) : (D : List Nat) → D ≠ [] → ∃ p, p ∈ D ∧ ∀ q, q ∈ D → f q ≤ f p
+  | [], h => (h rfl).elim
+  | [x], _ => ⟨x, List.mem_cons_self x [], fun q m => by
+      cases List.mem_cons.mp m with
+      | inl e => rw [e]; exact Nat.le_refl _
+      | inr k => cases k⟩
+  | x :: y :: D, _ => by
+    obtain ⟨p, mp, hp⟩ := exists_max f (y :: D) (fun e => by cases e)
+    by_cases c : f x ≤ f p
+    · refine ⟨p, List.mem_cons_of_mem x mp, fun q m => ?_⟩
+      cases List.mem_cons.mp m with
+      | inl e => rw [e]; exact c
+      | inr k => exact hp q k
+    · refine ⟨x, List.mem_cons_self x _, fun q m => ?_⟩
+      cases List.mem_cons.mp m with
+      | inl e => rw [e]; exact Nat.le_refl _
+      | inr k => have := hp q k; omega
+
+/-- **No deadlocked set** under the lock ordering. -/
+theorem no_deadlock (o : Ordered held waits) (D : List Nat) (ne : D ≠ []) :
+    ¬ ∀ p, p ∈ D → ∃ q, q ∈ D ∧ WaitFor held waits p q := by
+  intro dl
+  obtain ⟨p, mp, hp⟩ := exists_max (fun p => getO (waits p)) D ne
+  obtain ⟨q, mq, r, er, hr⟩ := dl p mp
+  obtain ⟨q2, _, r2, er2, _⟩ := dl q mq
+  have lt := o q r2 er2 r hr
+  have le := hp q mq
+  rw [er2, getO, er, getO] at le
+  omega
+
+end Deadlock
+end Leecs

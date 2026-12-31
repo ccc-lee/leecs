@@ -1,0 +1,140 @@
+/-! # Mandatory access control: Bell–LaPadula and Biba
+
+Subjects and objects carry labels ordered by `le` with a least upper bound
+`join`. Besides its label, every object and subject records the label of the
+information it currently holds: reading joins the object's into the
+subject's, writing joins the subject's into the object's.
+- `Rules`: a subject reads only objects labelled `≤` its own (no read up) and
+  writes only objects labelled `≥` its own (the ⋆-property: no write down);
+- **`flow_up`**: under these rules, after any sequence of permitted operations,
+  everything holds only information labelled at or below its own label.
+With `≤` and `max` on secrecy levels this is **Bell–LaPadula** (1973):
+secrets never reach a lower object (`blp_secure`). With the reverse order and
+`min` on integrity levels it is **Biba** (1977): low-integrity data never
+reaches a higher-integrity object (`biba_secure`). The test shows a leak
+when the ⋆-property is dropped. -/
+import Std.Arith
+
+namespace Leecs
+namespace BLP
+
+structure Order (L : Type) where
+  le : L → L → Prop
+  join : L → L → L
+  trans : ∀ a b c, le a b → le b c → le a c
+  join_le : ∀ a b c, le a c → le b c → le (join a b) c
+
+variable {L : Type}
+
+inductive Op where
+  | read (s o : Nat)
+  | write (s o : Nat)
+
+open Op
+
+/-- Labels, and the label of the information held. -/
+structure St (L : Type) where
+  sl : Nat → L
+  ol : Nat → L
+  sinfo : Nat → L
+  oinfo : Nat → L
+
+def upd (f : Nat → L) (k : Nat) (v : L) (i : Nat) : L := if i = k then v else f i
+
+def apply (O : Order L) (S : St L) : Op → St L
+  | read s o => ⟨S.sl, S.ol, upd S.sinfo s (O.join (S.sinfo s) (S.oinfo o)), S.oinfo⟩
+  | write s o => ⟨S.sl, S.ol, S.sinfo, upd S.oinfo o (O.join (S.oinfo o) (S.sinfo s))⟩
+
+/-- No read up, no write down. -/
+def Allowed (O : Order L) (S : St L) : Op → Prop
+  | read s o => O.le (S.ol o) (S.sl s)
+  | write s o => O.le (S.sl s) (S.ol o)
+
+/-- Nothing holds information above its label. -/
+def Secure (O : Order L) (S : St L) : Prop :=
+  (∀ s, O.le (S.sinfo s) (S.sl s)) ∧ (∀ o, O.le (S.oinfo o) (S.ol o))
+
+theorem upd_eq (f : Nat → L) (k : Nat) (v : L) : upd f k v k = v unfolding upd := by
+  show (if k = k then v else f k) = v
+  rw [if_pos rfl]
+theorem upd_ne (f : Nat → L) (k : Nat) (v : L) (i : Nat) (h : ¬ i = k) : upd f k v i = f i unfolding upd := by
+  show (if i = k then v else f i) = f i
+  rw [if_neg h]
+
+theorem step_secure (O : Order L) (S : St L) (sec : Secure O S) (op : Op) (al : Allowed O S op) :
+    Secure O (apply O S op) unfolding Secure apply Allowed := by
+  cases op with
+  | read s o =>
+    have al' : O.le (S.ol o) (S.sl s) := al
+    refine ⟨fun t => ?_, fun p => sec.2 p⟩
+    show O.le (upd S.sinfo s (O.join (S.sinfo s) (S.oinfo o)) t) (S.sl t)
+    by_cases e : t = s
+    · rw [e, upd_eq]
+      exact O.join_le _ _ _ (sec.1 s) (O.trans _ _ _ (sec.2 o) al')
+    · rw [upd_ne _ _ _ _ e]; exact sec.1 t
+  | write s o =>
+    have al' : O.le (S.sl s) (S.ol o) := al
+    refine ⟨fun t => sec.1 t, fun p => ?_⟩
+    show O.le (upd S.oinfo o (O.join (S.oinfo o) (S.sinfo s)) p) (S.ol p)
+    by_cases e : p = o
+    · rw [e, upd_eq]
+      exact O.join_le _ _ _ (sec.2 o) (O.trans _ _ _ (sec.1 s) al')
+    · rw [upd_ne _ _ _ _ e]; exact sec.2 p
+
+def run (O : Order L) (S : St L) : List Op → St L
+  | [] => S
+  | op :: ops => run O (apply O S op) ops
+
+/-- Every operation is permitted in the state where it happens. -/
+def AllAllowed (O : Order L) : St L → List Op → Prop
+  | _, [] => True
+  | S, op :: ops => Allowed O S op ∧ AllAllowed O (apply O S op) ops
+
+theorem allowed_cons (O : Order L) (S : St L) (op : Op) (ops : List Op) :
+    AllAllowed O S (op :: ops) ↔ Allowed O S op ∧ AllAllowed O (apply O S op) ops unfolding AllAllowed := Iff.rfl
+
+/-- **Information flows only upward.** -/
+theorem flow_up (O : Order L) : (ops : List Op) → (S : St L) → Secure O S → AllAllowed O S ops → Secure O (run O S ops)
+  | [], S, sec, _ => by rw [run]; exact sec
+  | op :: ops, S, sec, al => by
+    rw [run]
+    have al' := (allowed_cons O S op ops).mp al
+    exact flow_up O ops _ (step_secure O S sec op al'.1) al'.2
+
+/-! ## The two models -/
+
+def mx (a b : Nat) : Nat := if a ≤ b then b else a
+def mn (a b : Nat) : Nat := if a ≤ b then a else b
+
+theorem mx_le (a b c : Nat) (h₁ : a ≤ c) (h₂ : b ≤ c) : mx a b ≤ c unfolding mx := by
+  show (if a ≤ b then b else a) ≤ c
+  by_cases h : a ≤ b
+  · rw [if_pos h]; exact h₂
+  · rw [if_neg h]; exact h₁
+
+theorem le_mn (a b c : Nat) (h₁ : c ≤ a) (h₂ : c ≤ b) : c ≤ mn a b unfolding mn := by
+  show c ≤ (if a ≤ b then a else b)
+  by_cases h : a ≤ b
+  · rw [if_pos h]; exact h₁
+  · rw [if_neg h]; exact h₂
+
+/-- Secrecy levels: `≤` and `max`. -/
+def secrecy : Order Nat :=
+  ⟨fun a b => a ≤ b, mx, fun a b c h₁ h₂ => by omega, mx_le⟩
+
+/-- Integrity levels: the reverse order, `min`. -/
+def integrity : Order Nat :=
+  ⟨fun a b => b ≤ a, mn, fun a b c h₁ h₂ => by omega, le_mn⟩
+
+/-- **Bell–LaPadula**: no object ever holds information more secret than its level. -/
+theorem blp_secure (ops : List Op) (S : St Nat) (sec : Secure secrecy S) (al : AllAllowed secrecy S ops) (o : Nat) :
+    (run secrecy S ops).oinfo o ≤ (run secrecy S ops).ol o unfolding secrecy Secure :=
+  (flow_up secrecy ops S sec al).2 o
+
+/-- **Biba**: no object ever holds information of lower integrity than its own. -/
+theorem biba_secure (ops : List Op) (S : St Nat) (sec : Secure integrity S) (al : AllAllowed integrity S ops) (o : Nat) :
+    (run integrity S ops).ol o ≤ (run integrity S ops).oinfo o unfolding integrity Secure :=
+  (flow_up integrity ops S sec al).2 o
+
+end BLP
+end Leecs

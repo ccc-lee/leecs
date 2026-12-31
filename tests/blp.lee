@@ -1,0 +1,41 @@
+-- Bell–LaPadula: the ⋆-property stops a general from leaking a plan into a public memo.
+import Leecs.Security.BLP
+
+open Leecs Leecs.BLP Leecs.BLP.Op
+
+-- subjects: 0 general (secret 2), 1 clerk (public 0); objects: 0 war plan (2), 1 memo (0)
+def lvS (s : Nat) : Nat := if s = 0 then 2 else 0
+def lvO (o : Nat) : Nat := if o = 0 then 2 else 0
+def S0 : St Nat := ⟨lvS, lvO, fun _ => 0, lvO⟩
+
+def readUpOK (S : St Nat) : Op → Bool
+  | read s o => decide (S.ol o ≤ S.sl s)
+  | write _ _ => true
+def starOK (S : St Nat) : Op → Bool
+  | read _ _ => true
+  | write s o => decide (S.sl s ≤ S.ol o)
+
+/-- Check each operation with the given rule before applying it. -/
+def check (rule : St Nat → Op → Bool) : St Nat → List Op → Option (St Nat)
+  | S, [] => some S
+  | S, op :: ops => if rule S op then check rule (apply secrecy S op) ops else none
+
+def leak : List Op := [read 0 0, write 0 1, read 1 1]
+
+def report : Option (St Nat) → String
+  | some S => s!"allowed; memo now holds level {S.oinfo 1} information, clerk knows level {S.sinfo 1}"
+  | none => "refused"
+
+def lines : List String :=
+  [s!"general reads the plan, writes the memo, clerk reads the memo:",
+   s!"  with only no-read-up: {report (check readUpOK S0 leak)}",
+   s!"  with the ⋆-property too: {report (check (fun S op => readUpOK S op && starOK S op) S0 leak)}",
+   s!"clerk reading the plan directly: {report (check readUpOK S0 [read 1 0])}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: general reads the plan, writes the memo, clerk reads the memo:
+-- expect:   with only no-read-up: allowed; memo now holds level 2 information, clerk knows level 2
+-- expect:   with the ⋆-property too: refused
+-- expect: clerk reading the plan directly: refused

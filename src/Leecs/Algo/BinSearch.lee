@@ -1,0 +1,101 @@
+/-! # Binary search
+
+An array is a function `a : Nat → Nat` read on `0 … n-1`, sorted when
+`i ≤ j < n → a i ≤ a j`. `lb a x f lo hi` halves the window `[lo, hi)`
+for at most `f` rounds and returns the first position whose entry is at
+least `x` (C++'s `lower_bound`).
+- **`lb_spec`**: when `hi - lo < 2^f` (so `f = ⌈log₂ (n+1)⌉` rounds suffice for
+  the whole array), every entry before the answer is below `x` and every entry
+  from it on is at least `x`;
+- **`search_iff`**: `x` occurs in a sorted array exactly when the entry at
+  the answer is `x`. -/
+import Std.Arith
+
+namespace Leecs
+namespace BinSearch
+
+def lb (a : Nat → Nat) (x : Nat) : Nat → Nat → Nat → Nat
+  | 0, lo, _ => lo
+  | f + 1, lo, hi =>
+    if lo < hi then
+      (if a ((lo + hi) / 2) < x then lb a x f ((lo + hi) / 2 + 1) hi else lb a x f lo ((lo + hi) / 2))
+    else lo
+
+theorem lb_zero (a : Nat → Nat) (x lo hi : Nat) : lb a x 0 lo hi = lo := by rw [lb]
+theorem lb_succ (a : Nat → Nat) (x f lo hi : Nat) : lb a x (f + 1) lo hi =
+    if lo < hi then
+      (if a ((lo + hi) / 2) < x then lb a x f ((lo + hi) / 2 + 1) hi else lb a x f lo ((lo + hi) / 2))
+    else lo := by rw [lb]
+
+theorem pow0 : 2 ^ 0 = 1 := rfl
+
+abbrev Sorted (a : Nat → Nat) (n : Nat) : Prop := ∀ i j, i ≤ j → j < n → a i ≤ a j
+
+/-- What the answer `r` satisfies, for the window `[lo, hi)`. -/
+abbrev Good (a : Nat → Nat) (x n r : Nat) : Prop := (∀ i, i < r → a i < x) ∧ (∀ i, r ≤ i → i < n → x ≤ a i)
+
+theorem lb_inv (a : Nat → Nat) (x n : Nat) (s : Sorted a n) :
+    (f lo hi : Nat) → hi ≤ n → lo ≤ hi → hi - lo < 2 ^ f →
+    (∀ i, i < lo → a i < x) → (∀ i, hi ≤ i → i < n → x ≤ a i) → Good a x n (lb a x f lo hi)
+  | 0, lo, hi, hn, hl, hp, h1, h2 => by
+    rw [lb_zero]
+    have e : hi = lo := by rw [pow0] at hp; omega
+    rw [e] at h2
+    exact ⟨h1, h2⟩
+  | f + 1, lo, hi, hn, hl, hp, h1, h2 => by
+    rw [lb_succ]
+    have pw : 2 ^ (f + 1) = 2 ^ f * 2 := Nat.pow_succ_eq 2 f
+    rw [pw] at hp
+    by_cases c : lo < hi
+    · rw [if_pos c]
+      have m1 : lo ≤ (lo + hi) / 2 := by omega
+      have m2 : (lo + hi) / 2 < hi := by omega
+      by_cases d : a ((lo + hi) / 2) < x
+      · rw [if_pos d]
+        refine lb_inv a x n s f ((lo + hi) / 2 + 1) hi hn (by omega) (by omega) (fun i hi' => ?_) h2
+        by_cases e : i < lo
+        · exact h1 i e
+        · have := s i ((lo + hi) / 2) (by omega) (by omega)
+          omega
+      · rw [if_neg d]
+        refine lb_inv a x n s f lo ((lo + hi) / 2) (by omega) m1 (by omega) h1 (fun i hi' hn' => ?_)
+        have := s ((lo + hi) / 2) i hi' hn'
+        omega
+    · rw [if_neg c]
+      have e : hi = lo := by omega
+      rw [e] at h2
+      exact ⟨h1, h2⟩
+
+/-- **Binary search finds the boundary.** -/
+theorem lb_spec (a : Nat → Nat) (x n f : Nat) (s : Sorted a n) (hf : n < 2 ^ f) : Good a x n (lb a x f 0 n) :=
+  lb_inv a x n s f 0 n (Nat.le_refl n) (Nat.zero_le n) (by omega) (fun i h => by omega)
+    (fun i h h' => by omega)
+
+theorem lb_le (a : Nat → Nat) (x : Nat) : (f lo hi : Nat) → lo ≤ hi → lb a x f lo hi ≤ hi
+  | 0, lo, hi, h => by rw [lb_zero]; exact h
+  | f + 1, lo, hi, h => by
+    rw [lb_succ]
+    by_cases c : lo < hi
+    · rw [if_pos c]
+      by_cases d : a ((lo + hi) / 2) < x
+      · rw [if_pos d]; exact lb_le a x f _ hi (by omega)
+      · rw [if_neg d]; have := lb_le a x f lo ((lo + hi) / 2) (by omega); omega
+    · rw [if_neg c]; exact h
+
+/-- **Membership test.** -/
+theorem search_iff (a : Nat → Nat) (x n f : Nat) (s : Sorted a n) (hf : n < 2 ^ f) :
+    (∃ i, i < n ∧ a i = x) ↔ (lb a x f 0 n < n ∧ a (lb a x f 0 n) = x) := by
+  have g := lb_spec a x n f s hf
+  constructor
+  · intro ⟨i, hi, e⟩
+    have k : ¬ i < lb a x f 0 n := fun k => by have := g.1 i k; omega
+    have r : lb a x f 0 n < n := by omega
+    refine ⟨r, ?_⟩
+    have := g.2 (lb a x f 0 n) (Nat.le_refl _) r
+    have := s (lb a x f 0 n) i (by omega) hi
+    omega
+  · intro ⟨r, e⟩
+    exact ⟨lb a x f 0 n, r, e⟩
+
+end BinSearch
+end Leecs

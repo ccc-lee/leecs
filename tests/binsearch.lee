@@ -1,0 +1,23 @@
+-- Binary search over a sorted array of 1000 entries in 10 rounds.
+import Leecs.Algo.BinSearch
+
+open Leecs Leecs.BinSearch
+
+-- a i = 3 i + (i / 7): sorted, with gaps
+def arr (i : Nat) : Nat := 3 * i + i / 7
+
+def findIn (x : Nat) : String :=
+  let r := lb arr x 10 0 1000
+  if r < 1000 && arr r == x then s!"{x} at {r}" else s!"{x} absent (would go at {r})"
+
+def lines : List String :=
+  [s!"first entries {(List.range 10).map arr}, last {arr 999}",
+   s!"10 rounds suffice since 1000 < 2^10: {(List.map findIn [0, 25, 26, 1500, 3138, 3141, 5000])}",
+   s!"too few rounds (5) give a wrong boundary: {lb arr 1500 5 0 1000} vs {lb arr 1500 10 0 1000}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: first entries [0, 3, 6, 9, 12, 15, 18, 22, 25, 28], last 3139
+-- expect: 10 rounds suffice since 1000 < 2^10: [0 at 0, 25 at 8, 26 absent (would go at 9), 1500 absent (would go at 478), 3138 absent (would go at 999), 3141 absent (would go at 1000), 5000 absent (would go at 1000)]
+-- expect: too few rounds (5) give a wrong boundary: 470 vs 478

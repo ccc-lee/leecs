@@ -161,6 +161,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.128 | 數論：中國剩餘定理（存在、唯一、環同構） | ✅ |
 | v0.129 | 分散式：環上的領袖選舉（LeLann、Chang–Roberts） | ✅ |
 | v0.130 | 演算法：Huffman 編碼的最佳性 | ✅ |
+| v0.131 | 驗證：分離邏輯與框架規則 | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -971,6 +972,10 @@ Bloom 過濾器（m 個位元，每個雜湊函數設一位）：**`bloom_no_fal
 ## Huffman 編碼的最佳性（v0.130 已完成）
 
 `Algo.HuffmanOpt`：編碼樹的成本是 Σ wᵢ·dᵢ（權重乘深度）。證明在 (權重, 深度) 串列上進行，以 Kraft 等式 Σ 2^(D − dᵢ) = 2^D 代替滿二元樹：`two_deepest`（至少兩個項目時，至少兩個在最大深度：縮放到最大深度的 Kraft 和是偶數）；`swap_down`（把最輕的權重換到最深處不增加成本，交換論證）；`reduce`（兩個最輕的權重 a ≤ b 可放在最大深度 M，合併成 (a + b, M − 1) 保持 Kraft 等式，成本恰好少 a + b）；**`lower`**（歸納：Huffman 成本 H 不超過任何滿足 Kraft 等式的串列的成本）。對樹：`icost`（內部節點權重和）就是成本（`cost_ents`），每棵樹滿足 Kraft 等式（`kraft_ents`），`huff` 建出成本恰為 H 的樹（`build_spec`），所以 **`huffman_optimal`**：葉權重相同的樹沒有更便宜的（Huffman 1952）。測試：CLRS 範例成本 224，40 組隨機權重與窮舉最佳值相同。
+
+## 分離邏輯與框架規則（v0.131 已完成）
+
+`Verify.SepLogic`：有堆積的語言（變數、部分映射的堆積、賦值、載入 x := [a]、儲存 [a] := b、配置、釋放、循序、條件、while），存取未配置的格子會出錯（err）。**`frame_prop`**（框架性質，Yang–O'Hearn：從 h₀ 不出錯時，從較大的 h₀ ⊎ h₁ 的每次執行都是從 h₀ 的執行，h₁ 原封不動）；`safety_mono`（安全性單調）；三元組是避免錯誤的部分正確性，P ∗ Q 把堆積分成不相交的兩部分；**`frame_rule`**（{P} c {Q} 推出 {P ∗ R} c {Q ∗ R}，只要 c 不賦值 R 讀的變數；O'Hearn、Reynolds、Yang 2001）；儲存、釋放、配置的小公理（`store_rule`、`free_rule`、`alloc_rule`）、`seq_rule`、`conseq`，以及 `store_framed`。測試：原地反轉串列，在加上框架的堆積上框架不變；缺格子或重複釋放會出錯。
 
 ## 尚未做的主題（截至 v0.30）
 

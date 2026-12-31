@@ -1,0 +1,71 @@
+-- Separation logic: in-place list reversal run on a heap, the frame left untouched, and faults.
+import Leecs.Verify.SepLogic
+
+open Leecs Leecs.SepLogic
+
+def cont (k : St → Heap → Option Res) : Option Res → Option Res
+  | some (.ok s h) => k s h
+  | r => r
+
+def look (h : Heap) (a : Nat) (yes : Nat → Res) : Res :=
+  match h a with
+  | some v => yes v
+  | none => .err
+
+/-- A deterministic interpreter (allocation takes the least free cell from 1 up). -/
+def run : Nat → Com → St → Heap → Option Res
+  | 0, _, _, _ => none
+  | _ + 1, .skip, s, h => some (.ok s h)
+  | _ + 1, .assign x a, s, h => some (.ok (upd s x (aval s a)) h)
+  | _ + 1, .load x a, s, h => some (look h (aval s a) (fun v => .ok (upd s x v) h))
+  | _ + 1, .store a b, s, h => some (look h (aval s a) (fun _ => .ok s (hupd h (aval s a) (some (aval s b)))))
+  | _ + 1, .alloc x, s, h =>
+    let l := ((List.range 100).filter (fun k => k ≥ 1 && (h k).isNone)).headD 0
+    some (.ok (upd s x l) (hupd h l (some 0)))
+  | _ + 1, .free a, s, h => some (look h (aval s a) (fun _ => .ok s (hupd h (aval s a) none)))
+  | f + 1, .seq c d, s, h => cont (fun s' h' => run f d s' h') (run f c s h)
+  | f + 1, .ifte b c d, s, h => if bval s b then run f c s h else run f d s h
+  | f + 1, .while b c, s, h =>
+    if bval s b then cont (fun s' h' => run f (.while b c) s' h') (run f c s h) else some (.ok s h)
+
+def x : Nat := 0
+def y : Nat := 1
+def t : Nat := 2
+
+/-- `y := 0; while 0 < x do (t := [x+1]; [x+1] := y; y := x; x := t)` -/
+def rev : Com :=
+  .seq (.assign y (.num 0)) (.while (.lt (.num 0) (.var x))
+    (.seq (.load t (.add (.var x) (.num 1))) (.seq (.store (.add (.var x) (.num 1)) (.var y))
+      (.seq (.assign y (.var x)) (.assign x (.var t))))))
+
+/-- Cells `a ↦ value, a+1 ↦ next`. -/
+def mkHeap (cells : List (Nat × Nat)) : Heap := fun a => (cells.find? (fun p => p.1 == a)).map (·.2)
+
+def listH : List (Nat × Nat) := [(10, 1), (11, 20), (20, 2), (21, 30), (30, 3), (31, 0)]
+def frameH : List (Nat × Nat) := [(50, 77), (51, 88)]
+
+def readList (h : Heap) : Nat → Nat → List Nat
+  | 0, _ => []
+  | f + 1, a => if a = 0 then [] else ((h a).getD 0) :: readList h f ((h (a + 1)).getD 0)
+
+def st0 : St := fun v => if v = x then 10 else 0
+
+def showR (r : Option Res) (cells : List Nat) : String :=
+  match r with
+  | some (.ok s h) => s!"ok, list from y: {readList h 10 (s y)}, cells {cells}: {cells.map (fun a => h a)}"
+  | some .err => "fault"
+  | none => "out of fuel"
+
+def lines : List String :=
+  [s!"reverse on the list's own heap: {showR (run 100 rev st0 (mkHeap listH)) []}",
+   s!"reverse on list ⊎ frame: {showR (run 100 rev st0 (hun (mkHeap listH) (mkHeap frameH))) [50, 51]}",
+   s!"reverse with cell 21 missing: {showR (run 100 rev st0 (mkHeap (listH.filter (fun p => p.1 != 21)))) []}",
+   s!"free twice: {showR (run 10 (.seq (.alloc x) (.seq (.free (.var x)) (.free (.var x)))) st0 (mkHeap [])) []}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: reverse on the list's own heap: ok, list from y: [3, 2, 1], cells []: []
+-- expect: reverse on list ⊎ frame: ok, list from y: [3, 2, 1], cells [50, 51]: [(some 77), (some 88)]
+-- expect: reverse with cell 21 missing: fault
+-- expect: free twice: fault

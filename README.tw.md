@@ -150,6 +150,7 @@ lee test         # 執行 tests/
 | `Leecs.Algo.CRT` | 中國剩餘定理 | 以計數證存在、唯一性、環同構；RSA-CRT |
 | `Leecs.Distributed.LCR` | 環上領袖選舉 | Chang–Roberts：第 n 輪選出最大識別碼，唯一 |
 | `Leecs.Algo.HuffmanOpt` | Huffman 最佳性 | Kraft 奇偶、交換論證、合併步驟；huffman_optimal |
+| `Leecs.Verify.SepLogic` | 分離邏輯 | 框架性質、安全性單調、框架規則、小公理 |
 | `Leecs.Grammar.CFG` | 上下文無關文法、推導樹語意 | `S → aSb \| ε` 恰好產生 aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | 無限制文法、喬姆斯基層級、BFS 產生器 | 算出的改寫都是推導步；產生的字都在語言中 |
 | `Leecs.Grammar.Examples` | aⁿbᵐ、aⁿbⁿ、回文、括號、aⁿbⁿcⁿ、a^(2^k) | 短字上文法 = 辨識器（測試） |

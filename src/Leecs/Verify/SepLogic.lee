@@ -1,0 +1,365 @@
+/-! # Separation logic: the frame rule
+
+A heap language: variables (`St`), a heap of cells (`Heap`, a partial map),
+assignment, load `x := [a]`, store `[a] := b`, allocation, `free`, sequence,
+conditional and `while`. Running a command either ends in a state `ok s h` or
+faults (`err`) on touching a cell that is not allocated.
+- **`frame_prop`** (the frame property, Yang–O'Hearn): if `c` does not fault
+  from heap `h₀`, then every run from a bigger heap `h₀ ⊎ h₁` is a run from
+  `h₀` with `h₁` carried along untouched;
+- `safety_mono`: so a command that is safe on `h₀` is safe on `h₀ ⊎ h₁`;
+- triples `{P} c {Q}` are fault-avoiding partial correctness; `P ∗ Q` splits
+  the heap into disjoint parts;
+- **`frame_rule`**: `{P} c {Q}` gives `{P ∗ R} c {Q ∗ R}` when `c` assigns no
+  variable `R` reads (O'Hearn, Reynolds, Yang 2001);
+- the small axioms for store, free and allocation (`store_rule`, `free_rule`,
+  `alloc_rule`) mention only the cells they touch, plus `seq_rule` and
+  `conseq`; with the frame rule they extend to any larger heap. -/
+import Std.Arith
+
+namespace Leecs
+namespace SepLogic
+
+abbrev St := Nat → Nat
+abbrev Heap := Nat → Option Nat
+
+inductive AE where
+  | num (n : Nat)
+  | var (x : Nat)
+  | add (a b : AE)
+
+def aval (s : St) : AE → Nat
+  | .num n => n
+  | .var x => s x
+  | .add a b => aval s a + aval s b
+
+inductive BE where
+  | tt
+  | lt (a b : AE)
+  | neg (b : BE)
+
+def bval (s : St) : BE → Bool
+  | .tt => true
+  | .lt a b => decide (aval s a < aval s b)
+  | .neg b => !bval s b
+
+inductive Com where
+  | skip
+  | assign (x : Nat) (a : AE)
+  | load (x : Nat) (a : AE)
+  | store (a b : AE)
+  | alloc (x : Nat)
+  | free (a : AE)
+  | seq (c d : Com)
+  | ifte (b : BE) (c d : Com)
+  | while (b : BE) (c : Com)
+
+def upd (s : St) (x v : Nat) : St := fun y => if y = x then v else s y
+def hupd (h : Heap) (a : Nat) (v : Option Nat) : Heap := fun b => if b = a then v else h b
+
+inductive Res where
+  | ok (s : St) (h : Heap)
+  | err
+
+open Res
+
+inductive Exec : Com → St → Heap → Res → Prop where
+  | skip (s : St) (h : Heap) : Exec .skip s h (ok s h)
+  | assign (x : Nat) (a : AE) (s : St) (h : Heap) : Exec (.assign x a) s h (ok (upd s x (aval s a)) h)
+  | loadOk {x : Nat} {a : AE} {s : St} {h : Heap} {v : Nat} :
+      h (aval s a) = some v → Exec (.load x a) s h (ok (upd s x v) h)
+  | loadErr {x : Nat} {a : AE} {s : St} {h : Heap} : h (aval s a) = none → Exec (.load x a) s h err
+  | storeOk {a b : AE} {s : St} {h : Heap} {v : Nat} :
+      h (aval s a) = some v → Exec (.store a b) s h (ok s (hupd h (aval s a) (some (aval s b))))
+  | storeErr {a b : AE} {s : St} {h : Heap} : h (aval s a) = none → Exec (.store a b) s h err
+  | alloc {x : Nat} {s : St} {h : Heap} (l : Nat) : h l = none → Exec (.alloc x) s h (ok (upd s x l) (hupd h l (some 0)))
+  | freeOk {a : AE} {s : St} {h : Heap} {v : Nat} :
+      h (aval s a) = some v → Exec (.free a) s h (ok s (hupd h (aval s a) none))
+  | freeErr {a : AE} {s : St} {h : Heap} : h (aval s a) = none → Exec (.free a) s h err
+  | seqOk {c d : Com} {s s' : St} {h h' : Heap} {r : Res} :
+      Exec c s h (ok s' h') → Exec d s' h' r → Exec (.seq c d) s h r
+  | seqErr {c d : Com} {s : St} {h : Heap} : Exec c s h err → Exec (.seq c d) s h err
+  | ifT {b : BE} {c d : Com} {s : St} {h : Heap} {r : Res} : bval s b = true → Exec c s h r → Exec (.ifte b c d) s h r
+  | ifF {b : BE} {c d : Com} {s : St} {h : Heap} {r : Res} : bval s b = false → Exec d s h r → Exec (.ifte b c d) s h r
+  | whileF {b : BE} {c : Com} {s : St} {h : Heap} : bval s b = false → Exec (.while b c) s h (ok s h)
+  | whileT {b : BE} {c : Com} {s s' : St} {h h' : Heap} {r : Res} :
+      bval s b = true → Exec c s h (ok s' h') → Exec (.while b c) s' h' r → Exec (.while b c) s h r
+  | whileErr {b : BE} {c : Com} {s : St} {h : Heap} : bval s b = true → Exec c s h err → Exec (.while b c) s h err
+
+/-! ## Disjoint union of heaps -/
+
+def orO : Option Nat → Option Nat → Option Nat
+  | some v, _ => some v
+  | none, o => o
+
+def hun (h₀ h₁ : Heap) : Heap := fun a => orO (h₀ a) (h₁ a)
+
+abbrev Disj (h₀ h₁ : Heap) : Prop := ∀ a, h₀ a = none ∨ h₁ a = none
+
+theorem hun_at (h₀ h₁ : Heap) (a : Nat) : hun h₀ h₁ a = orO (h₀ a) (h₁ a) := by rw [hun]
+theorem orO_some (v : Nat) (o : Option Nat) : orO (some v) o = some v := by rw [orO]
+theorem orO_none (o : Option Nat) : orO none o = o := by rw [orO]
+theorem hupd_at (h : Heap) (a b : Nat) (v : Option Nat) : hupd h a v b = if b = a then v else h b := by rw [hupd]
+
+theorem hun_some {h₀ h₁ : Heap} {a v : Nat} (e : h₀ a = some v) : hun h₀ h₁ a = some v := by
+  rw [hun_at, e, orO_some]
+
+theorem none_of_hun {h₀ h₁ : Heap} {a : Nat} (e : hun h₀ h₁ a = none) : h₀ a = none ∧ h₁ a = none := by
+  rw [hun_at] at e
+  cases c : h₀ a with
+  | none => rw [c, orO_none] at e; exact ⟨rfl, e⟩
+  | some v => rw [c, orO_some] at e; cases e
+
+/-- Updating an allocated cell of `h₀` inside `h₀ ⊎ h₁`. -/
+theorem hupd_hun (h₀ h₁ : Heap) (a : Nat) (v : Option Nat) (h1a : h₁ a = none) :
+    hupd (hun h₀ h₁) a v = hun (hupd h₀ a v) h₁ := by
+  apply funext; intro b
+  rw [hupd_at, hun_at, hun_at, hupd_at]
+  by_cases e : b = a
+  · rw [if_pos e, if_pos e, e, h1a]
+    cases v with
+    | none => rw [orO_none]
+    | some w => rw [orO_some]
+  · rw [if_neg e, if_neg e]
+
+theorem disj_hupd (h₀ h₁ : Heap) (a : Nat) (v : Option Nat) (d : Disj h₀ h₁) (h1a : h₁ a = none) :
+    Disj (hupd h₀ a v) h₁ := by
+  intro b
+  rw [hupd_at]
+  by_cases e : b = a
+  · rw [e]; exact Or.inr h1a
+  · rw [if_neg e]; exact d b
+
+theorem other_none {h₀ h₁ : Heap} {a v : Nat} (d : Disj h₀ h₁) (e : h₀ a = some v) : h₁ a = none := by
+  cases d a with
+  | inl k => rw [e] at k; cases k
+  | inr k => exact k
+
+/-! ## The frame property -/
+
+theorem ok_ne_err {s : St} {h : Heap} (e : ok s h = err) : False := by cases e
+
+/-- **The frame property.** -/
+theorem frame_prop {c : Com} {s : St} {H : Heap} {r : Res} (ex : Exec c s H r) :
+    ∀ h₀ h₁, H = hun h₀ h₁ → Disj h₀ h₁ → ¬ Exec c s h₀ err →
+      ∃ s' h₀', r = ok s' (hun h₀' h₁) ∧ Disj h₀' h₁ ∧ Exec c s h₀ (ok s' h₀') := by
+  induction ex with
+  | skip s h => intro h₀ h₁ e d _; rw [e]; exact ⟨s, h₀, rfl, d, Exec.skip s h₀⟩
+  | assign x a s h => intro h₀ h₁ e d _; rw [e]; exact ⟨_, h₀, rfl, d, Exec.assign x a s h₀⟩
+  | @loadOk x a s h v hv =>
+    intro h₀ h₁ e d safe
+    cases c0 : h₀ (aval s a) with
+    | none => exact (safe (Exec.loadErr c0)).elim
+    | some w =>
+      rw [e, hun_some c0] at hv
+      cases hv
+      rw [e]
+      exact ⟨_, h₀, rfl, d, Exec.loadOk c0⟩
+  | @loadErr x a s h hv =>
+    intro h₀ h₁ e d safe
+    rw [e] at hv
+    exact (safe (Exec.loadErr (none_of_hun hv).1)).elim
+  | @storeOk a b s h v hv =>
+    intro h₀ h₁ e d safe
+    cases c0 : h₀ (aval s a) with
+    | none => exact (safe (Exec.storeErr c0)).elim
+    | some w =>
+      have h1a := other_none d c0
+      rw [e, hupd_hun h₀ h₁ _ _ h1a]
+      exact ⟨s, _, rfl, disj_hupd h₀ h₁ _ _ d h1a, Exec.storeOk c0⟩
+  | @storeErr a b s h hv =>
+    intro h₀ h₁ e d safe
+    rw [e] at hv
+    exact (safe (Exec.storeErr (none_of_hun hv).1)).elim
+  | @alloc x s h l hl =>
+    intro h₀ h₁ e d _
+    rw [e] at hl
+    obtain ⟨l0, l1⟩ := none_of_hun hl
+    rw [e, hupd_hun h₀ h₁ _ _ l1]
+    exact ⟨_, _, rfl, disj_hupd h₀ h₁ _ _ d l1, Exec.alloc l l0⟩
+  | @freeOk a s h v hv =>
+    intro h₀ h₁ e d safe
+    cases c0 : h₀ (aval s a) with
+    | none => exact (safe (Exec.freeErr c0)).elim
+    | some w =>
+      have h1a := other_none d c0
+      rw [e, hupd_hun h₀ h₁ _ _ h1a]
+      exact ⟨s, _, rfl, disj_hupd h₀ h₁ _ _ d h1a, Exec.freeOk c0⟩
+  | @freeErr a s h hv =>
+    intro h₀ h₁ e d safe
+    rw [e] at hv
+    exact (safe (Exec.freeErr (none_of_hun hv).1)).elim
+  | @seqOk c d' s s' h h' r _ _ ih1 ih2 =>
+    intro h₀ h₁ e d safe
+    obtain ⟨s1, g, e1, d1, x1⟩ := ih1 h₀ h₁ e d (fun k => safe (Exec.seqErr k))
+    cases e1
+    obtain ⟨s2, g2, e2, d2, x2⟩ := ih2 g h₁ rfl d1 (fun k => safe (Exec.seqOk x1 k))
+    exact ⟨s2, g2, e2, d2, Exec.seqOk x1 x2⟩
+  | @seqErr c d' s h _ ih =>
+    intro h₀ h₁ e d safe
+    obtain ⟨_, _, e1, _, _⟩ := ih h₀ h₁ e d (fun k => safe (Exec.seqErr k))
+    exact (ok_ne_err e1.symm).elim
+  | @ifT b c d' s h r hb _ ih =>
+    intro h₀ h₁ e d safe
+    obtain ⟨s1, g, e1, d1, x1⟩ := ih h₀ h₁ e d (fun k => safe (Exec.ifT hb k))
+    exact ⟨s1, g, e1, d1, Exec.ifT hb x1⟩
+  | @ifF b c d' s h r hb _ ih =>
+    intro h₀ h₁ e d safe
+    obtain ⟨s1, g, e1, d1, x1⟩ := ih h₀ h₁ e d (fun k => safe (Exec.ifF hb k))
+    exact ⟨s1, g, e1, d1, Exec.ifF hb x1⟩
+  | @whileF b c s h hb => intro h₀ h₁ e d _; rw [e]; exact ⟨s, h₀, rfl, d, Exec.whileF hb⟩
+  | @whileT b c s s' h h' r hb _ _ ih1 ih2 =>
+    intro h₀ h₁ e d safe
+    obtain ⟨s1, g, e1, d1, x1⟩ := ih1 h₀ h₁ e d (fun k => safe (Exec.whileErr hb k))
+    cases e1
+    obtain ⟨s2, g2, e2, d2, x2⟩ := ih2 g h₁ rfl d1 (fun k => safe (Exec.whileT hb x1 k))
+    exact ⟨s2, g2, e2, d2, Exec.whileT hb x1 x2⟩
+  | @whileErr b c s h hb _ ih =>
+    intro h₀ h₁ e d safe
+    obtain ⟨_, _, e1, _, _⟩ := ih h₀ h₁ e d (fun k => safe (Exec.whileErr hb k))
+    exact (ok_ne_err e1.symm).elim
+
+/-- **Safety monotonicity.** -/
+theorem safety_mono (c : Com) (s : St) (h₀ h₁ : Heap) (d : Disj h₀ h₁) (safe : ¬ Exec c s h₀ err) :
+    ¬ Exec c s (hun h₀ h₁) err := by
+  intro k
+  obtain ⟨_, _, e, _, _⟩ := frame_prop k h₀ h₁ rfl d safe
+  exact ok_ne_err e.symm
+
+/-! ## Modified variables -/
+
+def Mod : Com → Nat → Prop
+  | .skip, _ => False
+  | .assign x _, y => y = x
+  | .load x _, y => y = x
+  | .store _ _, _ => False
+  | .alloc x, y => y = x
+  | .free _, _ => False
+  | .seq c d, y => Mod c y ∨ Mod d y
+  | .ifte _ c d, y => Mod c y ∨ Mod d y
+  | .while _ c, y => Mod c y
+
+theorem upd_other (s : St) (x v y : Nat) (ne : ¬ y = x) : upd s x v y = s y := by rw [upd]; exact if_neg ne
+
+theorem exec_mod {c : Com} {s : St} {h : Heap} {r : Res} (ex : Exec c s h r) :
+    ∀ s' h', r = ok s' h' → ∀ y, ¬ Mod c y → s' y = s y := by
+  induction ex with
+  | skip s h => intro s' h' e y _; cases e; rfl
+  | assign x a s h => intro s' h' e y m; cases e; exact upd_other s x _ y (by rw [Mod] at m; exact m)
+  | @loadOk x a s h v _ => intro s' h' e y m; cases e; exact upd_other s x _ y (by rw [Mod] at m; exact m)
+  | loadErr _ => intro s' h' e; cases e
+  | storeOk _ => intro s' h' e y _; cases e; rfl
+  | storeErr _ => intro s' h' e; cases e
+  | @alloc x s h l _ => intro s' h' e y m; cases e; exact upd_other s x _ y (by rw [Mod] at m; exact m)
+  | freeOk _ => intro s' h' e y _; cases e; rfl
+  | freeErr _ => intro s' h' e; cases e
+  | @seqOk c d s s1 h h1 r _ _ ih1 ih2 =>
+    intro s' h' e y m
+    rw [Mod] at m
+    rw [ih2 s' h' e y (fun k => m (Or.inr k)), ih1 s1 h1 rfl y (fun k => m (Or.inl k))]
+  | seqErr _ _ => intro s' h' e; cases e
+  | ifT _ _ ih => intro s' h' e y m; rw [Mod] at m; exact ih s' h' e y (fun k => m (Or.inl k))
+  | ifF _ _ ih => intro s' h' e y m; rw [Mod] at m; exact ih s' h' e y (fun k => m (Or.inr k))
+  | whileF _ => intro s' h' e y _; cases e; rfl
+  | @whileT b c s s1 h h1 r _ _ _ ih1 ih2 =>
+    intro s' h' e y m
+    have m' : ¬ Mod c y := by rw [Mod] at m; exact m
+    rw [ih2 s' h' e y m, ih1 s1 h1 rfl y m']
+  | whileErr _ _ _ => intro s' h' e; cases e
+
+/-! ## Triples -/
+
+abbrev Assn := St → Heap → Prop
+
+abbrev Star (P Q : Assn) : Assn := fun s h => ∃ h₀ h₁, Disj h₀ h₁ ∧ h = hun h₀ h₁ ∧ P s h₀ ∧ Q s h₁
+
+/-- `{P} c {Q}`: from `P`, `c` does not fault, and every run ends in `Q`. -/
+abbrev Valid (P : Assn) (c : Com) (Q : Assn) : Prop :=
+  ∀ s h, P s h → ¬ Exec c s h err ∧ ∀ s' h', Exec c s h (ok s' h') → Q s' h'
+
+/-- `R` reads no variable that `c` assigns. -/
+abbrev Indep (R : Assn) (c : Com) : Prop := ∀ s s' h, (∀ y, ¬ Mod c y → s' y = s y) → R s h → R s' h
+
+/-- **The frame rule.** -/
+theorem frame_rule (P Q R : Assn) (c : Com) (v : Valid P c Q) (ind : Indep R c) :
+    Valid (Star P R) c (Star Q R) := by
+  intro s h ⟨h₀, h₁, d, e, hp, hr⟩
+  obtain ⟨safe, post⟩ := v s h₀ hp
+  rw [e]
+  refine ⟨safety_mono c s h₀ h₁ d safe, fun s' h' ex => ?_⟩
+  obtain ⟨s2, g, e2, d2, x2⟩ := frame_prop ex h₀ h₁ rfl d safe
+  cases e2
+  exact ⟨g, h₁, d2, rfl, post s2 g x2, ind s s2 h₁ (exec_mod x2 s2 g rfl) hr⟩
+
+theorem seq_rule (P Q R : Assn) (c d : Com) (v1 : Valid P c Q) (v2 : Valid Q d R) : Valid P (.seq c d) R := by
+  intro s h hp
+  obtain ⟨safe1, post1⟩ := v1 s h hp
+  refine ⟨fun k => ?_, fun s' h' ex => ?_⟩
+  · cases k with
+    | seqOk x1 x2 => exact (v2 _ _ (post1 _ _ x1)).1 x2
+    | seqErr x1 => exact safe1 x1
+  · cases ex with
+    | seqOk x1 x2 => exact (v2 _ _ (post1 _ _ x1)).2 _ _ x2
+
+theorem conseq (P P' Q Q' : Assn) (c : Com) (hp : ∀ s h, P s h → P' s h) (v : Valid P' c Q')
+    (hq : ∀ s h, Q' s h → Q s h) : Valid P c Q :=
+  fun s h p => ⟨(v s h (hp s h p)).1, fun s' h' ex => hq s' h' ((v s h (hp s h p)).2 s' h' ex)⟩
+
+/-! ## The small axioms -/
+
+/-- The heap with the one cell `a ↦ v`. -/
+def single (a v : Nat) : Heap := fun b => if b = a then some v else none
+def emp : Heap := fun _ => none
+
+theorem single_at (a v : Nat) : single a v a = some v := by rw [single]; exact if_pos rfl
+
+theorem hupd_single (a v : Nat) (w : Option Nat) : hupd (single a v) a w = fun b => if b = a then w else none := by
+  apply funext; intro b; rw [hupd_at, single]
+  by_cases e : b = a
+  · rw [if_pos e, if_pos e]
+  · rw [if_neg e, if_neg e]; exact (if_neg e).symm
+
+theorem store_rule (a b : AE) :
+    Valid (fun s h => ∃ v, h = single (aval s a) v) (.store a b) (fun s h => h = single (aval s a) (aval s b)) := by
+  intro s h ⟨v, hv⟩
+  refine ⟨fun k => ?_, fun s' h' ex => ?_⟩
+  · cases k with
+    | storeErr e => rw [hv, single_at] at e; cases e
+  · cases ex with
+    | storeOk _ =>
+      rw [hv, hupd_single]
+      apply funext; intro c; rw [single]
+
+theorem free_rule (a : AE) : Valid (fun s h => ∃ v, h = single (aval s a) v) (.free a) (fun _ h => h = emp) := by
+  intro s h ⟨v, hv⟩
+  refine ⟨fun k => ?_, fun s' h' ex => ?_⟩
+  · cases k with
+    | freeErr e => rw [hv, single_at] at e; cases e
+  · cases ex with
+    | freeOk _ =>
+      rw [hv, hupd_single]
+      apply funext; intro c; rw [emp]
+      by_cases e : c = aval s a
+      · rw [if_pos e]
+      · rw [if_neg e]
+
+theorem alloc_rule (x : Nat) : Valid (fun _ h => h = emp) (.alloc x) (fun s h => h = single (s x) 0) := by
+  intro s h hh
+  refine ⟨fun k => by cases k, fun s' h' ex => ?_⟩
+  cases ex with
+  | alloc l hl =>
+    rw [hh]
+    have sx : upd s x l x = l := by rw [upd]; exact if_pos rfl
+    rw [sx]
+    apply funext; intro c; rw [hupd_at, single, emp]
+
+/-- The store axiom in any larger heap, by the frame rule. -/
+theorem store_framed (a b : AE) (R : Assn) :
+    Valid (Star (fun s h => ∃ v, h = single (aval s a) v) R) (.store a b)
+      (Star (fun s h => h = single (aval s a) (aval s b)) R) :=
+  frame_rule _ _ _ _ (store_rule a b) (fun s s' h e r => by
+    have : s' = s := funext (fun y => e y (fun k => by rw [Mod] at k; exact k))
+    rw [this]; exact r)
+
+end SepLogic
+end Leecs

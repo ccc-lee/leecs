@@ -1,0 +1,193 @@
+/-! # Sketches: Bloom filters and Count–Min
+
+A family of hash functions `hs : List (Nat → Nat)` maps items to cells.
+- **Bloom filter** (Bloom 1970): a bit array; `add` sets the cells of an item,
+  `query` asks that all of them are set. **`bloom_no_false_neg`**: every added
+  item is reported present (false positives are possible, false negatives are
+  not).
+- **Count–Min** (Cormode, Muthukrishnan 2005): one row of counters per hash
+  function; `estimate` takes the minimum over the rows. **`cm_upper`**: the
+  estimate is at least the true count; **`cm_exact`**: when no other item
+  collides with `x` in some row, the estimate equals the count. -/
+import Std.Arith
+import Std.List
+
+namespace Leecs
+namespace Sketch
+
+abbrev Bits := Nat → Bool
+
+def setB (b : Bits) (i : Nat) : Bits := fun j => if j = i then true else b j
+
+def addB (hs : List (Nat → Nat)) (b : Bits) (x : Nat) : Bits := hs.foldl (fun b h => setB b (h x)) b
+
+def queryB (b : Bits) (x : Nat) : List (Nat → Nat) → Bool
+  | [] => true
+  | h :: hs => b (h x) && queryB b x hs
+
+def bloom (hs : List (Nat → Nat)) (xs : List Nat) : Bits := xs.foldl (addB hs) (fun _ => false)
+
+theorem setB_mono (b : Bits) (i j : Nat) (h : b j = true) : setB b i j = true unfolding setB := by
+  show (if j = i then true else b j) = true
+  by_cases e : j = i
+  · rw [if_pos e]
+  · rw [if_neg e]; exact h
+theorem setB_self (b : Bits) (i : Nat) : setB b i i = true unfolding setB := by
+  show (if i = i then true else b i) = true; rw [if_pos rfl]
+
+theorem foldl_set_mono (x : Nat) : (hs : List (Nat → Nat)) → (b : Bits) → (j : Nat) → b j = true →
+    hs.foldl (fun b h => setB b (h x)) b j = true
+  | [], b, j, h => by rw [List.foldl_nil]; exact h
+  | g :: hs, b, j, h => by rw [List.foldl_cons]; exact foldl_set_mono x hs _ j (setB_mono b _ j h)
+
+theorem addB_eq (hs : List (Nat → Nat)) (b : Bits) (x : Nat) : addB hs b x = hs.foldl (fun b h => setB b (h x)) b unfolding addB := rfl
+
+theorem addB_mono (hs : List (Nat → Nat)) (b : Bits) (x j : Nat) (h : b j = true) : addB hs b x j = true unfolding addB :=
+  foldl_set_mono x hs b j h
+
+theorem foldl_set_hit (x : Nat) : (hs : List (Nat → Nat)) → (b : Bits) → ∀ g, g ∈ hs →
+    hs.foldl (fun b h => setB b (h x)) b (g x) = true
+  | [], b, g, m => by cases m
+  | f :: hs, b, g, m => by
+    rw [List.foldl_cons]
+    cases List.mem_cons.mp m with
+    | inl e => rw [e]; exact foldl_set_mono x hs _ _ (setB_self b _)
+    | inr k => exact foldl_set_hit x hs _ g k
+
+theorem all_of (b : Bits) (x : Nat) : (hs : List (Nat → Nat)) → (∀ g, g ∈ hs → b (g x) = true) → queryB b x hs = true
+  | [], _ => by rw [queryB]
+  | g :: hs, h => by
+    rw [queryB, h g (List.mem_cons_self _ _), all_of b x hs (fun f m => h f (List.mem_cons_of_mem _ m))]
+
+theorem foldl_add_mono (hs : List (Nat → Nat)) : (xs : List Nat) → (b : Bits) → (j : Nat) → b j = true →
+    xs.foldl (addB hs) b j = true
+  | [], b, j, h => by rw [List.foldl_nil]; exact h
+  | y :: xs, b, j, h => by rw [List.foldl_cons]; exact foldl_add_mono hs xs _ j (addB_mono hs b y j h)
+
+theorem foldl_add_hit (hs : List (Nat → Nat)) (x : Nat) : (xs : List Nat) → (b : Bits) → x ∈ xs →
+    ∀ g, g ∈ hs → xs.foldl (addB hs) b (g x) = true
+  | [], b, m, _, _ => by cases m
+  | y :: xs, b, m, g, mg => by
+    rw [List.foldl_cons]
+    cases List.mem_cons.mp m with
+    | inl e =>
+      rw [← e]
+      exact foldl_add_mono hs xs _ _ (by rw [addB_eq]; exact foldl_set_hit x hs b g mg)
+    | inr k => exact foldl_add_hit hs x xs _ k g mg
+
+/-- **No false negatives.** -/
+theorem bloom_no_false_neg (hs : List (Nat → Nat)) (xs : List Nat) (x : Nat) (m : x ∈ xs) :
+    queryB (bloom hs xs) x hs = true unfolding bloom :=
+  all_of _ x hs (fun g mg => foldl_add_hit hs x xs _ m g mg)
+
+/-! ## Count–Min -/
+
+def count (x : Nat) : List Nat → Nat
+  | [] => 0
+  | y :: l => (if y = x then 1 else 0) + count x l
+
+/-- Counter `j` of the row for `h`: the number of items hashed there. -/
+def cell (h : Nat → Nat) (xs : List Nat) (j : Nat) : Nat := count j (xs.map h)
+
+theorem cell_def (h : Nat → Nat) (xs : List Nat) (j : Nat) : cell h xs j = count j (xs.map h) unfolding cell := rfl
+
+def mn (a b : Nat) : Nat := if a ≤ b then a else b
+
+def minOver : List Nat → Nat
+  | [] => 0
+  | [a] => a
+  | a :: b :: l => mn a (minOver (b :: l))
+
+def estimate (hs : List (Nat → Nat)) (xs : List Nat) (x : Nat) : Nat := minOver (hs.map (fun h => cell h xs (h x)))
+
+theorem count_nil (x : Nat) : count x [] = 0 := by rw [count]
+theorem count_cons (x y : Nat) (l : List Nat) : count x (y :: l) = (if y = x then 1 else 0) + count x l := by rw [count]
+
+theorem cell_ge (h : Nat → Nat) (x : Nat) : (xs : List Nat) → count x xs ≤ cell h xs (h x)
+  | [] => by rw [count_nil]; omega
+  | y :: xs => by
+    have ih := cell_ge h x xs
+    have e : cell h (y :: xs) (h x) = (if h y = h x then 1 else 0) + cell h xs (h x) := by
+      rw [cell_def, cell_def, List.map_cons, count_cons]
+    rw [e, count_cons]
+    by_cases yx : y = x
+    · rw [if_pos yx, if_pos (by rw [yx])]; omega
+    · rw [if_neg yx]
+      by_cases hy : h y = h x
+      · rw [if_pos hy]; omega
+      · rw [if_neg hy]; omega
+
+theorem cell_eq (h : Nat → Nat) (x : Nat) : (xs : List Nat) → (∀ y, y ∈ xs → h y = h x → y = x) → cell h xs (h x) = count x xs
+  | [], _ => by rw [cell_def, List.map_nil, count_nil, count_nil]
+  | y :: xs, hc => by
+    have ih := cell_eq h x xs (fun z m => hc z (List.mem_cons_of_mem _ m))
+    have e : cell h (y :: xs) (h x) = (if h y = h x then 1 else 0) + cell h xs (h x) := by
+      rw [cell_def, cell_def, List.map_cons, count_cons]
+    rw [e, ih, count_cons]
+    by_cases yx : y = x
+    · rw [if_pos yx, if_pos (by rw [yx])]
+    · rw [if_neg yx]
+      have hy : ¬ h y = h x := fun q => yx (hc y (List.mem_cons_self _ _) q)
+      rw [if_neg hy]
+
+theorem mn_ge (k a b : Nat) (ha : k ≤ a) (hb : k ≤ b) : k ≤ mn a b unfolding mn := by
+  show k ≤ (if a ≤ b then a else b)
+  by_cases c : a ≤ b
+  · rw [if_pos c]; exact ha
+  · rw [if_neg c]; exact hb
+theorem mn_le_l (a b : Nat) : mn a b ≤ a unfolding mn := by
+  show (if a ≤ b then a else b) ≤ a
+  by_cases c : a ≤ b
+  · rw [if_pos c]; omega
+  · rw [if_neg c]; omega
+theorem mn_le_r (a b : Nat) : mn a b ≤ b unfolding mn := by
+  show (if a ≤ b then a else b) ≤ b
+  by_cases c : a ≤ b
+  · rw [if_pos c]; exact c
+  · rw [if_neg c]; omega
+
+theorem minOver_ge (k : Nat) : (l : List Nat) → (∀ a, a ∈ l → k ≤ a) → l ≠ [] → k ≤ minOver l
+  | [], _, ne => (ne rfl).elim
+  | [a], h, _ => by rw [minOver]; exact h a (List.mem_cons_self _ _)
+  | a :: b :: l, h, _ => by
+    rw [minOver]
+    exact mn_ge k _ _ (h a (List.mem_cons_self _ _))
+      (minOver_ge k (b :: l) (fun c m => h c (List.mem_cons_of_mem _ m)) (fun e => by cases e))
+
+theorem minOver_le : (l : List Nat) → ∀ a, a ∈ l → minOver l ≤ a
+  | [], a, m => by cases m
+  | [b], a, m => by
+    rw [minOver]
+    cases List.mem_cons.mp m with
+    | inl e => rw [e]; omega
+    | inr k => cases k
+  | b :: c :: l, a, m => by
+    rw [minOver]
+    cases List.mem_cons.mp m with
+    | inl e => rw [e]; exact mn_le_l _ _
+    | inr k => have := mn_le_r b (minOver (c :: l)); have := minOver_le (c :: l) a k; omega
+
+theorem map_ne {f : (Nat → Nat) → Nat} : (hs : List (Nat → Nat)) → hs ≠ [] → hs.map f ≠ []
+  | [], ne => (ne rfl).elim
+  | _ :: _, _ => fun e => by rw [List.map_cons] at e; cases e
+
+/-- **The estimate never undercounts.** -/
+theorem cm_upper (hs : List (Nat → Nat)) (ne : hs ≠ []) (xs : List Nat) (x : Nat) :
+    count x xs ≤ estimate hs xs x unfolding estimate :=
+  minOver_ge _ _ (fun a m => by
+    obtain ⟨h, _, e⟩ := List.mem_map.mp m
+    rw [← e]; exact cell_ge h x xs) (map_ne hs ne)
+
+/-- **A collision-free row makes the estimate exact.** -/
+theorem cm_exact (hs : List (Nat → Nat)) (ne : hs ≠ []) (xs : List Nat) (x : Nat) (h : Nat → Nat) (mh : h ∈ hs)
+    (free : ∀ y, y ∈ xs → h y = h x → y = x) : estimate hs xs x = count x xs unfolding estimate := by
+  have up : count x xs ≤ minOver (hs.map (fun h => cell h xs (h x))) := cm_upper hs ne xs x
+  have lo : minOver (hs.map (fun h => cell h xs (h x))) ≤ count x xs := by
+    have := minOver_le (hs.map (fun h => cell h xs (h x))) (cell h xs (h x)) (List.mem_map.mpr ⟨h, mh, rfl⟩)
+    rw [cell_eq h x xs free] at this
+    exact this
+  show minOver (hs.map (fun h => cell h xs (h x))) = count x xs
+  omega
+
+end Sketch
+end Leecs

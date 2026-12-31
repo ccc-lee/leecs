@@ -1,0 +1,23 @@
+-- Bloom filter (no false negatives, some false positives) and Count–Min (never undercounts).
+import Leecs.Algo.Sketch
+
+open Leecs Leecs.Sketch
+
+def hs : List (Nat → Nat) := [fun x => (x * 7 + 3) % 32, fun x => (x * 13 + 5) % 32, fun x => (x * 29 + 11) % 32]
+def xs : List Nat := [3, 17, 42, 99, 123, 256, 511, 1000]
+def b : Bits := bloom hs xs
+
+def stream : List Nat := [5, 5, 5, 9, 9, 12, 5, 40, 9, 5, 77, 12, 5]
+def cms : List (Nat → Nat) := [fun x => x % 7, fun x => (x * 3 + 1) % 5]
+
+def lines : List String :=
+  [s!"members reported present: {xs.all (fun x => queryB b x hs)}",
+   s!"false positives among 0..199 not in the set: {((List.range 200).filter (fun y => !(xs.contains y) && queryB b y hs)).length}",
+   s!"count-min (item, true, estimate): {[5, 9, 12, 40, 77, 2].map (fun x => (x, count x stream, estimate cms stream x))}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: members reported present: true
+-- expect: false positives among 0..199 not in the set: 39
+-- expect: count-min (item, true, estimate): [(5, 6, 7), (9, 3, 3), (12, 2, 3), (40, 1, 7), (77, 1, 1), (2, 0, 3)]

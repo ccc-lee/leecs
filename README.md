@@ -125,6 +125,7 @@ lee test         # run tests/
 | `Leecs.Compiler.RegAlloc` | register allocation | graph coloring; renaming that respects interference preserves results |
 | `Leecs.Distributed.Raft` | Raft | Log Matching property as an invariant |
 | `Leecs.Algo.SegTree` | segment tree | range sums and point updates, proved |
+| `Leecs.Algo.Sketch` | sketches | Bloom filter has no false negatives; Count–Min never undercounts |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

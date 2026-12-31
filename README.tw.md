@@ -125,6 +125,7 @@ lee test         # 執行 tests/
 | `Leecs.Compiler.RegAlloc` | 暫存器配置 | 圖著色；尊重干擾的改名保持結果 |
 | `Leecs.Distributed.Raft` | Raft | 日誌匹配性質（不變式） |
 | `Leecs.Algo.SegTree` | 線段樹 | 區間和與單點更新，已證明 |
+| `Leecs.Algo.Sketch` | 草圖 | Bloom 過濾器無偽陰性；Count–Min 不低估 |
 | `Leecs.Grammar.CFG` | 上下文無關文法、推導樹語意 | `S → aSb \| ε` 恰好產生 aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | 無限制文法、喬姆斯基層級、BFS 產生器 | 算出的改寫都是推導步；產生的字都在語言中 |
 | `Leecs.Grammar.Examples` | aⁿbᵐ、aⁿbⁿ、回文、括號、aⁿbⁿcⁿ、a^(2^k) | 短字上文法 = 辨識器（測試） |

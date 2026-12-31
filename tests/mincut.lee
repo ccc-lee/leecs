@@ -1,0 +1,29 @@
+-- Max-flow min-cut: after Edmonds–Karp the residual-reachable set is closed, and closed cuts are saturated.
+import Leecs.Algo.MinCut
+
+open Leecs Leecs.MaxFlow
+
+def e (u v c : Nat) : Edge := ⟨u, v, c, 0⟩
+
+def gen (n seed : Nat) : List Edge :=
+  (List.range (3 * n)).map (fun i => e ((i * 7 + seed) % n) ((i * 11 + seed * 3 + 1) % n) ((i * 13 + seed) % 9 + 1))
+    |>.filter (fun d => d.src != d.dst && d.dst != 0 && d.src != n - 1)
+    |> (fun l => [e 0 1 (seed % 7 + 3), e 0 2 (seed % 5 + 4), e (n - 2) (n - 1) (seed % 6 + 2), e (n - 3) (n - 1) 8] ++ l)
+
+def closedB (es : List Edge) (S : Nat → Bool) : Bool :=
+  es.all (fun d => (!(S d.src && d.x < d.cap) || S d.dst) && (!(S d.dst && 0 < d.x) || S d.src))
+
+def check (n seed : Nat) : Bool :=
+  let fl := maxFlow (gen n seed) 0 (n - 1)
+  let S := minCut fl 0
+  closedB fl S && !S (n - 1) && out fl 0 == inn fl 0 + capCut fl S
+
+def lines : List String :=
+  [s!"30 random networks: residual cut closed, t outside, value = capacity: {(List.range 30).all (fun k => check (6 + k % 4) k)}",
+   s!"values: {(List.range 10).map (fun k => let fl := maxFlow (gen (6 + k % 4) k) 0 (5 + k % 4); out fl 0 - inn fl 0)}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: 30 random networks: residual cut closed, t outside, value = capacity: true
+-- expect: values: [4, 4, 23, 0, 26, 0, 22, 0, 8, 8]

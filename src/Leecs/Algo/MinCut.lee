@@ -1,0 +1,104 @@
+/-! # Max-flow min-cut: no augmenting path means a maximum flow
+
+Builds on `Algo.MaxFlow` (flows, cuts, weak duality). A residual arc goes
+forward along an edge with room (`x < cap`) or backward along an edge carrying
+flow (`0 < x`). `RR E s v`: `v` is reachable from `s` by residual arcs
+(an augmenting path to `v`).
+- **`closed_cut`**: if a cut `S` (with `s` in, `t` out) is closed under residual
+  arcs, every edge leaving `S` is saturated and every edge entering it is empty,
+  so the value of the flow equals the cut's capacity;
+- **`max_flow_min_cut`** (Ford–Fulkerson 1956): if there is no augmenting path
+  to `t`, the vertices reachable from `s` form a cut whose capacity equals the
+  value of the flow; so no feasible flow on the same network is larger, and that
+  cut is minimum. -/
+import Std.Arith
+import Std.Classical
+import Leecs.Algo.MaxFlow
+
+namespace Leecs
+namespace MinCut
+
+open Leecs.MaxFlow (Edge bit bit_f bit_t sumE sumE_nil sumE_cons sumE_congr out inn fOut fIn capCut
+  Conserve Ends Feasible Nodup flow_across key max_flow_cert)
+
+abbrev Closed (E : List Edge) (S : Nat → Bool) : Prop :=
+  ∀ e, e ∈ E → (S e.src = true → e.x < e.cap → S e.dst = true) ∧ (S e.dst = true → 0 < e.x → S e.src = true)
+
+theorem sumE_zero (g : Edge → Nat) : (E : List Edge) → (∀ e, e ∈ E → g e = 0) → sumE g E = 0
+  | [], _ => by rw [sumE_nil]
+  | e :: E, h => by
+    rw [sumE_cons, h e (List.mem_cons_self e E), sumE_zero g E (fun d m => h d (List.mem_cons_of_mem e m))] <;> omega
+
+/-- **A closed cut is saturated.** -/
+theorem closed_cut (E : List Edge) (s t : Nat) (V : List Nat) (d : Nodup V) (hs : s ∈ V) (en : Ends E V)
+    (cons : Conserve E s t V) (f : Feasible E) (S : Nat → Bool) (Ss : S s = true) (St : S t = false) (cl : Closed E S) :
+    out E s = inn E s + capCut E S unfolding fOut fIn capCut := by
+  have fa := flow_across E s t V d hs en cons S Ss St
+  have h1 : fOut E S = capCut E S := by
+    show sumE (fun e => bit (S e.src && !S e.dst) * e.x) E = sumE (fun e => bit (S e.src && !S e.dst) * e.cap) E
+    refine sumE_congr _ _ E (fun e m => ?_)
+    cases hs1 : S e.src with
+    | false => show bit false * e.x = bit false * e.cap; rw [bit_f]; omega
+    | true =>
+      cases hd : S e.dst with
+      | true => show bit false * e.x = bit false * e.cap; rw [bit_f]; omega
+      | false =>
+        show bit true * e.x = bit true * e.cap
+        have := f e m
+        by_cases lt : e.x < e.cap
+        · have := (cl e m).1 hs1 lt
+          rw [hd] at this; cases this
+        · rw [bit_t]; omega
+  have h2 : fIn E S = 0 := by
+    show sumE (fun e => bit (!S e.src && S e.dst) * e.x) E = 0
+    refine sumE_zero _ E (fun e m => ?_)
+    cases hs1 : S e.src with
+    | true => show bit false * e.x = 0; rw [bit_f]; omega
+    | false =>
+      cases hd : S e.dst with
+      | false => show bit false * e.x = 0; rw [bit_f]; omega
+      | true =>
+        show bit true * e.x = 0
+        by_cases z : 0 < e.x
+        · have := (cl e m).2 hd z
+          rw [hs1] at this; cases this
+        · rw [bit_t]; omega
+  omega
+
+/-! ## Augmenting paths -/
+
+inductive RR (E : List Edge) (s : Nat) : Nat → Prop where
+  | base : RR E s s
+  | fwd {e : Edge} : RR E s e.src → e ∈ E → e.x < e.cap → RR E s e.dst
+  | bwd {e : Edge} : RR E s e.dst → e ∈ E → 0 < e.x → RR E s e.src
+
+theorem exB (p : Prop) : ∃ b : Bool, (b = true ↔ p) :=
+  (Classical.em p).elim (fun h => ⟨true, ⟨fun _ => h, fun _ => rfl⟩⟩)
+    (fun h => ⟨false, ⟨fun e => by cases e, fun x => (h x).elim⟩⟩)
+
+/-- A Bool for a proposition (classically). -/
+noncomputable def dec (p : Prop) : Bool := Classical.choose (exB p)
+
+theorem dec_iff (p : Prop) : dec p = true ↔ p unfolding dec :=
+  Classical.choose_spec (p := fun b : Bool => (b = true ↔ p)) (exB p)
+
+theorem dec_false (p : Prop) (h : ¬ p) : dec p = false := by
+  cases e : dec p with
+  | false => rfl
+  | true => exact (h ((dec_iff p).mp e)).elim
+
+/-- **Max-flow min-cut.** -/
+theorem max_flow_min_cut (E : List Edge) (s t : Nat) (V : List Nat) (d : Nodup V) (hs : s ∈ V) (en : Ends E V)
+    (cons : Conserve E s t V) (f : Feasible E) (noaug : ¬ RR E s t) :
+    out E s = inn E s + capCut E (fun v => dec (RR E s v)) ∧
+    ∀ E' : List Edge, E.map key = E'.map key → Ends E' V → Conserve E' s t V → Feasible E' → out E' s - inn E' s ≤ out E s - inn E s := by
+  have Ss : dec (RR E s s) = true := (dec_iff _).mpr RR.base
+  have St : dec (RR E s t) = false := dec_false _ noaug
+  have cl : Closed E (fun v => dec (RR E s v)) := fun e m =>
+    ⟨fun h lt => (dec_iff _).mpr (RR.fwd ((dec_iff _).mp h) m lt),
+     fun h z => (dec_iff _).mpr (RR.bwd ((dec_iff _).mp h) m z)⟩
+  have eq := closed_cut E s t V d hs en cons f _ Ss St cl
+  exact ⟨eq, fun E' same en' cons' f' => max_flow_cert E s t V d hs _ Ss St eq E' same en' cons' f'⟩
+
+end MinCut
+end Leecs

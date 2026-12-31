@@ -140,6 +140,7 @@ lee test         # 執行 tests/
 | `Leecs.ML.Perceptron` | 感知器 | Cauchy–Schwarz；Novikoff 收斂；訓練後正確分類 |
 | `Leecs.Network.GoBackN` | Go-Back-N | mod M 滑動視窗；W < M 時接收檢查正確；安全性 |
 | `Leecs.Automata.Kleene` | Kleene（DFA → 正規表示式） | McNaughton–Yamada；正規表示式恰好匹配接受的字 |
+| `Leecs.Algo.MinCut` | 最大流最小割 | 無增廣路徑即最大流；封閉的剩餘割飽和 |
 | `Leecs.Grammar.CFG` | 上下文無關文法、推導樹語意 | `S → aSb \| ε` 恰好產生 aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | 無限制文法、喬姆斯基層級、BFS 產生器 | 算出的改寫都是推導步；產生的字都在語言中 |
 | `Leecs.Grammar.Examples` | aⁿbᵐ、aⁿbⁿ、回文、括號、aⁿbⁿcⁿ、a^(2^k) | 短字上文法 = 辨識器（測試） |

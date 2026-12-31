@@ -151,6 +151,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.118 | 機器學習：感知器與 Novikoff 收斂定理 | ✅ |
 | v0.119 | 網路：Go-Back-N 滑動視窗（序號 mod M） | ✅ |
 | v0.120 | 自動機：Kleene 定理（DFA → 正規表示式，McNaughton–Yamada） | ✅ |
+| v0.121 | 演算法：最大流最小割（無增廣路徑即最大流） | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -921,6 +922,10 @@ Bloom 過濾器（m 個位元，每個雜湊函數設一位）：**`bloom_no_fal
 ## Kleene 定理的另一方向（v0.120 已完成）
 
 `Automata.Kleene`：`Automata.Regex` 已把正規表示式轉成 DFA（導數），這裡是另一方向（McNaughton–Yamada 1960）。自動機狀態為 0, …, n−1，轉移函數 step，字母表 alpha。`R k i j` 描述從 i 到 j、中間狀態都 < k 的字：`R 0 i j` 是空字或單一字母；`R (k+1) i j = R k i j | R k i k (R k k k)* R k k j`。`Ok k i w j` 以路徑陳述同一件事。`ok_append`（路徑在 < k 的狀態接起來）、`split`（經過 k 的路徑在第一次到 k 處切開）、`star_ok`（星號迴圈是路徑）；**`R_spec`**（Matches (R k i j) w ↔ Ok k i w j）；**`toRegex_spec`**（step 保持狀態 < n 時，`toRegex` 恰好匹配自動機接受的、字母都在 alpha 中的字）。測試：二進位 3 的倍數（大小 250 的正規表示式）與「偶數個 a 且以 b 結尾」（大小 842），在長度 ≤ 6 的所有字上與 DFA 一致。
+
+## 最大流最小割（v0.121 已完成）
+
+`Algo.MinCut`：建立在 `Algo.MaxFlow`（流、割、弱對偶）上。剩餘弧沿有餘量的邊向前（x < cap）或沿有流量的邊向後（0 < x）；`RR E s v` 表示有從 s 到 v 的增廣路徑。**`closed_cut`**（對剩餘弧封閉的割，離開的邊都飽和、進入的邊都為零，所以流量等於割容量）；**`max_flow_min_cut`**（Ford–Fulkerson 1956：沒有到 t 的增廣路徑時，從 s 可達的點構成容量等於流量的割，所以同一網路上沒有更大的可行流，且此割最小）。測試：30 個隨機網路經 Edmonds–Karp 後，剩餘可達集合封閉、t 在外、流量等於容量。
 
 ## 尚未做的主題（截至 v0.30）
 

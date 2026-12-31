@@ -1,0 +1,31 @@
+-- Perceptron training on separable data; the number of updates stays under Novikoff's bound.
+import Leecs.ML.Perceptron
+
+open Leecs Leecs.Perceptron
+
+-- points (a, b, 1) labelled by the sign of 2a - 4b + 1 (odd, never zero)
+def pts : List Sample :=
+  ((List.range 7).flatMap (fun a => (List.range 7).map (fun b =>
+    let x : Int := (a : Int) - 3
+    let y : Int := (b : Int) - 3
+    ([x, y, 1], decide (0 < 2 * x - 4 * y + 1)))))
+
+def u : Vec := [2, -4, 1]
+
+def margin : Int := pts.foldl (fun m s => let v := lab s.2 * dot u s.1; if v < m then v else m) 1000
+def r2 : Int := pts.foldl (fun m s => let v := dot s.1 s.1; if v > m then v else m) 0
+
+def updates : Nat := (trainF pts 100 (zeros 3) 0).2
+def w : Vec := train 3 pts 100
+
+def lines : List String :=
+  [s!"{pts.length} points, margin {margin}, R² {r2}, |u|² {dot u u}: bound R²|u|²/γ² = {r2 * dot u u / (margin * margin)}",
+   s!"updates {updates}, weights {w}",
+   s!"all classified: {pts.all (fun s => decide (0 < lab s.2 * dot w s.1))}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: 49 points, margin 1, R² 19, |u|² 21: bound R²|u|²/γ² = 399
+-- expect: updates 20, weights [4, -8, 2]
+-- expect: all classified: true

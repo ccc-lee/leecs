@@ -1,0 +1,304 @@
+/-! # The perceptron and its convergence theorem
+
+Samples are integer vectors `x` with labels `y = ±1`. The perceptron keeps a
+weight vector `w`, starting at zero; on a mistake (`y · (w·x) ≤ 0`) it updates
+`w := w + y·x` (Rosenblatt 1958).
+- **`cauchy_schwarz`**: `(a·b)² ≤ (a·a)(b·b)`, through Lagrange's identity
+  (`sqsum_eq`: the gap is a sum of squares);
+- if some `u` separates the samples with margin `γ > 0` (`y · (u·x) ≥ γ`) and
+  every `x·x ≤ R²`, then after `k` updates `u·w ≥ kγ` and `w·w ≤ kR²` (`upd_inv`);
+- **`convergence`** (Novikoff 1962): `k · γ² ≤ R² · (u·u)`, whatever order the
+  mistakes come in;
+- **`train_separates`**: so running `R²(u·u) + 1` passes over the data ends with
+  a `w` that classifies every sample correctly. -/
+import Std.Arith
+import Std.Int
+import Std.Ring
+import Std.List
+
+namespace Leecs
+namespace Perceptron
+
+abbrev Vec := List Int
+
+def dot : Vec → Vec → Int
+  | a :: l, b :: m => a * b + dot l m
+  | _, _ => 0
+
+/-- `w + y·x`. -/
+def addS (w : Vec) (y : Int) (x : Vec) : Vec :=
+  match w, x with
+  | a :: l, b :: m => (a + y * b) :: addS l y m
+  | _, _ => []
+
+theorem dot_cc (a b : Int) (l m : Vec) : dot (a :: l) (b :: m) = a * b + dot l m unfolding dot := rfl
+theorem dot_nil_l (m : Vec) : dot [] m = 0 unfolding dot := by cases m <;> rfl
+theorem dot_nil_r (l : Vec) : dot l [] = 0 unfolding dot := by cases l <;> rfl
+theorem addS_cc (a b y : Int) (l m : Vec) : addS (a :: l) y (b :: m) = (a + y * b) :: addS l y m unfolding addS := rfl
+theorem addS_nil (y : Int) (m : Vec) : addS [] y m = [] unfolding addS := by cases m <;> rfl
+
+theorem len_addS : (w x : Vec) → (y : Int) → w.length = x.length → (addS w y x).length = w.length
+  | [], x, y, _ => by rw [addS_nil]
+  | a :: l, [], y, h => by rw [List.length_cons, List.length_nil] at h; omega
+  | a :: l, b :: m, y, h => by
+    rw [List.length_cons, List.length_cons] at h
+    rw [addS_cc, List.length_cons, List.length_cons, len_addS l m y (by omega)]
+
+theorem dot_comm : (a b : Vec) → dot a b = dot b a
+  | [], b => by rw [dot_nil_l, dot_nil_r]
+  | x :: a, [] => by rw [dot_nil_l, dot_nil_r]
+  | x :: a, y :: b => by rw [dot_cc, dot_cc, dot_comm a b]; ring
+
+/-- `u · (w + y x) = u·w + y (u·x)`. -/
+theorem dot_addS : (u w x : Vec) → (y : Int) → u.length = w.length → w.length = x.length →
+    dot u (addS w y x) = dot u w + y * dot u x
+  | [], w, x, y, _, _ => by simp only [dot_nil_l]; ring
+  | c :: u, [], x, y, h, _ => by rw [List.length_cons, List.length_nil] at h; omega
+  | c :: u, a :: w, [], y, _, h => by rw [List.length_cons, List.length_nil] at h; omega
+  | c :: u, a :: w, b :: x, y, h1, h2 => by
+    rw [List.length_cons, List.length_cons] at h1 h2
+    rw [addS_cc, dot_cc, dot_cc, dot_cc, dot_addS u w x y (by omega) (by omega)]
+    ring
+
+/-- `|w + y x|² = |w|² + 2y (w·x) + y² |x|²`. -/
+theorem norm_addS : (w x : Vec) → (y : Int) → w.length = x.length →
+    dot (addS w y x) (addS w y x) = dot w w + 2 * y * dot w x + y * y * dot x x
+  | [], [], y, _ => by simp only [addS_nil, dot_nil_l]; ring
+  | [], b :: x, y, h => by rw [List.length_cons, List.length_nil] at h; omega
+  | a :: w, [], y, h => by rw [List.length_cons, List.length_nil] at h; omega
+  | a :: w, b :: x, y, h => by
+    rw [List.length_cons, List.length_cons] at h
+    rw [addS_cc, dot_cc, dot_cc, dot_cc, dot_cc, norm_addS w x y (by omega)]
+    ring
+
+/-! ## Cauchy–Schwarz -/
+
+def sqsum (x y : Int) : Vec → Vec → Int
+  | a :: l, b :: m => (x * b - y * a) * (x * b - y * a) + sqsum x y l m
+  | _, _ => 0
+
+theorem sqsum_cc (x y a b : Int) (l m : Vec) :
+    sqsum x y (a :: l) (b :: m) = (x * b - y * a) * (x * b - y * a) + sqsum x y l m unfolding sqsum := rfl
+theorem sqsum_nil (x y : Int) (m : Vec) : sqsum x y [] m = 0 unfolding sqsum := by cases m <;> rfl
+
+theorem sqsum_nil_r (x y : Int) (l : Vec) : sqsum x y l [] = 0 unfolding sqsum := by cases l <;> rfl
+
+theorem sqsum_nonneg (x y : Int) : (a b : Vec) → 0 ≤ sqsum x y a b
+  | [], b => by rw [sqsum_nil]; omega
+  | p :: a, [] => by rw [sqsum_nil_r]; omega
+  | p :: a, q :: b => by
+    rw [sqsum_cc]
+    have := Int.mul_self_nonneg (x * q - y * p)
+    have := sqsum_nonneg x y a b
+    omega
+
+/-- Lagrange: `Σ (x bᵢ - y aᵢ)² = x² |b|² - 2xy (a·b) + y² |a|²`. -/
+theorem sqsum_eq (x y : Int) : (a b : Vec) → a.length = b.length →
+    sqsum x y a b = x * x * dot b b - 2 * x * y * dot a b + y * y * dot a a
+  | [], [], _ => by simp only [sqsum_nil, dot_nil_l]; ring
+  | [], q :: b, h => by rw [List.length_cons, List.length_nil] at h; omega
+  | p :: a, [], h => by rw [List.length_cons, List.length_nil] at h; omega
+  | p :: a, q :: b, h => by
+    rw [List.length_cons, List.length_cons] at h
+    rw [sqsum_cc, dot_cc, dot_cc, dot_cc, sqsum_eq x y a b (by omega)]
+    ring
+
+/-- **Cauchy–Schwarz.** -/
+theorem cauchy_schwarz : (a b : Vec) → a.length = b.length → dot a b * dot a b ≤ dot a a * dot b b
+  | [], b, _ => by rw [dot_nil_l, dot_nil_l]; omega
+  | p :: a, [], h => by rw [List.length_cons, List.length_nil] at h; omega
+  | p :: a, q :: b, h => by
+    rw [List.length_cons, List.length_cons] at h
+    have ih := cauchy_schwarz a b (by omega)
+    have s := sqsum_nonneg p q a b
+    have e : dot (p :: a) (p :: a) * dot (q :: b) (q :: b) - dot (p :: a) (q :: b) * dot (p :: a) (q :: b) =
+        (dot a a * dot b b - dot a b * dot a b) + sqsum p q a b := by
+      rw [dot_cc, dot_cc, dot_cc, sqsum_eq p q a b (by omega)]
+      ring
+    omega
+
+/-! ## Arithmetic helpers -/
+
+theorem sq_mono (a b : Int) (ha : 0 ≤ a) (h : a ≤ b) : a * a ≤ b * b := by
+  have e : b * b - a * a = (b - a) * (b + a) := by ring
+  have := Int.mul_nonneg (show 0 ≤ b - a by omega) (show 0 ≤ b + a by omega)
+  omega
+
+theorem cancel_pos (k X Y : Int) (hk : 0 < k) (h : k * X ≤ k * Y) : X ≤ Y := by
+  by_cases c : X ≤ Y
+  · exact c
+  · have e : k * X - k * Y - k = k * (X - Y - 1) := by ring
+    have := Int.mul_nonneg (show 0 ≤ k by omega) (show 0 ≤ X - Y - 1 by omega)
+    omega
+
+/-! ## Updates on mistakes -/
+
+/-- Samples: vector and label (`true` = +1). -/
+abbrev Sample := Vec × Bool
+
+def lab : Bool → Int
+  | true => 1
+  | false => -1
+
+theorem lab_sq (b : Bool) : lab b * lab b = 1 := by cases b <;> decide
+
+def zeros : Nat → Vec
+  | 0 => []
+  | n + 1 => 0 :: zeros n
+
+theorem len_zeros : (n : Nat) → (zeros n).length = n
+  | 0 => by rw [zeros, List.length_nil]
+  | n + 1 => by rw [zeros, List.length_cons, len_zeros n]
+
+theorem dot_zeros : (n : Nat) → (u : Vec) → dot u (zeros n) = 0
+  | 0, u => by rw [zeros, dot_nil_r]
+  | n + 1, [] => by rw [dot_nil_l]
+  | n + 1, c :: u => by rw [zeros, dot_cc, dot_zeros n u]; ring
+
+theorem dot_self_nonneg : (a : Vec) → 0 ≤ dot a a
+  | [] => by rw [dot_nil_l]; omega
+  | p :: a => by rw [dot_cc]; have := Int.mul_self_nonneg p; have := dot_self_nonneg a; omega
+
+theorem cast_succ (k : Nat) (g : Int) : ((k + 1 : Nat) : Int) * g = (k : Int) * g + g := by
+  rw [Int.natCast_add]; show ((k : Int) + 1) * g = (k : Int) * g + g; ring
+
+/-- `Upd S w k`: `w` is reached from zero by `k` mistake-driven updates on samples of `S`. -/
+inductive Upd (n : Nat) (S : List Sample) : Vec → Nat → Prop where
+  | zero : Upd n S (zeros n) 0
+  | step {w : Vec} {k : Nat} {s : Sample} : Upd n S w k → s ∈ S →
+      lab s.2 * dot w s.1 ≤ 0 → Upd n S (addS w (lab s.2) s.1) (k + 1)
+
+abbrev Separable (n : Nat) (S : List Sample) (u : Vec) (g R2 : Int) : Prop :=
+  u.length = n ∧ 0 < g ∧ ∀ s, s ∈ S → s.1.length = n ∧ g ≤ lab s.2 * dot u s.1 ∧ dot s.1 s.1 ≤ R2
+
+theorem upd_inv (n : Nat) (S : List Sample) (u : Vec) (g R2 : Int) (sep : Separable n S u g R2) {w : Vec} {k : Nat}
+    (h : Upd n S w k) : w.length = n ∧ (k : Int) * g ≤ dot u w ∧ dot w w ≤ (k : Int) * R2 := by
+  obtain ⟨hu, hg, hs⟩ := sep
+  induction h with
+  | zero =>
+    refine ⟨len_zeros n, ?_, ?_⟩
+    · rw [dot_zeros]; show (0 : Int) * g ≤ 0; omega
+    · rw [dot_zeros]; show (0 : Int) ≤ (0 : Int) * R2; omega
+  | @step w k s _ m mis ih =>
+    obtain ⟨lw, lo, hi⟩ := ih
+    obtain ⟨lx, mg, rx⟩ := hs s m
+    refine ⟨by rw [len_addS w s.1 _ (by rw [lw, lx])]; exact lw, ?_, ?_⟩
+    · rw [dot_addS u w s.1 _ (by rw [hu, lw]) (by rw [lw, lx]), cast_succ]
+      omega
+    · rw [cast_succ, norm_addS w s.1 _ (by rw [lw, lx])]
+      have : 2 * lab s.2 * dot w s.1 = 2 * (lab s.2 * dot w s.1) := by ring
+      have : lab s.2 * lab s.2 * dot s.1 s.1 = dot s.1 s.1 := by rw [lab_sq]; ring
+      omega
+
+/-- `k² γ² ≤ k R² (u·u)` after `k` updates. -/
+theorem conv_sq (n : Nat) (S : List Sample) (u : Vec) (g R2 : Int) (sep : Separable n S u g R2) {w : Vec} {k : Nat}
+    (h : Upd n S w k) : (k : Int) * ((k : Int) * (g * g)) ≤ (k : Int) * (R2 * dot u u) := by
+  obtain ⟨lw, lo, hi⟩ := upd_inv n S u g R2 sep h
+  have hg := sep.2.1
+  have kg0 : 0 ≤ (k : Int) * g := Int.mul_nonneg (Int.natCast_nonneg k) (by omega)
+  have s1 := sq_mono _ _ kg0 lo
+  have s2 := cauchy_schwarz u w (by rw [sep.1, lw])
+  have s3 := Int.mul_nonneg (dot_self_nonneg u) (show 0 ≤ (k : Int) * R2 - dot w w by omega)
+  have e1 : dot u u * ((k : Int) * R2 - dot w w) = (k : Int) * (R2 * dot u u) - dot u u * dot w w := by ring
+  have e2 : (k : Int) * g * ((k : Int) * g) = (k : Int) * ((k : Int) * (g * g)) := by ring
+  omega
+
+/-- **Perceptron convergence** (Novikoff): at most `R²(u·u)/γ²` updates. -/
+theorem convergence (n : Nat) (S : List Sample) (u : Vec) (g R2 : Int) (sep : Separable n S u g R2) {w : Vec} {k : Nat}
+    (h : Upd n S w k) (hk : 0 < k) : (k : Int) * (g * g) ≤ R2 * dot u u :=
+  cancel_pos _ _ _ (Int.natCast_pos hk) (conv_sq n S u g R2 sep h)
+
+/-! ## Training -/
+
+def pass : List Sample → Vec → Nat → Vec × Nat
+  | [], w, k => (w, k)
+  | s :: L, w, k => if lab s.2 * dot w s.1 ≤ 0 then pass L (addS w (lab s.2) s.1) (k + 1) else pass L w k
+
+theorem pass_nil (w : Vec) (k : Nat) : pass [] w k = (w, k) := by rw [pass]
+theorem pass_cons (s : Sample) (L : List Sample) (w : Vec) (k : Nat) :
+    pass (s :: L) w k = if lab s.2 * dot w s.1 ≤ 0 then pass L (addS w (lab s.2) s.1) (k + 1) else pass L w k := by
+  rw [pass]
+
+abbrev Correct (L : List Sample) (w : Vec) : Prop := ∀ s, s ∈ L → 0 < lab s.2 * dot w s.1
+
+theorem pass_spec (n : Nat) (S : List Sample) : (L : List Sample) → (w : Vec) → (k : Nat) → (∀ s, s ∈ L → s ∈ S) →
+    Upd n S w k → Upd n S (pass L w k).1 (pass L w k).2 ∧ k ≤ (pass L w k).2 ∧
+      ((pass L w k).2 = k → (pass L w k).1 = w ∧ Correct L w)
+  | [], w, k, _, h => by
+    rw [pass_nil]
+    exact ⟨h, show k ≤ k by omega, fun _ => ⟨rfl, fun s m => by cases m⟩⟩
+  | s :: L, w, k, sub, h => by
+    have subL : ∀ t, t ∈ L → t ∈ S := fun t m => sub t (List.mem_cons_of_mem s m)
+    rw [pass_cons]
+    by_cases c : lab s.2 * dot w s.1 ≤ 0
+    · rw [if_pos c]
+      obtain ⟨u1, u2, _⟩ := pass_spec n S L _ (k + 1) subL (Upd.step h (sub s (List.mem_cons_self s L)) c)
+      exact ⟨u1, by omega, fun e => by omega⟩
+    · rw [if_neg c]
+      obtain ⟨u1, u2, u3⟩ := pass_spec n S L w k subL h
+      refine ⟨u1, u2, fun e => ⟨(u3 e).1, fun t m => ?_⟩⟩
+      cases List.mem_cons.mp m with
+      | inl k2 => rw [k2]; omega
+      | inr k2 => exact (u3 e).2 t k2
+
+def stopOr (k : Nat) (r r' : Vec × Nat) : Vec × Nat := if r.2 = k then r else r'
+
+def trainF (S : List Sample) : Nat → Vec → Nat → Vec × Nat
+  | 0, w, k => (w, k)
+  | f + 1, w, k => stopOr k (pass S w k) (trainF S f (pass S w k).1 (pass S w k).2)
+
+/-- Run passes over the data until one makes no mistake (at most `f` passes). -/
+def train (n : Nat) (S : List Sample) (f : Nat) : Vec := (trainF S f (zeros n) 0).1
+
+theorem trainF_zero (S : List Sample) (w : Vec) (k : Nat) : trainF S 0 w k = (w, k) := by rw [trainF]
+theorem trainF_succ (S : List Sample) (f : Nat) (w : Vec) (k : Nat) :
+    trainF S (f + 1) w k = stopOr k (pass S w k) (trainF S f (pass S w k).1 (pass S w k).2) := by rw [trainF]
+
+theorem trainF_spec (n : Nat) (S : List Sample) : (f : Nat) → (w : Vec) → (k : Nat) → Upd n S w k →
+    Upd n S (trainF S f w k).1 (trainF S f w k).2 ∧ (k + f ≤ (trainF S f w k).2 ∨ Correct S (trainF S f w k).1)
+  | 0, w, k, h => by rw [trainF_zero]; exact ⟨h, Or.inl (show k + 0 ≤ k by omega)⟩
+  | f + 1, w, k, h => by
+    rw [trainF_succ, stopOr]
+    obtain ⟨p1, p2, p3⟩ := pass_spec n S S w k (fun s m => m) h
+    by_cases e : (pass S w k).2 = k
+    · rw [if_pos e]
+      obtain ⟨ew, cw⟩ := p3 e
+      refine ⟨p1, Or.inr ?_⟩
+      rw [ew]; exact cw
+    · rw [if_neg e]
+      obtain ⟨t1, t2⟩ := trainF_spec n S f _ _ p1
+      refine ⟨t1, ?_⟩
+      cases t2 with
+      | inl lt => exact Or.inl (by omega)
+      | inr c => exact Or.inr c
+
+/-- **Training separates the data** once the number of passes exceeds `R²(u·u)/γ²`. -/
+theorem train_separates (n : Nat) (S : List Sample) (u : Vec) (g R2 : Int) (sep : Separable n S u g R2) (f : Nat)
+    (hf : R2 * dot u u < (f : Int) * (g * g)) : Correct S (train n S f) unfolding train := by
+  by_cases fz : f = 0
+  · intro s m
+    exfalso
+    have r := (sep.2.2 s m).2.2
+    have := dot_self_nonneg s.1
+    have := Int.mul_nonneg (show 0 ≤ R2 by omega) (dot_self_nonneg u)
+    rw [fz] at hf
+    have h0 : ((0 : Nat) : Int) * (g * g) = 0 := by ring
+    omega
+  have fpos : 0 < f := by omega
+  obtain ⟨t1, t2⟩ := trainF_spec n S f (zeros n) 0 Upd.zero
+  cases t2 with
+  | inr c => exact c
+  | inl lt =>
+    exfalso
+    have hg := sep.2.1
+    have pos : 0 < (trainF S f (zeros n) 0).2 := by omega
+    have cv := convergence n S u g R2 sep t1 pos
+    have gg := Int.mul_self_nonneg g
+    have le' : (f : Int) ≤ ((trainF S f (zeros n) 0).2 : Int) := Int.natCast_le.mpr (by omega)
+    have mono := Int.mul_nonneg (show 0 ≤ ((trainF S f (zeros n) 0).2 : Int) - (f : Int) by omega) gg
+    have e : (((trainF S f (zeros n) 0).2 : Int) - (f : Int)) * (g * g) =
+        ((trainF S f (zeros n) 0).2 : Int) * (g * g) - (f : Int) * (g * g) := by ring
+    omega
+
+end Perceptron
+end Leecs

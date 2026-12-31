@@ -73,3 +73,4 @@ before writing `.lee` files: Lee looks like Lean 4 but is not Lean. Never edit t
 - Wrapper Bool defs used with a lemma about their body (`stepOK s := !inv s || …`) must be `abbrev`.
 - A list computed with `++` needs `unfolding … List.append := rfl`.
 - Before adding a module, `ls src/Leecs/` including the top level: `Leecs.BST`, `Stack`, `Queue` live there.
+- `a && b && c` groups as `a && (b && c)` in Lee: split with `and_tt` on `.2`, not `.1`.

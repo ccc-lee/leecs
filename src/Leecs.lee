@@ -70,3 +70,4 @@ import Leecs.Complexity.ThreeSAT
 import Leecs.Distributed.Lamport
 import Leecs.Distributed.Peterson
 import Leecs.Distributed.TwoPhase
+import Leecs.Hardware.MSI

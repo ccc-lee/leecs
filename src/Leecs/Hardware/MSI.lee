@@ -1,0 +1,159 @@
+/-! # Cache coherence: the MSI protocol
+
+Three caches share one memory block over an atomic bus. Each line is
+Modified, Shared or Invalid, and carries a bit `fresh`: whether it holds the
+latest written value; `mem` says the same of memory.
+- read miss: a Modified line elsewhere writes back and becomes Shared; the
+  reader gets memory's copy, Shared;
+- write: every other line is invalidated, the writer becomes Modified with the
+  new (latest) value, memory is stale;
+- eviction: a Modified line writes back first.
+Proved from the inductive invariant `inv` (432 states, case analysis):
+- **`swmr`**: single writer, multiple readers: a Modified line leaves every
+  other line Invalid;
+- **`coherent`**: every valid line holds the latest value, so every read hit
+  returns the last write. -/
+import Std.Arith
+
+namespace Leecs
+namespace MSI
+
+inductive Mode where
+  | M | S | I
+
+structure Line where
+  st : Mode
+  fresh : Bool
+
+structure St where
+  a : Line
+  b : Line
+  c : Line
+  mem : Bool
+
+inductive Cpu where
+  | a | b | c
+
+def get (s : St) : Cpu → Line
+  | .a => s.a
+  | .b => s.b
+  | .c => s.c
+
+def set (s : St) : Cpu → Line → St
+  | .a, x => ⟨x, s.b, s.c, s.mem⟩
+  | .b, x => ⟨s.a, x, s.c, s.mem⟩
+  | .c, x => ⟨s.a, s.b, x, s.mem⟩
+
+def isM : Mode → Bool
+  | .M => true
+  | _ => false
+
+def isI : Mode → Bool
+  | .I => true
+  | _ => false
+
+def withMem (s : St) (m : Bool) : St := ⟨s.a, s.b, s.c, m⟩
+
+def inval : Line := ⟨.I, false⟩
+
+/-- A Modified line writes back and becomes Shared. -/
+def wb (s : St) (j : Cpu) : St :=
+  if isM (get s j).st = true then set (withMem s (get s j).fresh) j ⟨.S, (get s j).fresh⟩ else s
+
+def readMiss (s : St) (i : Cpu) : List St :=
+  if isI (get s i).st = true then
+    let s1 := wb (wb (wb s .a) .b) .c
+    [set s1 i ⟨.S, s1.mem⟩]
+  else []
+
+def write (s : St) (i : Cpu) : List St :=
+  [set ⟨inval, inval, inval, false⟩ i ⟨.M, true⟩]
+
+def evict (s : St) (i : Cpu) : List St :=
+  match (get s i).st with
+  | .M => [set (withMem s (get s i).fresh) i inval]
+  | .S => [set s i inval]
+  | .I => []
+
+def ops (s : St) (i : Cpu) : List St := readMiss s i ++ write s i ++ evict s i
+
+def next (s : St) : List St := ops s .a ++ ops s .b ++ ops s .c
+
+def init : St := ⟨inval, inval, inval, true⟩
+
+inductive Reach : St → Prop where
+  | init : Reach init
+  | step {s u : St} : Reach s → u ∈ next s → Reach u
+
+/-! ## The invariant -/
+
+def excl (x y : Line) : Bool := !isM x.st || isI y.st
+def ok (x : Line) : Bool := isI x.st || x.fresh
+
+/-- Single writer, multiple readers: a Modified line excludes every other valid line. -/
+def swmrB (s : St) : Bool :=
+  excl s.a s.b && excl s.a s.c && excl s.b s.a && excl s.b s.c && excl s.c s.a && excl s.c s.b
+
+/-- Every valid line is fresh. -/
+def coherentB (s : St) : Bool := ok s.a && ok s.b && ok s.c
+
+def inv (s : St) : Bool :=
+  swmrB s && coherentB s && (isM s.a.st || isM s.b.st || isM s.c.st || s.mem)
+
+def allB (f : St → Bool) : List St → Bool
+  | [] => true
+  | x :: l => f x && allB f l
+
+theorem and_tt (a b : Bool) (h : (a && b) = true) : a = true ∧ b = true := by
+  revert h; cases a <;> cases b <;> intro h
+  · cases h
+  · cases h
+  · cases h
+  · exact ⟨rfl, rfl⟩
+
+theorem allB_mem (f : St → Bool) : (l : List St) → allB f l = true → ∀ x, x ∈ l → f x = true
+  | [], _, x, m => by cases m
+  | y :: l, h, x, m => by
+    rw [allB] at h
+    have k := and_tt _ _ h
+    cases List.mem_cons.mp m with
+    | inl e => rw [e]; exact k.1
+    | inr e => exact allB_mem f l k.2 x e
+
+theorem or_left_false (a b : Bool) (h : (!a || b) = true) (ha : a = true) : b = true := by
+  rw [ha] at h; exact h
+
+abbrev stepOK (s : St) : Bool := !inv s || allB inv (next s)
+
+theorem all_states (P : St → Bool)
+    (h : ∀ x1 x2 x3 : Mode, ∀ y1 y2 y3 m : Bool, P ⟨⟨x1, y1⟩, ⟨x2, y2⟩, ⟨x3, y3⟩, m⟩ = true) (s : St) : P s = true := by
+  cases s with
+  | mk a b c m =>
+    cases a with
+    | mk x1 y1 =>
+      cases b with
+      | mk x2 y2 =>
+        cases c with
+        | mk x3 y3 => exact h x1 x2 x3 y1 y2 y3 m
+
+theorem stepOK_all (s : St) : stepOK s = true :=
+  all_states stepOK (fun x1 x2 x3 y1 y2 y3 m => by
+    cases x1 <;> cases x2 <;> cases x3 <;> cases y1 <;> cases y2 <;> cases y3 <;> cases m <;> decide) s
+
+theorem inv_reach (s : St) (h : Reach s) : inv s = true := by
+  induction h with
+  | init => decide
+  | step _ m ih => exact allB_mem inv _ (or_left_false _ _ (stepOK_all _) ih) _ m
+
+theorem inv_parts (s : St) (h : inv s = true) : swmrB s = true ∧ coherentB s = true unfolding inv := by
+  have k := and_tt _ _ h
+  exact ⟨k.1, (and_tt _ _ k.2).1⟩
+
+/-- **Single writer, multiple readers.** -/
+theorem swmr (s : St) (h : Reach s) : swmrB s = true := (inv_parts s (inv_reach s h)).1
+
+/-- **Coherence**: every valid line holds the latest value. -/
+theorem coherent (s : St) (h : Reach s) : coherentB s = true := (inv_parts s (inv_reach s h)).2
+
+end MSI
+end Leecs

@@ -1,0 +1,40 @@
+-- MSI cache coherence: explore all reachable states; a protocol that forgets
+-- to invalidate on write breaks coherence.
+import Leecs.Hardware.MSI
+
+open Leecs Leecs.MSI
+
+def modeN : Mode → String
+  | .M => "M" | .S => "S" | .I => "I"
+def lineN (x : Line) : String := modeN x.st ++ (if x.fresh then "+" else "-")
+def showS (s : St) : String := s!"{lineN s.a} {lineN s.b} {lineN s.c} mem{if s.mem then "+" else "-"}"
+
+def addNew (seen : List St) : List St → List St
+  | [] => seen
+  | u :: us => if seen.any (fun v => showS v == showS u) then addNew seen us else addNew (seen ++ [u]) us
+
+def explore (nx : St → List St) : Nat → List St → List St
+  | 0, seen => seen
+  | n + 1, seen => explore nx n (addNew seen (seen.flatMap nx))
+
+/-- Write without invalidating the other caches (they keep stale Shared copies). -/
+def badWrite (s : St) (i : Cpu) : List St :=
+  [set (withMem ⟨⟨s.a.st, false⟩, ⟨s.b.st, false⟩, ⟨s.c.st, false⟩, false⟩ false) i ⟨.M, true⟩]
+
+def badNext (s : St) : List St :=
+  [Cpu.a, Cpu.b, Cpu.c].flatMap (fun i => readMiss s i ++ badWrite s i ++ evict s i)
+
+def R : List St := explore next 8 [init]
+def B : List St := explore badNext 8 [init]
+
+def lines : List String :=
+  [s!"MSI: {R.length} reachable states; single writer {R.all swmrB}; coherent {R.all coherentB}",
+   s!"no invalidation: {B.length} states; coherent {B.all coherentB}",
+   s!"  e.g. {(B.filter (fun s => !coherentB s)).headD init |> showS}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: MSI: 11 reachable states; single writer true; coherent true
+-- expect: no invalidation: 84 states; coherent false
+-- expect:   e.g. S- M+ I- mem-

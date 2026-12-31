@@ -1,0 +1,31 @@
+-- Merkle trees: proofs verify, tampering is caught, and a weak hash lets a forgery through.
+import Leecs.Crypto.Merkle
+
+open Leecs Leecs.Merkle Leecs.Merkle.MT
+
+/-- An injective hash: leaves even, nodes odd via the Cantor pairing. -/
+def hl (d : Nat) : Nat := 2 * d
+def hn (a b : Nat) : Nat := 2 * ((a + b) * (a + b + 1) / 2 + b) + 1
+
+/-- A toy hash with collisions. -/
+def wl (d : Nat) : Nat := d % 97
+def wn (a b : Nat) : Nat := (a + b) % 97
+
+def t : MT := node (node (node (leaf 10) (leaf 11)) (node (leaf 12) (leaf 13)))
+                   (node (node (leaf 14) (leaf 15)) (node (leaf 16) (leaf 17)))
+
+def addr : List Bool := [true, false, true]   -- the leaf holding 15
+
+def lines : List String :=
+  let p := proof hl hn t addr
+  let q := proof wl wn t addr
+  [s!"leaf at {addr}: {get t addr}; proof has {p.length} sibling hashes",
+   s!"verify 15: {verify hl hn (Merkle.hash hl hn t) 15 p}; verify 16 with the same proof: {verify hl hn (Merkle.hash hl hn t) 16 p}",
+   s!"toy hash: verify 15: {verify wl wn (Merkle.hash wl wn t) 15 q}; forged 112 (= 15 + 97): {verify wl wn (Merkle.hash wl wn t) 112 q}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: leaf at [true, false, true]: (some 15); proof has 3 sibling hashes
+-- expect: verify 15: true; verify 16 with the same proof: false
+-- expect: toy hash: verify 15: true; forged 112 (= 15 + 97): true

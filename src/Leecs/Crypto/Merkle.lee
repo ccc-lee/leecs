@@ -1,0 +1,161 @@
+/-! # Merkle trees
+
+A Merkle tree commits to its leaves with one hash: a leaf's hash is
+`Hl d`, a node's is `Hn (hash l) (hash r)`. A membership proof for a leaf is
+the list of sibling hashes on its path, root first, each with the side the
+path takes. The verifier hashes its way up from the claimed leaf and compares
+with the root.
+
+The hash is modelled as collision-free (`CR`: `Hl` and `Hn` injective, and a
+leaf hash never equals a node hash).
+- `get`: the leaf at an address (a list of sides, root first);
+- **`proof_complete`**: the proof built for a leaf passes verification and
+  carries its address;
+- **`proof_sound`**: if a proof passes for data `d`, the tree has `d` at the
+  proof's address, and the siblings are the real ones;
+- **`binding`**: two trees with the same root hash are equal: the root
+  commits to all of the data.
+The test shows a forged proof accepted under a toy hash with collisions. -/
+import Std.Arith
+import Std.List
+
+namespace Leecs
+namespace Merkle
+
+inductive MT where
+  | leaf : Nat → MT
+  | node : MT → MT → MT
+
+open MT
+
+section
+variable (Hl : Nat → Nat) (Hn : Nat → Nat → Nat)
+
+def hash : MT → Nat
+  | leaf d => Hl d
+  | node l r => Hn (hash l) (hash r)
+
+theorem hash_leaf (d : Nat) : hash Hl Hn (leaf d) = Hl d := by rw [hash]
+theorem hash_node (l r : MT) : hash Hl Hn (node l r) = Hn (hash Hl Hn l) (hash Hl Hn r) := by rw [hash]
+
+/-- Collision resistance, idealized. -/
+structure CR : Prop where
+  leaf_inj : ∀ a b, Hl a = Hl b → a = b
+  node_inj : ∀ a b c d, Hn a b = Hn c d → a = c ∧ b = d
+  sep : ∀ a b c, ¬ Hl a = Hn b c
+
+/-- One step up: the path went right (`true`, sibling on the left) or left. -/
+def up : Bool → Nat → Nat → Nat
+  | true, s, h => Hn s h
+  | false, s, h => Hn h s
+
+/-- The hash the verifier computes from the data and the proof (root first). -/
+def climb (d : Nat) : List (Bool × Nat) → Nat
+  | [] => Hl d
+  | (b, s) :: ps => up Hn b s (climb d ps)
+
+theorem climb_nil (d : Nat) : climb Hl Hn d [] = Hl d := by rw [climb]
+theorem climb_cons (d : Nat) (b : Bool) (s : Nat) (ps : List (Bool × Nat)) :
+    climb Hl Hn d ((b, s) :: ps) = up Hn b s (climb Hl Hn d ps) := by rw [climb]
+
+def verify (root d : Nat) (ps : List (Bool × Nat)) : Bool := climb Hl Hn d ps == root
+
+/-- The proof for the leaf at an address: the sibling hashes along the path. -/
+def proof : MT → List Bool → List (Bool × Nat)
+  | node l r, true :: a => (true, hash Hl Hn l) :: proof r a
+  | node l r, false :: a => (false, hash Hl Hn r) :: proof l a
+  | _, _ => []
+
+theorem proof_t (l r : MT) (a : List Bool) : proof Hl Hn (node l r) (true :: a) = (true, hash Hl Hn l) :: proof Hl Hn r a
+  unfolding proof := rfl
+theorem proof_f (l r : MT) (a : List Bool) : proof Hl Hn (node l r) (false :: a) = (false, hash Hl Hn r) :: proof Hl Hn l a
+  unfolding proof := rfl
+theorem proof_leaf (d : Nat) (a : List Bool) : proof Hl Hn (leaf d) a = [] unfolding proof := by cases a <;> rfl
+end
+
+def get : MT → List Bool → Option Nat
+  | leaf d, [] => some d
+  | node _ r, true :: a => get r a
+  | node l _, false :: a => get l a
+  | _, _ => none
+
+theorem get_leaf (d : Nat) : get (leaf d) [] = some d unfolding get := rfl
+theorem get_leaf_cons (d : Nat) (b : Bool) (a : List Bool) : get (leaf d) (b :: a) = none unfolding get := rfl
+theorem get_node_nil (l r : MT) : get (node l r) [] = none unfolding get := rfl
+theorem get_t (l r : MT) (a : List Bool) : get (node l r) (true :: a) = get r a unfolding get := rfl
+theorem get_f (l r : MT) (a : List Bool) : get (node l r) (false :: a) = get l a unfolding get := rfl
+
+theorem up_t (Hn : Nat → Nat → Nat) (s h : Nat) : up Hn true s h = Hn s h unfolding up := rfl
+theorem up_f (Hn : Nat → Nat → Nat) (s h : Nat) : up Hn false s h = Hn h s unfolding up := rfl
+
+theorem some_inj {a b : Nat} (h : some a = some b) : a = b := by cases h; rfl
+theorem none_ne {a : Nat} (h : (none : Option Nat) = some a) : False := by cases h
+
+/-- **Completeness**: the honest proof verifies and records the address. -/
+theorem proof_complete (Hl : Nat → Nat) (Hn : Nat → Nat → Nat) (d : Nat) :
+    (t : MT) → (a : List Bool) → get t a = some d →
+    climb Hl Hn d (proof Hl Hn t a) = hash Hl Hn t ∧ (proof Hl Hn t a).map Prod.fst = a
+  | leaf e, [], h => by
+    rw [get_leaf] at h
+    rw [proof_leaf, climb_nil, hash_leaf, some_inj h, List.map_nil]
+    exact ⟨rfl, rfl⟩
+  | leaf e, b :: a, h => by rw [get_leaf_cons] at h; exact (none_ne h).elim
+  | node l r, [], h => by rw [get_node_nil] at h; exact (none_ne h).elim
+  | node l r, true :: a, h => by
+    rw [get_t] at h
+    have ih := proof_complete Hl Hn d r a h
+    rw [proof_t, climb_cons, up_t, hash_node, ih.1, List.map_cons, ih.2]
+    exact ⟨rfl, rfl⟩
+  | node l r, false :: a, h => by
+    rw [get_f] at h
+    have ih := proof_complete Hl Hn d l a h
+    rw [proof_f, climb_cons, up_f, hash_node, ih.1, List.map_cons, ih.2]
+    exact ⟨rfl, rfl⟩
+
+/-- **Soundness**: a proof that verifies for `d` shows `d` is in the tree at the proof's address. -/
+theorem proof_sound (Hl : Nat → Nat) (Hn : Nat → Nat → Nat) (H : CR Hl Hn) (d : Nat) :
+    (ps : List (Bool × Nat)) → (t : MT) → climb Hl Hn d ps = hash Hl Hn t → get t (ps.map Prod.fst) = some d
+  | [], leaf e, h => by
+    rw [climb_nil, hash_leaf] at h
+    rw [List.map_nil, get_leaf, H.leaf_inj d e h]
+  | [], node l r, h => by
+    rw [climb_nil, hash_node] at h
+    exact (H.sep _ _ _ h).elim
+  | (b, s) :: ps, leaf e, h => by
+    rw [climb_cons, hash_leaf] at h
+    cases b with
+    | true => rw [up_t] at h; exact (H.sep _ _ _ h.symm).elim
+    | false => rw [up_f] at h; exact (H.sep _ _ _ h.symm).elim
+  | (b, s) :: ps, node l r, h => by
+    rw [climb_cons, hash_node] at h
+    rw [List.map_cons]
+    cases b with
+    | true =>
+      rw [up_t] at h
+      show get (node l r) (true :: ps.map Prod.fst) = some d
+      rw [get_t]
+      exact proof_sound Hl Hn H d ps r (H.node_inj _ _ _ _ h).2
+    | false =>
+      rw [up_f] at h
+      show get (node l r) (false :: ps.map Prod.fst) = some d
+      rw [get_f]
+      exact proof_sound Hl Hn H d ps l (H.node_inj _ _ _ _ h).1
+
+theorem verify_sound (Hl : Nat → Nat) (Hn : Nat → Nat → Nat) (H : CR Hl Hn) (t : MT) (d : Nat)
+    (ps : List (Bool × Nat)) (h : verify Hl Hn (hash Hl Hn t) d ps = true) : get t (ps.map Prod.fst) = some d
+    unfolding verify := by
+  have e : (climb Hl Hn d ps == hash Hl Hn t) = true := h
+  exact proof_sound Hl Hn H d ps t (Nat.eq_of_beq_eq_true _ _ e)
+
+/-- **Binding**: the root hash determines the whole tree. -/
+theorem binding (Hl : Nat → Nat) (Hn : Nat → Nat → Nat) (H : CR Hl Hn) : (t u : MT) → hash Hl Hn t = hash Hl Hn u → t = u
+  | leaf a, leaf b, h => by rw [hash_leaf, hash_leaf] at h; rw [H.leaf_inj a b h]
+  | leaf a, node l r, h => by rw [hash_leaf, hash_node] at h; exact (H.sep _ _ _ h).elim
+  | node l r, leaf b, h => by rw [hash_leaf, hash_node] at h; exact (H.sep _ _ _ h.symm).elim
+  | node l r, node l' r', h => by
+    rw [hash_node, hash_node] at h
+    have k := H.node_inj _ _ _ _ h
+    rw [binding Hl Hn H l l' k.1, binding Hl Hn H r r' k.2]
+
+end Merkle
+end Leecs

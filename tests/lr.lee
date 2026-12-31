@@ -1,0 +1,57 @@
+-- SLR(1) parsing of a left-recursive expression grammar, checked against a recognizer.
+import Leecs.Parsing.LR
+
+open Leecs Leecs.LR
+
+-- E → E + T | T,  T → T * F | F,  F → ( E ) | i       (+ = 1, * = 2, ( = 3, ) = 4, i = 5)
+def expr : G := ⟨[(0, [Sym.n 0, Sym.t 1, Sym.n 1]), (0, [Sym.n 1]), (1, [Sym.n 1, Sym.t 2, Sym.n 2]), (1, [Sym.n 2]),
+  (2, [Sym.t 3, Sym.n 0, Sym.t 4]), (2, [Sym.t 5])], 0⟩
+
+-- E → E + E | i (ambiguous)
+def amb : G := ⟨[(0, [Sym.n 0, Sym.t 1, Sym.n 0]), (0, [Sym.t 5])], 0⟩
+
+def bindO (k : List Nat → Option (List Nat)) : Option (List Nat) → Option (List Nat)
+  | some r => k r
+  | none => none
+
+def closeP : Option (List Nat) → Option (List Nat)
+  | some (4 :: r) => some r
+  | _ => none
+
+/-- An independent recognizer by recursive descent; mode 0 = E, 1 = E', 2 = T, 3 = T', 4 = F. -/
+def rd : Nat → Nat → List Nat → Option (List Nat)
+  | 0, _, _ => none
+  | f + 1, 0, w => bindO (rd f 1) (rd f 2 w)
+  | f + 1, 1, 1 :: r => bindO (rd f 1) (rd f 2 r)
+  | _ + 1, 1, r => some r
+  | f + 1, 2, w => bindO (rd f 3) (rd f 4 w)
+  | f + 1, 3, 2 :: r => bindO (rd f 3) (rd f 4 r)
+  | _ + 1, 3, r => some r
+  | _ + 1, 4, 5 :: r => some r
+  | f + 1, 4, 3 :: r => closeP (rd f 0 r)
+  | _ + 1, _, _ => none
+
+def recog (w : List Nat) : Bool := rd (6 * w.length + 10) 0 w == some []
+
+/-- All words of length exactly `n`. -/
+def wordsN : Nat → List (List Nat)
+  | 0 => [[]]
+  | n + 1 => (wordsN n).flatMap (fun w => [1, 2, 3, 4, 5].map (fun c => c :: w))
+
+def allWords (n : Nat) : List (List Nat) := (List.range (n + 1)).flatMap wordsN
+
+def report (tb : Tables) (tb2 : Tables) (ws : List (List Nat)) (las : List (Option Nat)) : List String :=
+  [s!"expression grammar: {tb.C.length} LR(0) states, conflicts {conflicts expr tb las}",
+   s!"i+i*i: {slrWith expr tb 100 [5, 1, 5, 2, 5]}, (i+i)*i: {slrWith expr tb 100 [3, 5, 1, 5, 4, 2, 5]}, i+*i: {slrWith expr tb 100 [5, 1, 2, 5]}",
+   s!"all {ws.length} words of length ≤ 5: SLR parser = recognizer: {ws.all (fun w => slrWith expr tb 100 w == recog w)}, accepted {(ws.filter (fun w => slrWith expr tb 100 w)).length}",
+   s!"ambiguous E → E + E | i: conflicts {conflicts amb tb2 las}"]
+
+def lines : List String := report (tables expr 20) (tables amb 20) (allWords 5) [none, some 1, some 2, some 3, some 4, some 5]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: expression grammar: 12 LR(0) states, conflicts []
+-- expect: i+i*i: true, (i+i)*i: true, i+*i: false
+-- expect: all 3906 words of length ≤ 5: SLR parser = recognizer: true, accepted 15
+-- expect: ambiguous E → E + E | i: conflicts [(4, (some 1))]

@@ -153,6 +153,7 @@ lee test         # run tests/
 | `Leecs.Verify.SepLogic` | Separation logic | frame property, safety monotonicity, frame rule, small axioms |
 | `Leecs.Crypto.Shamir` | Shamir secret sharing | root bound, Lagrange interpolation, reconstruction, secrecy |
 | `Leecs.Crypto.Schnorr` | Schnorr identification | completeness, special soundness (extractor), honest-verifier zero knowledge |
+| `Leecs.Parsing.LR` | LR parsing | shift-reduce soundness for any tables; SLR(1) construction (items, closure, goto, FOLLOW) |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

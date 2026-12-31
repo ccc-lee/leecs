@@ -1,0 +1,367 @@
+/-! # LR parsing: shift-reduce soundness and SLR(1) tables
+
+A shift-reduce parser keeps a stack of `(state, symbol)` pairs. Given an
+action table (`shift s'`, `reduce A → α`, `accept`) and a goto table, it
+shifts the next terminal, or pops the right-hand side `α` (checking that the
+popped symbols are `α`) and pushes `A` with the goto state, until it accepts.
+Each stack entry also carries, as a ghost, the part of the input it derives.
+- `popK_spec`: popping keeps the yields in order;
+- **`lr_sound`**: whatever the tables, if every reduce entry is a grammar rule,
+  then every stack entry derives its yield and the yields spell the consumed
+  input, so an accepted word is in the language (**`slr_sound`**).
+The SLR(1) construction (Knuth 1965, DeRemer 1971): LR(0) items `A → α•β`,
+`closure` and `goto`, the canonical collection of item sets by search, shift
+on terminals, reduce `A → α` on FOLLOW(A) (from `Parsing.LL1`), accept on the
+end marker in the state holding the augmented item `S' → S•`. Completeness
+depends on the grammar being SLR(1); the test checks a left-recursive
+expression grammar (not LL(1)) against a recognizer on all short words. -/
+import Std.Arith
+import Std.List
+import Std.ListLemmas
+import Leecs.Prelude
+import Leecs.Automata.PDA
+import Leecs.Parsing.LL1
+
+namespace Leecs
+namespace LR
+
+open Leecs.CFG (Yields yields_single)
+open Leecs.LL1 (yields_cat)
+
+abbrev S := Sym Nat Nat
+abbrev G := CFG Nat Nat
+
+inductive Act where
+  | shift (s : Nat)
+  | reduce (A : Nat) (rhs : List S)
+  | accept
+
+/-- A stack entry: state, symbol, and (ghost) the input it derives. -/
+abbrev E := Nat × S × List Nat
+
+def catSt : List E → List Nat
+  | [] => []
+  | e :: st => catSt st ++ e.2.2
+
+def catL : List E → List Nat
+  | [] => []
+  | e :: l => e.2.2 ++ catL l
+
+def syms : List E → List S
+  | [] => []
+  | e :: l => e.2.1 :: syms l
+
+def topState : List E → Nat
+  | [] => 0
+  | e :: _ => e.1
+
+def hd? : List Nat → Option Nat
+  | [] => none
+  | c :: _ => some c
+
+/-- Pop `k` entries; the popped ones come out bottom first. -/
+def popK : Nat → List E → List E → Option (List E × List E)
+  | 0, st, acc => some (acc, st)
+  | _ + 1, [], _ => none
+  | k + 1, e :: st, acc => popK k st (e :: acc)
+
+def isAcc (start : Nat) : List E → List Nat → Bool
+  | [(_, Sym.n A, _)], [] => decide (A = start)
+  | _, _ => false
+
+theorem catSt_nil : catSt [] = [] := by rw [catSt]
+theorem catSt_cons (e : E) (st : List E) : catSt (e :: st) = catSt st ++ e.2.2 := by rw [catSt]
+theorem catL_nil : catL [] = [] := by rw [catL]
+theorem catL_cons (e : E) (l : List E) : catL (e :: l) = e.2.2 ++ catL l := by rw [catL]
+theorem syms_nil : syms [] = [] := by rw [syms]
+theorem syms_cons (e : E) (l : List E) : syms (e :: l) = e.2.1 :: syms l := by rw [syms]
+theorem popK_zero (st acc : List E) : popK 0 st acc = some (acc, st) unfolding popK := by cases st <;> rfl
+theorem popK_nil (k : Nat) (acc : List E) : popK (k + 1) [] acc = none unfolding popK := rfl
+theorem popK_cons (k : Nat) (e : E) (st acc : List E) : popK (k + 1) (e :: st) acc = popK k st (e :: acc)
+  unfolding popK := rfl
+
+theorem popK_spec : (k : Nat) → ∀ (st acc p r : List E), popK k st acc = some (p, r) →
+    catSt st ++ catL acc = catSt r ++ catL p ∧ (∀ e, e ∈ p → e ∈ st ∨ e ∈ acc) ∧ (∀ e, e ∈ r → e ∈ st)
+  | 0, st, acc, p, r, h => by
+    rw [popK_zero] at h
+    cases h
+    exact ⟨rfl, fun e m => Or.inr m, fun e m => m⟩
+  | k + 1, [], acc, p, r, h => by rw [popK_nil] at h; cases h
+  | k + 1, e :: st, acc, p, r, h => by
+    rw [popK_cons] at h
+    obtain ⟨h1, h2, h3⟩ := popK_spec k st (e :: acc) p r h
+    refine ⟨?_, fun x m => ?_, fun x m => List.mem_cons_of_mem e (h3 x m)⟩
+    · rw [catSt_cons, List.append_assoc, ← catL_cons]; exact h1
+    · cases h2 x m with
+      | inl k1 => exact Or.inl (List.mem_cons_of_mem e k1)
+      | inr k2 =>
+        cases List.mem_cons.mp k2 with
+        | inl e1 => rw [e1]; exact Or.inl (List.mem_cons_self e st)
+        | inr e2 => exact Or.inr e2
+
+abbrev Good (g : G) (st : List E) : Prop := ∀ e, e ∈ st → Yields g [e.2.1] e.2.2
+
+theorem yields_entries (g : G) : (l : List E) → Good g l → Yields g (syms l) (catL l)
+  | [], _ => by rw [syms_nil, catL_nil]; exact Yields.nil
+  | e :: l, h => by
+    rw [syms_cons, catL_cons]
+    have k := yields_cat [e.2.1] (syms l) e.2.2 (catL l) (h e (List.mem_cons_self e l))
+      (yields_entries g l (fun x m => h x (List.mem_cons_of_mem e m)))
+    rw [List.cons_append, List.nil_append] at k
+    exact k
+
+/-! ## The driver -/
+
+def afterGoto (k : List E → List Nat → Bool) (A : Nat) (p rest : List E) (w : List Nat) : Option Nat → Bool
+  | some s' => k ((s', Sym.n A, catL p) :: rest) w
+  | none => false
+
+def afterPop (k : List E → List Nat → Bool) (gt : Nat → Nat → Option Nat) (A : Nat) (rhs : List S) (w : List Nat) :
+    Option (List E × List E) → Bool
+  | some pr => decide (syms pr.1 = rhs) && afterGoto k A pr.1 pr.2 w (gt (topState pr.2) A)
+  | none => false
+
+def doShift (k : List E → List Nat → Bool) (s' : Nat) (st : List E) : List Nat → Bool
+  | c :: w => k ((s', Sym.t c, [c]) :: st) w
+  | [] => false
+
+def doAct (start : Nat) (k : List E → List Nat → Bool) (gt : Nat → Nat → Option Nat) (st : List E) (w : List Nat) :
+    Option Act → Bool
+  | some (.shift s') => doShift k s' st w
+  | some (.reduce A rhs) => afterPop k gt A rhs w (popK rhs.length st [])
+  | some .accept => isAcc start st w
+  | none => false
+
+/-- Run the shift-reduce parser for `f` steps. -/
+def lr (start : Nat) (act : Nat → Option Nat → Option Act) (gt : Nat → Nat → Option Nat) : Nat → List E → List Nat → Bool
+  | 0, _, _ => false
+  | f + 1, st, w => doAct start (lr start act gt f) gt st w (act (topState st) (hd? w))
+
+theorem lr_zero (start : Nat) (act : Nat → Option Nat → Option Act) (gt : Nat → Nat → Option Nat) (st : List E)
+    (w : List Nat) : lr start act gt 0 st w = false := by rw [lr]
+theorem lr_succ (start : Nat) (act : Nat → Option Nat → Option Act) (gt : Nat → Nat → Option Nat) (f : Nat)
+    (st : List E) (w : List Nat) :
+    lr start act gt (f + 1) st w = doAct start (lr start act gt f) gt st w (act (topState st) (hd? w)) := by rw [lr]
+
+theorem and_tt {a b : Bool} (h : (a && b) = true) : a = true ∧ b = true := by
+  cases a <;> cases b <;> simp at h <;> exact ⟨rfl, rfl⟩
+
+theorem isAcc_spec (g : G) (st : List E) (w : List Nat) (hg : Good g st) (h : isAcc g.start st w = true) :
+    CFG.Lang g (catSt st ++ w) unfolding CFG.Lang := by
+  match st, w, h with
+  | [(s, Sym.n A, y)], [], h =>
+    rw [isAcc] at h
+    have e : A = g.start := of_decide_eq_true h
+    have hy : Yields g [Sym.n A] y := hg _ (List.mem_cons_self _ _)
+    rw [e] at hy
+    show Yields g [Sym.n g.start] (catSt [(s, Sym.n A, y)] ++ [])
+    rw [catSt_cons, catSt_nil, List.nil_append, List.append_nil]
+    exact hy
+  | [], _, h => rw [isAcc] at h; cases h
+  | [(s, Sym.t c, y)], _, h => rw [isAcc] at h; cases h
+  | [(s, Sym.n A, y)], c :: w, h => rw [isAcc] at h; cases h
+  | _ :: _ :: _, _, h => rw [isAcc] at h; cases h
+
+/-- **Soundness of shift-reduce parsing.** -/
+theorem lr_sound (g : G) (act : Nat → Option Nat → Option Act) (gt : Nat → Nat → Option Nat)
+    (hact : ∀ s la A rhs, act s la = some (.reduce A rhs) → (A, rhs) ∈ g.rules) :
+    (f : Nat) → ∀ (st : List E) (w : List Nat), Good g st → lr g.start act gt f st w = true → CFG.Lang g (catSt st ++ w)
+  | 0, st, w, _, h => by rw [lr_zero] at h; cases h
+  | f + 1, st, w, hg, h => by
+    rw [lr_succ] at h
+    cases ea : act (topState st) (hd? w) with
+    | none => rw [ea, doAct] at h; cases h
+    | some a =>
+      rw [ea] at h
+      cases a with
+      | shift s' =>
+        rw [doAct] at h
+        cases w with
+        | nil => rw [doShift] at h; cases h
+        | cons c w' =>
+          rw [doShift] at h
+          have k := lr_sound g act gt hact f _ w' (fun e m => by
+            cases List.mem_cons.mp m with
+            | inl e1 => rw [e1]; exact Yields.term c Yields.nil
+            | inr e2 => exact hg e e2) h
+          rw [catSt_cons, List.append_assoc] at k
+          have k' : CFG.Lang g (catSt st ++ ([c] ++ w')) := k
+          rw [List.cons_append, List.nil_append] at k'
+          exact k'
+      | reduce A rhs =>
+        rw [doAct] at h
+        have hr := hact _ _ A rhs ea
+        cases ep : popK rhs.length st [] with
+        | none => rw [ep, afterPop] at h; cases h
+        | some pr =>
+          rw [ep, afterPop] at h
+          obtain ⟨h1, h2⟩ := and_tt h
+          have es : syms pr.1 = rhs := of_decide_eq_true h1
+          obtain ⟨c1, c2, c3⟩ := popK_spec rhs.length st [] pr.1 pr.2 (by rw [ep])
+          rw [catL_nil, List.append_nil] at c1
+          have gp : Good g pr.1 := fun e m => by
+            cases c2 e m with
+            | inl k1 => exact hg e k1
+            | inr k2 => cases k2
+          cases eg : gt (topState pr.2) A with
+          | none => rw [eg, afterGoto] at h2; cases h2
+          | some s' =>
+            rw [eg, afterGoto] at h2
+            have k := lr_sound g act gt hact f _ w (fun e m => by
+              cases List.mem_cons.mp m with
+              | inl e1 =>
+                rw [e1]
+                have y := yields_entries g pr.1 gp
+                rw [es] at y
+                exact yields_single hr y
+              | inr e2 => exact hg e (c3 e e2)) h2
+            have k' : CFG.Lang g (catSt pr.2 ++ catL pr.1 ++ w) := by rw [catSt_cons] at k; exact k
+            rw [c1]
+            exact k'
+      | accept =>
+        rw [doAct] at h
+        exact isAcc_spec g st w hg h
+
+/-! ## SLR(1) tables -/
+
+/-- An LR(0) item `A → rhs` with the dot before position `d`. -/
+abbrev Item := Nat × List S × Nat
+
+def nextSym (it : Item) : Option S := it.2.1.get? it.2.2
+
+def memI (x : Item) (l : List Item) : Bool := l.any (fun y => decide (y = x))
+
+def addAll (I : List Item) (new : List Item) : List Item := new.foldl (fun acc x => if memI x acc then acc else acc ++ [x]) I
+
+def closeStep (g : G) (I : List Item) : List Item :=
+  addAll I (I.flatMap (fun it => match nextSym it with
+    | some (Sym.n B) => (g.rules.filter (fun r => r.1 == B)).map (fun r => (B, r.2, 0))
+    | _ => []))
+
+def closeNext (g : G) (close : List Item → List Item) (I J : List Item) : List Item :=
+  if J.length == I.length then I else close J
+
+/-- Close until nothing is added (at most `f` rounds). -/
+def closeF (g : G) : Nat → List Item → List Item
+  | 0, I => I
+  | f + 1, I => closeNext g (closeF g f) I (closeStep g I)
+
+def closure (g : G) (I : List Item) : List Item := closeF g (g.rules.length + 2) I
+
+def gotoI (g : G) (I : List Item) (X : S) : List Item :=
+  closure g ((I.filter (fun it => decide (nextSym it = some X))).map (fun it => (it.1, it.2.1, it.2.2 + 1)))
+
+def sameSet (I J : List Item) : Bool := I.all (fun x => memI x J) && J.all (fun x => memI x I)
+
+def findState (C : List (List Item)) (J : List Item) : Option Nat :=
+  ((List.range C.length).filter (fun i => sameSet (C.getD i []) J)).head?
+
+/-- All grammar symbols. -/
+def symbols (g : G) : List S :=
+  let ts := g.rules.flatMap (fun r => r.2.filterMap (fun x => match x with | Sym.t c => some c | _ => none))
+  let ns := g.rules.map (·.1)
+  (ts.eraseDups.map Sym.t) ++ (ns.eraseDups.map Sym.n)
+
+/-- The augmented start item `S' → S` uses the fresh nonterminal `aug g`. -/
+def aug (g : G) : Nat := (g.rules.map (·.1)).foldl (fun a b => if a < b then b else a) g.start + 1
+
+def initState (g : G) : List Item := closure g [(aug g, [Sym.n g.start], 0)]
+
+abbrev Coll := List (List Item) × List (Nat × S × Nat)
+
+def addJ (acc : Coll) (i : Nat) (X : S) (J : List Item) : Coll :=
+  if J.isEmpty then acc else
+  match findState acc.1 J with
+  | some j => if acc.2.any (fun e => decide (e = (i, X, j))) then acc else (acc.1, acc.2 ++ [(i, X, j)])
+  | none => (acc.1 ++ [J], acc.2 ++ [(i, X, acc.1.length)])
+
+def addI (g : G) (i : Nat) (I : List Item) (acc : Coll) (X : S) : Coll := addJ acc i X (gotoI g I X)
+
+def stepState (g : G) (syms : List S) (acc : Coll) (i : Nat) : Coll := syms.foldl (addI g i (acc.1.getD i [])) acc
+
+def roundC (g : G) (syms : List S) (acc : Coll) : Coll := (List.range acc.1.length).foldl (stepState g syms) acc
+
+def collNext (g : G) (syms : List S) (go : Coll → Coll) (acc acc' : Coll) : Coll :=
+  if acc'.1.length == acc.1.length && acc'.2.length == acc.2.length then acc else go acc'
+
+def collF (g : G) (syms : List S) : Nat → Coll → Coll
+  | 0, acc => acc
+  | f + 1, acc => collNext g syms (collF g syms f) acc (roundC g syms acc)
+
+/-- The canonical collection of item sets and its transitions, by search
+(at most `rounds` rounds, stopping when nothing is added). -/
+def collection (g : G) (rounds : Nat) : Coll := collF g (symbols g) rounds ([initState g], [])
+
+def gotoTab (T : List (Nat × S × Nat)) (s : Nat) (X : S) : Option Nat := (T.find? (fun e => e.1 == s && decide (e.2.1 = X))).map (·.2.2)
+
+/-- All actions of state `s` on lookahead `la` (several = a conflict). -/
+def actions (g : G) (C : List (List Item)) (T : List (Nat × S × Nat)) (Fo : List (Nat × Option Nat)) (s : Nat)
+    (la : Option Nat) : List Act :=
+  let I := C.getD s []
+  let sh := match la with
+    | some a => match gotoTab T s (Sym.t a) with | some j => [Act.shift j] | none => []
+    | none => []
+  let red := (I.filter (fun it => it.2.2 == it.2.1.length && it.1 != aug g &&
+    Fo.any (fun p => p.1 == it.1 && decide (p.2 = la)))).map (fun it => Act.reduce it.1 it.2.1)
+  let acc := if la.isNone && memI (aug g, [Sym.n g.start], 1) I then [Act.accept] else []
+  sh ++ red ++ acc
+
+structure Tables where
+  C : List (List Item)
+  T : List (Nat × S × Nat)
+  Fo : List (Nat × Option Nat)
+
+def mkTables (g : G) (rounds : Nat) (ct : Coll) (Nl : List Nat) : Tables :=
+  ⟨ct.1, ct.2, LL1.follow g (LL1.first g Nl rounds) Nl rounds⟩
+
+def tables (g : G) (rounds : Nat) : Tables := mkTables g rounds (collection g rounds) (LL1.nullable g)
+
+def act (g : G) (tb : Tables) (s : Nat) (la : Option Nat) : Option Act := (actions g tb.C tb.T tb.Fo s la).head?
+
+def gt (tb : Tables) (s A : Nat) : Option Nat := gotoTab tb.T s (Sym.n A)
+
+/-- The SLR parser: `rounds` for the fixed points, `f` steps. Reduce entries are
+checked against the grammar's rules before use, so soundness does not depend on
+the table construction. -/
+def checkR (g : G) : Option Act → Option Act
+  | none => none
+  | some (.shift s) => some (.shift s)
+  | some .accept => some .accept
+  | some (.reduce A rhs) => if (A, rhs) ∈ g.rules then some (.reduce A rhs) else none
+
+def actChecked (g : G) (tb : Tables) (s : Nat) (la : Option Nat) : Option Act := checkR g (act g tb s la)
+
+def slrWith (g : G) (tb : Tables) (f : Nat) (w : List Nat) : Bool := lr g.start (actChecked g tb) (gt tb) f [] w
+
+def slr (g : G) (rounds f : Nat) (w : List Nat) : Bool := slrWith g (tables g rounds) f w
+
+theorem actChecked_rule (g : G) (tb : Tables) (s : Nat) (la : Option Nat) (A : Nat) (rhs : List S)
+    (h : actChecked g tb s la = some (.reduce A rhs)) : (A, rhs) ∈ g.rules := by
+  rw [actChecked] at h
+  cases e : act g tb s la with
+  | none => rw [e, checkR] at h; cases h
+  | some a =>
+    rw [e] at h
+    cases a with
+    | shift s' => rw [checkR] at h; cases h
+    | accept => rw [checkR] at h; cases h
+    | reduce B r =>
+      rw [checkR] at h
+      by_cases m : (B, r) ∈ g.rules
+      · rw [if_pos m] at h; cases h; exact m
+      · rw [if_neg m] at h; cases h
+
+/-- **Words accepted by the SLR parser are in the language.** -/
+theorem slr_sound (g : G) (rounds f : Nat) (w : List Nat) (h : slr g rounds f w = true) : CFG.Lang g w := by
+  rw [slr, slrWith] at h
+  have k := lr_sound g _ _ (fun s la A rhs e => actChecked_rule g _ s la A rhs e) f [] w
+    (fun e m => by cases m) h
+  rw [catSt_nil, List.nil_append] at k
+  exact k
+
+/-- Cells with more than one action. -/
+def conflicts (g : G) (tb : Tables) (las : List (Option Nat)) : List (Nat × Option Nat) :=
+  (List.range tb.C.length).flatMap (fun s => (las.filter (fun la => (actions g tb.C tb.T tb.Fo s la).length > 1)).map (fun la => (s, la)))
+
+end LR
+end Leecs

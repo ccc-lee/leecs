@@ -91,6 +91,7 @@ lee test         # run tests/
 | `Leecs.OS.Paging` | page replacement | LRU's stack property (no anomaly) and Belady's anomaly for FIFO |
 | `Leecs.Algo.LowerBound` | comparison-sorting lower bound | decision trees: n! ≤ 2^height, Ω(n log n) comparisons |
 | `Leecs.Compiler.AbsInt` | abstract interpretation | parity analysis of IMP, sound by checking a post-fixpoint |
+| `Leecs.Algo.StableMatching` | stable matching | Gale–Shapley gives a perfect matching with no blocking pair |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

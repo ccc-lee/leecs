@@ -1,0 +1,479 @@
+/-! # Stable matching: the Gale–Shapley algorithm
+
+`n` proposers (men) and `n` acceptors (women), numbered `0 … n-1`. Man `m`'s
+`k`-th choice is `mp m k`; woman `w` ranks man `m` as `wr w m` (lower is
+better, ties impossible). A free man proposes to the next woman on his list;
+she accepts if she is free or prefers him to her fiancé, who becomes free.
+- the invariant `Inv` (each woman, once proposed to, stays engaged to a man
+  she likes at least as much; a man's fiancée is his latest proposal) holds
+  initially and after every step (`step_inv`);
+- `sum_step`: each step adds one proposal, so `n·n + 1` rounds suffice;
+- `free_done`: a free man cannot have exhausted his list (pigeonhole);
+- **`gale_shapley`**: the result is a perfect matching with no blocking pair. -/
+import Std.Arith
+import Std.List
+import Leecs.Algo.LowerBound
+
+namespace Leecs
+namespace StableMatching
+
+open Leecs.LowerBound (Nodup nodup_nil nodup_cons rm rm_eq rm_ne rm_nil rm_length keys keys_lt keys_nodup keys_length)
+
+/-! ## Updates and small lemmas -/
+
+def updN (f : Nat → Nat) (a v : Nat) : Nat → Nat := fun i => if i = a then v else f i
+def updO (f : Nat → Option Nat) (a : Nat) (v : Option Nat) : Nat → Option Nat := fun i => if i = a then v else f i
+
+theorem updN_same (f : Nat → Nat) (a v : Nat) : updN f a v a = v unfolding updN := by
+  show (if a = a then v else f a) = v
+  rw [if_pos rfl]
+theorem updN_other (f : Nat → Nat) (a v i : Nat) (h : ¬ i = a) : updN f a v i = f i unfolding updN := by
+  show (if i = a then v else f i) = f i
+  rw [if_neg h]
+theorem updO_same (f : Nat → Option Nat) (a : Nat) (v : Option Nat) : updO f a v a = v unfolding updO := by
+  show (if a = a then v else f a) = v
+  rw [if_pos rfl]
+theorem updO_other (f : Nat → Option Nat) (a : Nat) (v : Option Nat) (i : Nat) (h : ¬ i = a) :
+    updO f a v i = f i unfolding updO := by
+  show (if i = a then v else f i) = f i
+  rw [if_neg h]
+
+theorem some_inj {a b : Nat} (h : some a = some b) : a = b := by cases h; rfl
+
+structure GS where
+  prop : Nat → Nat
+  fi : Nat → Option Nat
+
+variable (n : Nat) (mp wr : Nat → Nat → Nat)
+
+/-! ## One step -/
+
+/-- `w` accepts `m` given her current fiancé. -/
+def accept (w m : Nat) : Option Nat → Bool
+  | none => true
+  | some m' => decide (wr w m < wr w m')
+
+theorem accept_none (w m : Nat) : accept wr w m none = true unfolding accept := rfl
+theorem accept_some (w m m' : Nat) : accept wr w m (some m') = decide (wr w m < wr w m') unfolding accept := rfl
+
+def pickF : Bool → (Nat → Option Nat) → (Nat → Option Nat) → (Nat → Option Nat)
+  | true, f, _ => f
+  | false, _, g => g
+
+/-- Man `m` proposes to the next woman on his list. -/
+def step (s : GS) (m : Nat) : GS :=
+  ⟨updN s.prop m (s.prop m + 1),
+   pickF (accept wr (mp m (s.prop m)) m (s.fi (mp m (s.prop m)))) (updO s.fi (mp m (s.prop m)) (some m)) s.fi⟩
+
+def freeB (fi : Nat → Option Nat) (m : Nat) : Nat → Bool
+  | 0 => true
+  | w + 1 => decide (fi w ≠ some m) && freeB fi m w
+
+theorem freeB_zero (fi : Nat → Option Nat) (m : Nat) : freeB fi m 0 = true := by rw [freeB]
+theorem freeB_succ (fi : Nat → Option Nat) (m w : Nat) : freeB fi m (w + 1) = (decide (fi w ≠ some m) && freeB fi m w) := by
+  rw [freeB]
+
+theorem dec_true {p : Prop} [d : Decidable p] (h : p) : decide p = true := by
+  cases d with
+  | isTrue _ => rfl
+  | isFalse k => exact (k h).elim
+
+theorem and_l {a b : Bool} (h : (a && b) = true) : a = true := by cases a <;> cases b <;> first | rfl | exact h
+theorem and_r {a b : Bool} (h : (a && b) = true) : b = true := by cases a <;> cases b <;> first | rfl | exact h
+
+theorem freeB_iff (fi : Nat → Option Nat) (m : Nat) : (k : Nat) → (freeB fi m k = true ↔ ∀ w, w < k → fi w ≠ some m)
+  | 0 => by rw [freeB_zero]; exact ⟨fun _ w hw => by omega, fun _ => rfl⟩
+  | k + 1 => by
+    rw [freeB_succ]
+    have ih := freeB_iff fi m k
+    constructor
+    · intro h w hw
+      by_cases e : w = k
+      · rw [e]; exact of_decide_eq_true (and_l h)
+      · exact ih.mp (and_r h) w (by omega)
+    · intro h
+      rw [dec_true (h k (by omega))]
+      exact ih.mpr (fun w hw => h w (by omega))
+
+def orElseO : Option Nat → Option Nat → Option Nat
+  | some m, _ => some m
+  | none, o => o
+
+def guardO : Bool → Nat → Option Nat
+  | true, j => some j
+  | false, _ => none
+
+/-- Man `m` may propose: he is free and has women left. -/
+abbrev Can (s : GS) (m : Nat) : Bool := freeB s.fi m n && decide (s.prop m < n)
+
+/-- The first man below `j` who may propose. -/
+def findM (s : GS) : Nat → Option Nat
+  | 0 => none
+  | j + 1 => orElseO (findM s j) (guardO (Can n s j) j)
+
+theorem findM_zero (s : GS) : findM n s 0 = none := by rw [findM]
+theorem findM_succ (s : GS) (j : Nat) : findM n s (j + 1) = orElseO (findM n s j) (guardO (Can n s j) j) := by
+  rw [findM]
+
+theorem findM_some (s : GS) : (j m : Nat) → findM n s j = some m → m < j ∧ Can n s m = true
+  | 0, m, h => by rw [findM_zero] at h; cases h
+  | j + 1, m, h => by
+    rw [findM_succ] at h
+    cases hf : findM n s j with
+    | some m' =>
+      rw [hf, orElseO] at h
+      cases h
+      have := findM_some s j m' hf
+      exact ⟨by omega, this.2⟩
+    | none =>
+      rw [hf, orElseO] at h
+      cases hc : Can n s j with
+      | true => rw [hc, guardO] at h; cases h; exact ⟨by omega, hc⟩
+      | false => rw [hc, guardO] at h; cases h
+
+theorem findM_none (s : GS) : (j : Nat) → findM n s j = none → ∀ m, m < j → Can n s m = false
+  | 0, _, m, hm => by omega
+  | j + 1, h, m, hm => by
+    rw [findM_succ] at h
+    cases hf : findM n s j with
+    | some m' => rw [hf, orElseO] at h; cases h
+    | none =>
+      rw [hf, orElseO] at h
+      by_cases e : m = j
+      · rw [e]
+        cases hc : Can n s j with
+        | false => rfl
+        | true => rw [hc, guardO] at h; cases h
+      · exact findM_none s j hf m (by omega)
+
+def stepO (s : GS) : Option Nat → GS
+  | none => s
+  | some m => step mp wr s m
+
+def run : Nat → GS → GS
+  | 0, s => s
+  | f + 1, s => run f (stepO mp wr s (findM n s n))
+
+def init : GS := ⟨fun _ => 0, fun _ => none⟩
+
+/-! ## The invariant -/
+
+/-- The preference lists are permutations of `0 … n-1`. -/
+abbrev Valid : Prop :=
+  (∀ m k, m < n → k < n → mp m k < n) ∧
+  (∀ m k₁ k₂, m < n → k₁ < n → k₂ < n → mp m k₁ = mp m k₂ → k₁ = k₂) ∧
+  (∀ m w, m < n → w < n → ∃ k, k < n ∧ mp m k = w)
+
+abbrev Inv (s : GS) : Prop :=
+  (∀ w, n ≤ w → s.fi w = none) ∧
+  (∀ w m, s.fi w = some m → m < n ∧ 1 ≤ s.prop m ∧ w = mp m (s.prop m - 1)) ∧
+  (∀ m k, m < n → k < s.prop m → ∃ m', s.fi (mp m k) = some m' ∧ wr (mp m k) m' ≤ wr (mp m k) m) ∧
+  (∀ m, s.prop m ≤ n)
+
+theorem inv_init : Inv n mp wr (init) unfolding init := by
+  refine ⟨fun w _ => rfl, fun w m h => by cases h, fun m k _ hk => ?_, fun m => ?_⟩
+  · have : k < 0 := hk
+    omega
+  · show 0 ≤ n
+    omega
+
+theorem step_prop (s : GS) (m : Nat) : (step mp wr s m).prop = updN s.prop m (s.prop m + 1) unfolding step := rfl
+theorem step_fi (s : GS) (m : Nat) : (step mp wr s m).fi =
+    pickF (accept wr (mp m (s.prop m)) m (s.fi (mp m (s.prop m)))) (updO s.fi (mp m (s.prop m)) (some m)) s.fi
+    unfolding step := rfl
+
+/-- One proposal keeps the invariant. -/
+theorem step_inv (V : Valid n mp) (s : GS) (I : Inv n mp wr s) (m : Nat) (hm : m < n) (c : Can n s m = true) :
+    Inv n mp wr (step mp wr s m) := by
+  have fr : ∀ w, s.fi w ≠ some m := fun w e => by
+    by_cases hw : w < n
+    · exact (freeB_iff s.fi m n).mp (and_l c) w hw e
+    · rw [I.1 w (by omega)] at e; cases e
+  have pk : s.prop m < n := of_decide_eq_true (and_r c)
+  generalize hk : s.prop m = k at pk
+  generalize hw : mp m k = w
+  have wn : w < n := by rw [← hw]; exact V.1 m k hm pk
+  have ep : (step mp wr s m).prop = updN s.prop m (k + 1) := by rw [step_prop, hk]
+  have ef : (step mp wr s m).fi = pickF (accept wr w m (s.fi w)) (updO s.fi w (some m)) s.fi := by
+    rw [step_fi, hk, hw]
+  have pm : ∀ m2, (step mp wr s m).prop m2 = if m2 = m then k + 1 else s.prop m2 := fun m2 => by
+    rw [ep]
+    by_cases e : m2 = m
+    · rw [e, updN_same, if_pos rfl]
+    · rw [updN_other _ _ _ _ e, if_neg e]
+  cases ha : accept wr w m (s.fi w) with
+  | true =>
+    have hf' : (step mp wr s m).fi = updO s.fi w (some m) := by rw [ef, ha, pickF]
+    refine ⟨fun w2 h2 => ?_, fun w2 m2 e2 => ?_, fun m2 k2 h2 hk2 => ?_, fun m2 => ?_⟩
+    · rw [hf']
+      have : ¬ w2 = w := by omega
+      rw [updO_other _ _ _ _ this]
+      exact I.1 w2 h2
+    · rw [hf'] at e2
+      rw [ep]
+      by_cases e : w2 = w
+      · rw [e, updO_same] at e2
+        rw [← some_inj e2, e, updN_same]
+        exact ⟨hm, by omega, by rw [← hw]; rfl⟩
+      · rw [updO_other _ _ _ _ e] at e2
+        have k3 := I.2.1 w2 m2 e2
+        have ne : ¬ m2 = m := fun x => fr w2 (by rw [← x]; exact e2)
+        rw [updN_other _ _ _ _ ne]
+        exact k3
+    · rw [ep] at hk2
+      rw [hf']
+      by_cases e : m2 = m
+      · rw [e, updN_same] at hk2
+        rw [e] at h2 ⊢
+        by_cases ek : k2 = k
+        · rw [ek, hw, updO_same]
+          exact ⟨m, rfl, Nat.le_refl _⟩
+        · obtain ⟨m3, e3, l3⟩ := I.2.2.1 m k2 h2 (by rw [hk]; omega)
+          by_cases ew : mp m k2 = w
+          · rw [ew] at e3 l3 ⊢
+            rw [updO_same]
+            exact ⟨m, rfl, Nat.le_refl _⟩
+          · rw [updO_other _ _ _ _ ew]
+            exact ⟨m3, e3, l3⟩
+      · rw [updN_other _ _ _ _ e] at hk2
+        obtain ⟨m3, e3, l3⟩ := I.2.2.1 m2 k2 h2 hk2
+        by_cases ew : mp m2 k2 = w
+        · rw [ew] at e3 l3 ⊢
+          rw [updO_same]
+          rw [e3, accept_some] at ha
+          have lt := of_decide_eq_true ha
+          exact ⟨m, rfl, by omega⟩
+        · rw [updO_other _ _ _ _ ew]
+          exact ⟨m3, e3, l3⟩
+    · rw [ep]
+      by_cases e : m2 = m
+      · rw [e, updN_same]; omega
+      · rw [updN_other _ _ _ _ e]; exact I.2.2.2 m2
+  | false =>
+    have hf' : (step mp wr s m).fi = s.fi := by rw [ef, ha, pickF]
+    refine ⟨fun w2 h2 => by rw [hf']; exact I.1 w2 h2, fun w2 m2 e2 => ?_, fun m2 k2 h2 hk2 => ?_, fun m2 => ?_⟩
+    · rw [hf'] at e2
+      rw [ep]
+      have k3 := I.2.1 w2 m2 e2
+      have ne : ¬ m2 = m := fun x => fr w2 (by rw [← x]; exact e2)
+      rw [updN_other _ _ _ _ ne]
+      exact k3
+    · rw [ep] at hk2
+      rw [hf']
+      by_cases e : m2 = m
+      · rw [e, updN_same] at hk2
+        rw [e] at h2 ⊢
+        by_cases ek : k2 = k
+        · rw [ek, hw]
+          cases hf : s.fi w with
+          | none => rw [hf, accept_none] at ha; cases ha
+          | some m' =>
+            rw [hf, accept_some] at ha
+            have nl : ¬ wr w m < wr w m' := fun lt => by rw [dec_true lt] at ha; cases ha
+            exact ⟨m', rfl, by omega⟩
+        · exact I.2.2.1 m k2 h2 (by rw [hk]; omega)
+      · rw [updN_other _ _ _ _ e] at hk2
+        exact I.2.2.1 m2 k2 h2 hk2
+    · rw [ep]
+      by_cases e : m2 = m
+      · rw [e, updN_same]; omega
+      · rw [updN_other _ _ _ _ e]; exact I.2.2.2 m2
+
+/-! ## Termination -/
+
+def sumTo (f : Nat → Nat) : Nat → Nat
+  | 0 => 0
+  | j + 1 => sumTo f j + f j
+
+theorem sumTo_zero (f : Nat → Nat) : sumTo f 0 = 0 := by rw [sumTo]
+theorem sumTo_succ (f : Nat → Nat) (j : Nat) : sumTo f (j + 1) = sumTo f j + f j := by rw [sumTo]
+
+theorem sum_upd (f : Nat → Nat) (m : Nat) : (j : Nat) →
+    sumTo (updN f m (f m + 1)) j = sumTo f j + (if m < j then 1 else 0)
+  | 0 => by
+    rw [sumTo_zero, sumTo_zero, if_neg (show ¬ m < 0 by omega)]; omega
+  | j + 1 => by
+    rw [sumTo_succ, sumTo_succ, sum_upd f m j]
+    by_cases e : j = m
+    · rw [e, updN_same, if_neg (show ¬ m < m by omega), if_pos (show m < m + 1 by omega)]
+      omega
+    · rw [updN_other _ _ _ _ e]
+      by_cases l : m < j
+      · rw [if_pos l, if_pos (show m < j + 1 by omega)]; omega
+      · rw [if_neg l, if_neg (show ¬ m < j + 1 by omega)]; omega
+
+theorem sum_le (f : Nat → Nat) (h : ∀ i, f i ≤ n) : (j : Nat) → sumTo f j ≤ j * n
+  | 0 => by rw [sumTo_zero]; omega
+  | j + 1 => by
+    rw [sumTo_succ, Nat.succ_mul]
+    have := sum_le f h j
+    have := h j
+    omega
+
+/-- Each step adds one proposal. -/
+theorem sum_step (s : GS) (m : Nat) (hm : m < n) :
+    sumTo (step mp wr s m).prop n = sumTo s.prop n + 1 := by
+  rw [step_prop, sum_upd, if_pos hm]
+
+theorem run_zero (s : GS) : run n mp wr 0 s = s := by rw [run]
+theorem run_succ (f : Nat) (s : GS) : run n mp wr (f + 1) s = run n mp wr f (stepO mp wr s (findM n s n)) := by
+  rw [run]
+
+theorem run_fix (s : GS) (h : findM n s n = none) : (f : Nat) → run n mp wr f s = s
+  | 0 => by rw [run_zero]
+  | f + 1 => by rw [run_succ, h, stepO, run_fix s h f]
+
+theorem run_done (V : Valid n mp) : (f : Nat) → (s : GS) → Inv n mp wr s → n * n + 1 ≤ sumTo s.prop n + f →
+    findM n (run n mp wr f s) n = none ∧ Inv n mp wr (run n mp wr f s)
+  | 0, s, I, h => by
+    have := sum_le n s.prop I.2.2.2 n
+    omega
+  | f + 1, s, I, h => by
+    cases hf : findM n s n with
+    | none => rw [run_fix n mp wr s hf]; exact ⟨hf, I⟩
+    | some m =>
+      rw [run_succ, hf, stepO]
+      have k := findM_some n s n m hf
+      have := sum_step n mp wr s m k.1
+      exact run_done V f _ (step_inv n mp wr V s I m k.1 k.2) (by omega)
+
+/-! ## Every man is matched -/
+
+theorem freeB_false (fi : Nat → Option Nat) (m : Nat) : (k : Nat) → freeB fi m k = false → ∃ w, w < k ∧ fi w = some m
+  | 0, h => by rw [freeB_zero] at h; cases h
+  | k + 1, h => by
+    rw [freeB_succ] at h
+    cases hd : decide (fi k ≠ some m) with
+    | false =>
+      have : ¬ ¬ fi k = some m := fun nn => by rw [dec_true nn] at hd; cases hd
+      cases hk : fi k with
+      | none => rw [hk] at this; exact (this (fun e => by cases e)).elim
+      | some m' =>
+        by_cases e : m' = m
+        · exact ⟨k, by omega, by rw [hk, e]⟩
+        · rw [hk] at this; exact (this (fun e2 => e (some_inj e2))).elim
+    | true =>
+      rw [hd] at h
+      obtain ⟨w, hw, e⟩ := freeB_false fi m k h
+      exact ⟨w, by omega, e⟩
+
+theorem rm_keep (v u : Nat) (h : ¬ u = v) : (l : List Nat) → u ∈ l → u ∈ rm v l
+  | [], m => by cases m
+  | x :: l, m => by
+    by_cases e : x = v
+    · rw [e, rm_eq]
+      cases List.mem_cons.mp m with
+      | inl k => rw [k] at h; exact (h e).elim
+      | inr k => exact k
+    · rw [rm_ne v x l e]
+      cases List.mem_cons.mp m with
+      | inl k => rw [k]; exact List.mem_cons_self x _
+      | inr k => exact List.mem_cons_of_mem x (rm_keep v u h l k)
+
+/-- Pigeonhole: a list without repeats inside `K` is no longer than `K`. -/
+theorem pigeon : (L K : List Nat) → Nodup L → (∀ x, x ∈ L → x ∈ K) → L.length ≤ K.length
+  | [], K, _, _ => by rw [List.length_nil]; omega
+  | x :: L, K, d, h => by
+    have dk := (nodup_cons x L).mp d
+    have mx := h x (List.mem_cons_self x L)
+    have ih := pigeon L (rm x K) dk.2 (fun y my => rm_keep x y (fun e => dk.1 (by rw [← e]; exact my)) K
+      (h y (List.mem_cons_of_mem x my)))
+    have := rm_length x K mx
+    rw [List.length_cons]
+    omega
+
+theorem mem_keys : (n k : Nat) → k < n → k ∈ keys n
+  | 0, k, h => by omega
+  | n + 1, k, h => by
+    rw [keys]
+    by_cases e : k = n
+    · rw [e]; exact List.mem_cons_self n _
+    · exact List.mem_cons_of_mem n (mem_keys n k (by omega))
+
+def getO : Option Nat → Nat
+  | some m => m
+  | none => 0
+
+theorem nodup_map (f : Nat → Nat) : (l : List Nat) → Nodup l → (∀ a b, a ∈ l → b ∈ l → f a = f b → a = b) →
+    Nodup (l.map f)
+  | [], _, _ => by rw [List.map_nil]; exact nodup_nil
+  | x :: l, d, inj => by
+    rw [List.map_cons]
+    have dk := (nodup_cons x l).mp d
+    refine (nodup_cons _ _).mpr ⟨fun m => ?_, nodup_map f l dk.2 (fun a b ma mb e =>
+      inj a b (List.mem_cons_of_mem x ma) (List.mem_cons_of_mem x mb) e)⟩
+    obtain ⟨y, my, e⟩ := List.mem_map.mp m
+    have := inj y x (List.mem_cons_of_mem x my) (List.mem_cons_self x l) e
+    rw [this] at my
+    exact dk.1 my
+
+/-- **A free man cannot have run out of women** (pigeonhole). -/
+theorem free_done (V : Valid n mp) (s : GS) (I : Inv n mp wr s) (h : findM n s n = none) :
+    ∀ m, m < n → ∃ w, w < n ∧ s.fi w = some m := by
+  intro m hm
+  have c : (freeB s.fi m n && decide (s.prop m < n)) = false := findM_none n s n h m hm
+  cases hb : freeB s.fi m n with
+  | false => exact freeB_false s.fi m n hb
+  | true =>
+    have pn : s.prop m = n := by
+      have := I.2.2.2 m
+      cases hd : decide (s.prop m < n) with
+      | true => rw [hb, hd] at c; cases c
+      | false =>
+        have : ¬ s.prop m < n := fun l => by rw [dec_true l] at hd; cases hd
+        omega
+    have fr := (freeB_iff s.fi m n).mp hb
+    -- every woman is engaged
+    have eng : ∀ w, w < n → ∃ m', s.fi w = some m' := fun w hw => by
+      obtain ⟨k, hk, e⟩ := V.2.2 m w hm hw
+      obtain ⟨m', e2, _⟩ := I.2.2.1 m k hm (by rw [pn]; exact hk)
+      rw [e] at e2
+      exact ⟨m', e2⟩
+    let L := (keys n).map (fun w => getO (s.fi w))
+    have dL : Nodup L := nodup_map _ (keys n) (keys_nodup n) (fun a b ma mb e => by
+      obtain ⟨x, ex⟩ := eng a (keys_lt n a ma)
+      obtain ⟨y, ey⟩ := eng b (keys_lt n b mb)
+      rw [ex, ey, getO, getO] at e
+      have ka := (I.2.1 a x ex).2.2
+      have kb := (I.2.1 b y ey).2.2
+      rw [ka, kb, e])
+    have sub : ∀ x, x ∈ L → x ∈ rm m (keys n) := fun x mx => by
+      obtain ⟨w, mw, e⟩ := List.mem_map.mp mx
+      obtain ⟨y, ey⟩ := eng w (keys_lt n w mw)
+      rw [ey, getO] at e
+      rw [← e]
+      refine rm_keep m y (fun x2 => fr w (keys_lt n w mw) (by rw [ey, x2])) (keys n) ?_
+      exact mem_keys n y (I.2.1 w y ey).1
+    have p := pigeon L _ dL sub
+    have l1 : L.length = n := by show ((keys n).map _).length = n; rw [List.length_map, keys_length]
+    have l2 := rm_length m (keys n) (mem_keys n m hm)
+    rw [keys_length] at l2
+    omega
+
+/-! ## Stability -/
+
+/-- `m` likes `w` better than `w0`. -/
+abbrev Prefers (m w w0 : Nat) : Prop := ∃ k k0, k < k0 ∧ k0 < n ∧ mp m k = w ∧ mp m k0 = w0
+
+/-- **Gale–Shapley**: every man is matched, each to one woman, and whenever a
+man prefers another woman she is matched to a man she likes at least as much. -/
+theorem gale_shapley (V : Valid n mp) :
+    (∀ m, m < n → ∃ w, w < n ∧ (run n mp wr (n * n + 1) init).fi w = some m) ∧
+    (∀ w1 w2 m, (run n mp wr (n * n + 1) init).fi w1 = some m → (run n mp wr (n * n + 1) init).fi w2 = some m → w1 = w2) ∧
+    (∀ m w w0, m < n → (run n mp wr (n * n + 1) init).fi w0 = some m → Prefers n mp m w w0 →
+      ∃ m', (run n mp wr (n * n + 1) init).fi w = some m' ∧ ¬ wr w m < wr w m') := by
+  have r := run_done n mp wr V (n * n + 1) init (inv_init n mp wr) (by omega)
+  generalize run n mp wr (n * n + 1) init = s at r
+  have I := r.2
+  refine ⟨free_done n mp wr V s I r.1, fun w1 w2 m e1 e2 => ?_, fun m w w0 hm e0 pr => ?_⟩
+  · rw [(I.2.1 w1 m e1).2.2, (I.2.1 w2 m e2).2.2]
+  · obtain ⟨k, k0, lk, k0n, ew, ew0⟩ := pr
+    have k3 := I.2.1 w0 m e0
+    have pn := I.2.2.2 m
+    have kk : k0 = s.prop m - 1 := V.2.1 m k0 (s.prop m - 1) hm k0n (by omega) (by rw [ew0]; exact k3.2.2)
+    obtain ⟨m', e', l'⟩ := I.2.2.1 m k hm (by omega)
+    rw [ew] at e' l'
+    exact ⟨m', e', by omega⟩
+
+end StableMatching
+end Leecs

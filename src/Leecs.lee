@@ -89,3 +89,4 @@ import Leecs.Info.Kraft
 import Leecs.OS.Paging
 import Leecs.Algo.LowerBound
 import Leecs.Compiler.AbsInt
+import Leecs.Algo.StableMatching

@@ -1,0 +1,300 @@
+/-! # A write-back cache is invisible
+
+A direct-mapped cache with `L` lines sits in front of memory: address `a`
+lives in line `a % L` with tag `a / L`. Reads and writes that hit use the
+line; a miss evicts the line (writing it back first if it is dirty) and
+refills it (write-allocate). Dirty lines are newer than memory; clean valid
+lines agree with memory (the invariant `Inv`).
+
+The programmer's view of an address is the line's data on a hit, memory
+otherwise (`view`). Proved:
+- `read_val`: a read returns the view;
+- `read_view`, `write_view`: a read leaves the view unchanged, a write `a := v`
+  changes it exactly at `a`; both keep `Inv`;
+- **`cache_transparent`**: for every sequence of reads and writes, the cache
+  system returns the same values as plain memory holding the view: caching
+  is invisible to programs (on one processor; coherence between several
+  caches is `Hardware.MSI`). -/
+import Std.Arith
+
+namespace Leecs
+namespace Cache
+
+abbrev Mem := Nat → Nat
+
+structure Line where
+  valid : Bool
+  dirty : Bool
+  tag : Nat
+  data : Nat
+
+abbrev Cache := Nat → Line
+
+def upd (m : Mem) (a v : Nat) : Mem := fun b => if b = a then v else m b
+def setL (c : Cache) (i : Nat) (l : Line) : Cache := fun j => if j = i then l else c j
+
+theorem upd_same (m : Mem) (a v : Nat) : upd m a v a = v unfolding upd := by
+  show (if a = a then v else m a) = v; rw [if_pos rfl]
+theorem upd_other (m : Mem) (a v b : Nat) (h : ¬ b = a) : upd m a v b = m b unfolding upd := by
+  show (if b = a then v else m b) = m b; rw [if_neg h]
+theorem setL_same (c : Cache) (i : Nat) (l : Line) : setL c i l i = l unfolding setL := by
+  show (if i = i then l else c i) = l; rw [if_pos rfl]
+theorem setL_other (c : Cache) (i j : Nat) (l : Line) (h : ¬ j = i) : setL c i l j = c j unfolding setL := by
+  show (if j = i then l else c j) = c j; rw [if_neg h]
+
+section
+variable (L : Nat)
+
+/-- What a program sees at address `b`. -/
+def view (c : Cache) (m : Mem) (b : Nat) : Nat :=
+  if (c (b % L)).valid = true ∧ (c (b % L)).tag = b / L then (c (b % L)).data else m b
+
+/-- Write line `i` back if it is valid and dirty. -/
+def evict (c : Cache) (m : Mem) (i : Nat) : Mem :=
+  if (c i).valid = true ∧ (c i).dirty = true then upd m (L * (c i).tag + i) (c i).data else m
+
+def read (c : Cache) (m : Mem) (a : Nat) : Nat × Cache × Mem :=
+  if (c (a % L)).valid = true ∧ (c (a % L)).tag = a / L then ((c (a % L)).data, c, m)
+  else (evict L c m (a % L) a, setL c (a % L) ⟨true, false, a / L, evict L c m (a % L) a⟩, evict L c m (a % L))
+
+def write (c : Cache) (m : Mem) (a v : Nat) : Cache × Mem :=
+  if (c (a % L)).valid = true ∧ (c (a % L)).tag = a / L then (setL c (a % L) ⟨true, true, a / L, v⟩, m)
+  else (setL c (a % L) ⟨true, true, a / L, v⟩, evict L c m (a % L))
+
+/-- Clean valid lines agree with memory. -/
+abbrev Inv (c : Cache) (m : Mem) : Prop :=
+  ∀ i, i < L → (c i).valid = true → (c i).dirty = false → (c i).data = m (L * (c i).tag + i)
+end
+
+/-! ## Addresses -/
+
+theorem decomp (L b : Nat) : L * (b / L) + b % L = b := Nat.div_add_mod b L
+
+theorem addr_mod (L t i : Nat) (hL : 1 ≤ L) (hi : i < L) : (L * t + i) % L = i := Nat.mod_unique _ L t i hL hi rfl
+theorem addr_div (L t i : Nat) (hL : 1 ≤ L) (hi : i < L) : (L * t + i) / L = t :=
+  Nat.div_unique _ L t hL (by omega) (by omega)
+
+theorem same_addr (L a b : Nat) (h1 : b % L = a % L) (h2 : b / L = a / L) : b = a := by
+  have e1 := decomp L a
+  have e2 := decomp L b
+  rw [h1, h2] at e2
+  omega
+
+/-! ## Eviction keeps what programs see -/
+
+theorem view_eq (L : Nat) (c : Cache) (m : Mem) (b : Nat) :
+    view L c m b = if (c (b % L)).valid = true ∧ (c (b % L)).tag = b / L then (c (b % L)).data else m b
+    unfolding view := rfl
+
+theorem evict_other (L : Nat) (hL : 1 ≤ L) (c : Cache) (m : Mem) (i b : Nat) (hi : i < L) (hb : ¬ b % L = i) :
+    evict L c m i b = m b unfolding evict := by
+  show (if (c i).valid = true ∧ (c i).dirty = true then upd m (L * (c i).tag + i) (c i).data else m) b = m b
+  by_cases h : (c i).valid = true ∧ (c i).dirty = true
+  · rw [if_pos h]
+    refine upd_other m _ _ b (fun e => hb ?_)
+    rw [e]; exact addr_mod L _ i hL hi
+  · rw [if_neg h]
+
+theorem evict_line (L : Nat) (hL : 1 ≤ L) (c : Cache) (m : Mem) (I : Inv L c m) (b : Nat) :
+    evict L c m (b % L) b = view L c m b unfolding evict := by
+  have hi := Nat.mod_lt b L hL
+  rw [view_eq]
+  show (if (c (b % L)).valid = true ∧ (c (b % L)).dirty = true then
+      upd m (L * (c (b % L)).tag + b % L) (c (b % L)).data else m) b = _
+  by_cases hit : (c (b % L)).valid = true ∧ (c (b % L)).tag = b / L
+  · rw [if_pos hit]
+    have eb : L * (c (b % L)).tag + b % L = b := by rw [hit.2]; exact decomp L b
+    cases hd : (c (b % L)).dirty with
+    | true =>
+      have hp : (c (b % L)).valid = true ∧ true = true := ⟨hit.1, rfl⟩
+      rw [if_pos hp]
+      rw [eb, upd_same]
+    | false =>
+      have nd : ¬ ((c (b % L)).valid = true ∧ false = true) := fun k => Bool.false_ne_true k.2
+      rw [if_neg nd]
+      rw [I (b % L) hi hit.1 hd, eb]
+  · rw [if_neg hit]
+    by_cases h : (c (b % L)).valid = true ∧ (c (b % L)).dirty = true
+    · rw [if_pos h]
+      refine upd_other m _ _ b (fun e => hit ⟨h.1, ?_⟩)
+      have := addr_div L (c (b % L)).tag (b % L) hL hi
+      rw [← e] at this
+      exact this.symm
+    · rw [if_neg h]
+
+/-! ## Reads and writes -/
+
+theorem read_val (L : Nat) (hL : 1 ≤ L) (c : Cache) (m : Mem) (I : Inv L c m) (a : Nat) :
+    (read L c m a).1 = view L c m a unfolding read := by
+  rw [view_eq]
+  by_cases hit : (c (a % L)).valid = true ∧ (c (a % L)).tag = a / L
+  · show (if (c (a % L)).valid = true ∧ (c (a % L)).tag = a / L then ((c (a % L)).data, c, m)
+      else (evict L c m (a % L) a, setL c (a % L) ⟨true, false, a / L, evict L c m (a % L) a⟩, evict L c m (a % L))).1 = _
+    rw [if_pos hit, if_pos hit]
+  · show (if (c (a % L)).valid = true ∧ (c (a % L)).tag = a / L then ((c (a % L)).data, c, m)
+      else (evict L c m (a % L) a, setL c (a % L) ⟨true, false, a / L, evict L c m (a % L) a⟩, evict L c m (a % L))).1 = _
+    rw [if_neg hit, if_neg hit]
+    have := evict_line L hL c m I a
+    rw [view_eq, if_neg hit] at this
+    exact this
+
+/-- The view after refilling line `a % L` with tag `a / L` and data `d`, over memory `m'`. -/
+theorem refill_view (L : Nat) (c : Cache) (m' : Mem) (a : Nat) (vd : Bool) (d b : Nat) :
+    view L (setL c (a % L) ⟨true, vd, a / L, d⟩) m' b =
+      if b = a then d else if b % L = a % L then m' b else view L c m' b := by
+  rw [view_eq, view_eq]
+  by_cases e : b = a
+  · have h : (⟨true, vd, a / L, d⟩ : Line).valid = true ∧ (⟨true, vd, a / L, d⟩ : Line).tag = a / L := ⟨rfl, rfl⟩
+    rw [if_pos e, e, setL_same, if_pos h]
+  · rw [if_neg e]
+    by_cases hb : b % L = a % L
+    · rw [if_pos hb, hb, setL_same]
+      have np : ¬ ((⟨true, vd, a / L, d⟩ : Line).valid = true ∧ (⟨true, vd, a / L, d⟩ : Line).tag = b / L) :=
+        fun k => e (same_addr L a b hb k.2.symm)
+      rw [if_neg np]
+    · rw [if_neg hb, setL_other c _ _ _ hb]
+
+theorem read_view (L : Nat) (hL : 1 ≤ L) (c : Cache) (m : Mem) (I : Inv L c m) (a : Nat) :
+    (∀ b, view L (read L c m a).2.1 (read L c m a).2.2 b = view L c m b) ∧ Inv L (read L c m a).2.1 (read L c m a).2.2
+    unfolding read := by
+  by_cases hit : (c (a % L)).valid = true ∧ (c (a % L)).tag = a / L
+  · show (∀ b, view L (if (c (a % L)).valid = true ∧ (c (a % L)).tag = a / L then ((c (a % L)).data, c, m)
+      else (evict L c m (a % L) a, setL c (a % L) ⟨true, false, a / L, evict L c m (a % L) a⟩, evict L c m (a % L))).2.1
+      (if (c (a % L)).valid = true ∧ (c (a % L)).tag = a / L then ((c (a % L)).data, c, m)
+      else (evict L c m (a % L) a, setL c (a % L) ⟨true, false, a / L, evict L c m (a % L) a⟩, evict L c m (a % L))).2.2 b
+        = view L c m b) ∧ Inv L (if (c (a % L)).valid = true ∧ (c (a % L)).tag = a / L then ((c (a % L)).data, c, m)
+      else (evict L c m (a % L) a, setL c (a % L) ⟨true, false, a / L, evict L c m (a % L) a⟩, evict L c m (a % L))).2.1
+      (if (c (a % L)).valid = true ∧ (c (a % L)).tag = a / L then ((c (a % L)).data, c, m)
+      else (evict L c m (a % L) a, setL c (a % L) ⟨true, false, a / L, evict L c m (a % L) a⟩, evict L c m (a % L))).2.2
+    rw [if_pos hit]
+    exact ⟨fun _ => rfl, I⟩
+  · show (∀ b, view L (if (c (a % L)).valid = true ∧ (c (a % L)).tag = a / L then ((c (a % L)).data, c, m)
+      else (evict L c m (a % L) a, setL c (a % L) ⟨true, false, a / L, evict L c m (a % L) a⟩, evict L c m (a % L))).2.1
+      (if (c (a % L)).valid = true ∧ (c (a % L)).tag = a / L then ((c (a % L)).data, c, m)
+      else (evict L c m (a % L) a, setL c (a % L) ⟨true, false, a / L, evict L c m (a % L) a⟩, evict L c m (a % L))).2.2 b
+        = view L c m b) ∧ Inv L (if (c (a % L)).valid = true ∧ (c (a % L)).tag = a / L then ((c (a % L)).data, c, m)
+      else (evict L c m (a % L) a, setL c (a % L) ⟨true, false, a / L, evict L c m (a % L) a⟩, evict L c m (a % L))).2.1
+      (if (c (a % L)).valid = true ∧ (c (a % L)).tag = a / L then ((c (a % L)).data, c, m)
+      else (evict L c m (a % L) a, setL c (a % L) ⟨true, false, a / L, evict L c m (a % L) a⟩, evict L c m (a % L))).2.2
+    rw [if_neg hit]
+    have ha := Nat.mod_lt a L hL
+    refine ⟨fun b => ?_, fun j hj hv hd => ?_⟩
+    · show view L (setL c (a % L) ⟨true, false, a / L, evict L c m (a % L) a⟩) (evict L c m (a % L)) b = view L c m b
+      rw [refill_view]
+      by_cases e : b = a
+      · rw [if_pos e, e, evict_line L hL c m I a]
+      · rw [if_neg e]
+        by_cases hb : b % L = a % L
+        · rw [if_pos hb, ← hb, evict_line L hL c m I b]
+        · rw [if_neg hb, view_eq, view_eq, evict_other L hL c m _ b ha hb]
+    · show (setL c (a % L) ⟨true, false, a / L, evict L c m (a % L) a⟩ j).data =
+        evict L c m (a % L) (L * (setL c (a % L) ⟨true, false, a / L, evict L c m (a % L) a⟩ j).tag + j)
+      by_cases ej : j = a % L
+      · rw [ej, setL_same]
+        show evict L c m (a % L) a = evict L c m (a % L) (L * (a / L) + a % L)
+        rw [decomp L a]
+      · rw [setL_other c _ _ _ ej]
+        have hv' : (setL c (a % L) ⟨true, false, a / L, evict L c m (a % L) a⟩ j).valid = true := hv
+        have hd' : (setL c (a % L) ⟨true, false, a / L, evict L c m (a % L) a⟩ j).dirty = false := hd
+        rw [setL_other c _ _ _ ej] at hv' hd'
+        rw [I j hj hv' hd', evict_other L hL c m _ _ ha (by rw [addr_mod L _ j hL hj]; exact ej)]
+
+theorem write_hit (L : Nat) (c : Cache) (m : Mem) (a v : Nat) (h : (c (a % L)).valid = true ∧ (c (a % L)).tag = a / L) :
+    write L c m a v = (setL c (a % L) ⟨true, true, a / L, v⟩, m) unfolding write := by
+  show (if (c (a % L)).valid = true ∧ (c (a % L)).tag = a / L then (setL c (a % L) ⟨true, true, a / L, v⟩, m)
+    else (setL c (a % L) ⟨true, true, a / L, v⟩, evict L c m (a % L))) = _
+  rw [if_pos h]
+
+theorem write_miss (L : Nat) (c : Cache) (m : Mem) (a v : Nat) (h : ¬ ((c (a % L)).valid = true ∧ (c (a % L)).tag = a / L)) :
+    write L c m a v = (setL c (a % L) ⟨true, true, a / L, v⟩, evict L c m (a % L)) unfolding write := by
+  show (if (c (a % L)).valid = true ∧ (c (a % L)).tag = a / L then (setL c (a % L) ⟨true, true, a / L, v⟩, m)
+    else (setL c (a % L) ⟨true, true, a / L, v⟩, evict L c m (a % L))) = _
+  rw [if_neg h]
+
+/-- Lines other than the refilled one keep `Inv` when memory changes only on the refilled line's addresses. -/
+theorem inv_refill (L : Nat) (hL : 1 ≤ L) (c : Cache) (m m' : Mem) (I : Inv L c m) (a v : Nat)
+    (same : ∀ b, ¬ b % L = a % L → m' b = m b) : Inv L (setL c (a % L) ⟨true, true, a / L, v⟩) m' := by
+  intro j hj hv hd
+  by_cases ej : j = a % L
+  · rw [ej, setL_same] at hd; exact (Bool.false_ne_true hd.symm).elim
+  · rw [setL_other c _ _ _ ej] at hv hd ⊢
+    rw [I j hj hv hd, same _ (by rw [addr_mod L _ j hL hj]; exact ej)]
+
+/-- A write changes the view exactly at the written address. -/
+theorem write_view (L : Nat) (hL : 1 ≤ L) (c : Cache) (m : Mem) (I : Inv L c m) (a v : Nat) :
+    (∀ b, view L (write L c m a v).1 (write L c m a v).2 b = upd (view L c m) a v b) ∧
+    Inv L (write L c m a v).1 (write L c m a v).2 := by
+  have ha := Nat.mod_lt a L hL
+  by_cases hit : (c (a % L)).valid = true ∧ (c (a % L)).tag = a / L
+  · rw [write_hit L c m a v hit]
+    refine ⟨fun b => ?_, inv_refill L hL c m m I a v (fun _ _ => rfl)⟩
+    show view L (setL c (a % L) ⟨true, true, a / L, v⟩) m b = _
+    rw [refill_view]
+    by_cases e : b = a
+    · rw [if_pos e, e, upd_same]
+    · rw [if_neg e, upd_other _ a v b e]
+      by_cases hb : b % L = a % L
+      · rw [if_pos hb, view_eq, hb]
+        have np : ¬ ((c (a % L)).valid = true ∧ (c (a % L)).tag = b / L) :=
+          fun k => e (same_addr L a b hb (k.2.symm.trans hit.2))
+        rw [if_neg np]
+      · rw [if_neg hb]
+  · rw [write_miss L c m a v hit]
+    refine ⟨fun b => ?_, inv_refill L hL c m _ I a v (fun b hb => evict_other L hL c m _ b ha hb)⟩
+    show view L (setL c (a % L) ⟨true, true, a / L, v⟩) (evict L c m (a % L)) b = _
+    rw [refill_view]
+    by_cases e : b = a
+    · rw [if_pos e, e, upd_same]
+    · rw [if_neg e, upd_other _ a v b e]
+      by_cases hb : b % L = a % L
+      · rw [if_pos hb, ← hb, evict_line L hL c m I b]
+      · rw [if_neg hb, view_eq, view_eq, evict_other L hL c m _ b ha hb]
+
+/-! ## Programs cannot tell -/
+
+inductive Op where
+  | rd (a : Nat)
+  | wr (a v : Nat)
+
+open Op
+
+/-- Run on the cache system, collecting what reads return. -/
+def runC (L : Nat) : Cache → Mem → List Op → List Nat
+  | _, _, [] => []
+  | c, m, rd a :: ops => (read L c m a).1 :: runC L (read L c m a).2.1 (read L c m a).2.2 ops
+  | c, m, wr a v :: ops => runC L (write L c m a v).1 (write L c m a v).2 ops
+
+/-- Run on plain memory. -/
+def runM : Mem → List Op → List Nat
+  | _, [] => []
+  | M, rd a :: ops => M a :: runM M ops
+  | M, wr a v :: ops => runM (upd M a v) ops
+
+theorem runC_nil (L : Nat) (c : Cache) (m : Mem) : runC L c m [] = [] unfolding runC := rfl
+theorem runC_rd (L : Nat) (c : Cache) (m : Mem) (a : Nat) (ops : List Op) :
+    runC L c m (rd a :: ops) = (read L c m a).1 :: runC L (read L c m a).2.1 (read L c m a).2.2 ops unfolding runC := rfl
+theorem runC_wr (L : Nat) (c : Cache) (m : Mem) (a v : Nat) (ops : List Op) :
+    runC L c m (wr a v :: ops) = runC L (write L c m a v).1 (write L c m a v).2 ops unfolding runC := rfl
+theorem runM_nil (M : Mem) : runM M [] = [] unfolding runM := rfl
+theorem runM_rd (M : Mem) (a : Nat) (ops : List Op) : runM M (rd a :: ops) = M a :: runM M ops unfolding runM := rfl
+theorem runM_wr (M : Mem) (a v : Nat) (ops : List Op) : runM M (wr a v :: ops) = runM (upd M a v) ops unfolding runM := rfl
+
+/-- **The cache is invisible**: every program reads the same values as on plain memory. -/
+theorem cache_transparent (L : Nat) (hL : 1 ≤ L) : (ops : List Op) → (c : Cache) → (m M : Mem) → Inv L c m →
+    (∀ b, view L c m b = M b) → runC L c m ops = runM M ops
+  | [], c, m, M, _, _ => by rw [runC_nil, runM_nil]
+  | rd a :: ops, c, m, M, I, hv => by
+    rw [runC_rd, runM_rd, read_val L hL c m I a, hv a]
+    have k := read_view L hL c m I a
+    rw [cache_transparent L hL ops _ _ M k.2 (fun b => (k.1 b).trans (hv b))]
+  | wr a v :: ops, c, m, M, I, hv => by
+    rw [runC_wr, runM_wr]
+    have k := write_view L hL c m I a v
+    refine cache_transparent L hL ops _ _ _ k.2 (fun b => ?_)
+    rw [k.1 b]
+    by_cases e : b = a
+    · rw [e, upd_same, upd_same]
+    · rw [upd_other _ a v b e, upd_other _ a v b e, hv b]
+
+end Cache
+end Leecs

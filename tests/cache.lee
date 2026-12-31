@@ -1,0 +1,22 @@
+-- A 4-line write-back cache returns what plain memory would.
+import Leecs.Hardware.Cache
+
+open Leecs Leecs.Cache Leecs.Cache.Op
+
+def empty : Cache := fun _ => ⟨false, false, 0, 0⟩
+def mem0 : Mem := fun a => 100 + a
+
+def prog : List Op :=
+  [wr 1 7, wr 5 8, rd 1, rd 5, wr 9 3, rd 1, rd 9, wr 2 4, rd 2, rd 6, rd 5]
+
+def lines : List String :=
+  [s!"program: 11 operations over addresses 1, 2, 5, 6, 9 (lines 1 and 2 shared)",
+   s!"cache reads:  {runC 4 empty mem0 prog}",
+   s!"memory reads: {runM mem0 prog}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: program: 11 operations over addresses 1, 2, 5, 6, 9 (lines 1 and 2 shared)
+-- expect: cache reads:  [7, 8, 7, 3, 4, 106, 8]
+-- expect: memory reads: [7, 8, 7, 3, 4, 106, 8]

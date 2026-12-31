@@ -83,3 +83,14 @@ before writing `.lee` files: Lee looks like Lean 4 but is not Lean. Never edit t
 - A def recursing on its second argument while the first changes (`stackRun S (p :: ps) = stackRun (push S p) ps`):
   `rw [f]` unfolds to `brecOn`; state `f_cons … unfolding f := rfl`.
 - `by_cases m : [] ∈ C` on `List (List Bool)` has no `Decidable`: write a Bool test (`hasNil`) with two lemmas.
+- A theorem at the `Leecs` level (`Leecs.pigeon` in Pumping) shadows a name brought in by `open … (pigeon)`
+  inside `Leecs.X` once both files are imported: write the full name (`Leecs.StableMatching.pigeon`).
+- Re-associating appends after unfolding trees: `simp [toList_node, List.append_assoc, List.cons_append]`
+  where long `rw` chains fail.
+- A def by arms on `Nat` literals (`o1 : Nat → Nat | 1 => 2 | _ => 1`): `o1 1 = 2` is not `rfl`; use `by decide`.
+- A theorem parameter before the colon is fixed in its recursive calls: put the changing state (`s : State`)
+  after the colon.
+- `if_pos ⟨h, rfl⟩` cannot elaborate the anonymous constructor: name it first (`have hp : … := ⟨h, rfl⟩`).
+- In a hypothesis introduced from a goal with `(if …).2.1 j`, projections stay unreduced: restate it with
+  `have hv' : (setL c i l j).valid = true := hv` before rewriting.
+- `Nat.mod_unique`, `Nat.div_unique`, `Nat.div_add_mod` (Std.Arith) handle addresses `L * t + i`.

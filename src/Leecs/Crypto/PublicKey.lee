@@ -1,0 +1,116 @@
+/-! # Diffie–Hellman and ElGamal
+
+Arithmetic modulo a prime `p` with a base `g` that `p` does not divide.
+- **`dh_agree`**: Alice's `(g^b)^a` and Bob's `(g^a)^b` are the same key;
+- `pow_ne_zero_mod`: `p` divides no power of `g` (Euclid's lemma through
+  `Nat.dvd_of_dvd_mul_coprime`);
+- `cancel`: `a · X ≡ a` with `p ∤ a` gives `X ≡ 1`; with Fermat's little
+  theorem, `A^(p-1) ≡ 1`;
+- **`elgamal_correct`**: with public key `h = g^x`, the ciphertext
+  `(g^k, m · h^k)` decrypts (`c₂ · (c₁^x)^(p-2)`) to `m` for every `m < p`.
+RSA is in `Algo.Fermat`. -/
+import Std.Arith
+import Std.Nat
+import Std.Gcd
+import Std.Ring
+import Leecs.Algo.NumTheory
+import Leecs.Algo.Fermat
+
+namespace Leecs
+namespace PublicKey
+
+open Leecs.NumTheory (mul_mod pow_mod mod_mod mul_mod_right powMod powMod_spec)
+open Leecs.Fermat (Prime fermat coprime_lt dvd_sub_of_mod)
+
+theorem powpow (g a b p : Nat) (hp : 1 ≤ p) : powMod (powMod g a p) b p = g ^ (a * b) % p := by
+  rw [powMod_spec _ _ _ hp, powMod_spec _ _ _ hp, pow_mod _ _ hp, ← Nat.pow_mul]
+
+/-- **Diffie–Hellman key agreement.** -/
+theorem dh_agree (p g a b : Nat) (hp : 1 ≤ p) : powMod (powMod g b p) a p = powMod (powMod g a p) b p := by
+  rw [powpow _ _ _ _ hp, powpow _ _ _ _ hp, Nat.mul_comm b a]
+
+theorem dvd_of_mod_zero (p n : Nat) (h : n % p = 0) : Nat.dvd p n unfolding Nat.dvd := by
+  have d := Nat.div_add_mod n p
+  exact ⟨n / p, by omega⟩
+
+/-- `p` divides no power of `g`. -/
+theorem pow_ne_zero_mod (p g : Nat) (hp : Prime p) (hg : g % p ≠ 0) : (n : Nat) → g ^ n % p ≠ 0
+  | 0 => by
+    have := hp.1
+    rw [Nat.pow_zero_eq, Nat.mod_eq_of_lt 1 p (by omega)]
+    omega
+  | n + 1 => by
+    intro h
+    have h2 := hp.1
+    have hp1 : 1 ≤ p := by omega
+    have ih := pow_ne_zero_mod p g hp hg n
+    rw [Nat.pow_succ_eq, mul_mod _ _ _ hp1] at h
+    have a0 : 0 < g % p := by omega
+    have alt : g % p < p := Nat.mod_lt g p hp1
+    have b0 : 0 < g ^ n % p := by omega
+    have blt : g ^ n % p < p := Nat.mod_lt _ p hp1
+    have cop := coprime_lt p (g % p) hp a0 alt
+    rw [Nat.mul_comm] at h
+    have d := Nat.dvd_of_dvd_mul_coprime cop (dvd_of_mod_zero p _ h)
+    have := Nat.le_of_dvd b0 d
+    omega
+
+/-- Cancel a factor not divisible by `p`. -/
+theorem cancel (p a X : Nat) (hp : Prime p) (ha : a % p ≠ 0) (h : a * X % p = a % p) : X % p = 1 % p := by
+  have h2 := hp.1
+  have hp1 : 1 ≤ p := by omega
+  have a0 : 0 < a % p := by omega
+  have alt : a % p < p := Nat.mod_lt a p hp1
+  have h' : (a % p) * X % p = (a % p) % p := by
+    rw [Nat.mul_comm, mul_mod_right _ _ _ hp1, Nat.mul_comm, mod_mod _ _ hp1]
+    exact h
+  cases X with
+  | zero =>
+    rw [Nat.mul_zero, Nat.mod_eq_of_lt 0 p (by omega), Nat.mod_eq_of_lt _ _ alt] at h'
+    omega
+  | succ Y =>
+    have le : a % p ≤ (a % p) * (Y + 1) := by
+      have : (a % p) * (Y + 1) = (a % p) * Y + a % p := by ring
+      omega
+    have d := dvd_sub_of_mod p _ _ hp1 le h'
+    have e : (a % p) * (Y + 1) - a % p = (a % p) * Y := by
+      have : (a % p) * (Y + 1) = (a % p) * Y + a % p := by ring
+      omega
+    rw [e] at d
+    have dY := Nat.dvd_of_dvd_mul_coprime (coprime_lt p (a % p) hp a0 alt) d
+    unfold Nat.dvd at dY
+    obtain ⟨t, ht⟩ := dY
+    have e3 : Nat.succ Y = p * t + 1 := by rw [← ht]
+    rw [e3, Nat.mod_add_mul_left 1 t p hp1]
+
+/-- `A^(p-1) ≡ 1` for `p ∤ A` (from `fermat`). -/
+theorem fermat_one (q A : Nat) (hp : Prime (q + 2)) (hA : A % (q + 2) ≠ 0) : A ^ (q + 1) % (q + 2) = 1 % (q + 2) := by
+  apply cancel (q + 2) A _ hp hA
+  have f := fermat (q + 2) hp A
+  rw [Nat.pow_succ_eq, Nat.mul_comm] at f
+  exact f
+
+/-- **ElGamal decryption inverts encryption.** -/
+theorem elgamal_correct (p g x k m : Nat) (hp : Prime p) (hg : g % p ≠ 0) (hm : m < p) :
+    (m * powMod (powMod g x p) k p % p) * powMod (powMod (powMod g k p) x p) (p - 2) p % p = m := by
+  obtain ⟨q, hq⟩ : ∃ q, p = q + 2 := ⟨p - 2, by have := hp.1; omega⟩
+  rw [hq] at hp hg hm ⊢
+  have hp1 : 1 ≤ q + 2 := by omega
+  have e2 : q + 2 - 2 = q := by omega
+  have v1 : powMod (powMod g x (q + 2)) k (q + 2) = g ^ (x * k) % (q + 2) := powpow _ _ _ _ hp1
+  have v2 : powMod (powMod (powMod g k (q + 2)) x (q + 2)) (q + 2 - 2) (q + 2) = g ^ (k * x * q) % (q + 2) := by
+    rw [e2, powpow _ _ _ _ hp1, powMod_spec _ _ _ hp1, pow_mod _ _ hp1, ← Nat.pow_mul]
+    have : k * (x * q) = k * x * q := by ring
+    rw [this]
+  rw [v1, v2, mul_mod_right m (g ^ (x * k)) (q + 2) hp1, ← mul_mod _ _ _ hp1]
+  have ex : m * g ^ (x * k) * g ^ (k * x * q) = m * (g ^ (x * k)) ^ (q + 1) := by
+    rw [Nat.pow_succ_eq, ← Nat.pow_mul]
+    have : k * x * q = x * k * q := by ring
+    rw [this]
+    ring
+  rw [ex, ← mul_mod_right _ _ _ hp1, fermat_one q _ hp (pow_ne_zero_mod _ g hp hg (x * k)),
+    Nat.mod_eq_of_lt 1 (q + 2) (by omega), Nat.mul_one]
+  exact Nat.mod_eq_of_lt _ _ hm
+
+end PublicKey
+end Leecs

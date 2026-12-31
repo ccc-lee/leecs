@@ -1,0 +1,30 @@
+-- Diffie–Hellman and ElGamal modulo the prime 467 with base 2.
+import Leecs.Crypto.PublicKey
+
+open Leecs Leecs.NumTheory
+
+def p : Nat := 467
+def g : Nat := 2
+
+def enc (h k m : Nat) : Nat × Nat := (powMod g k p, m * powMod h k p % p)
+def dec (x : Nat) (c : Nat × Nat) : Nat := c.2 * powMod (powMod c.1 x p) (p - 2) p % p
+
+def lines : List String :=
+  let a := 153
+  let b := 197
+  let A := powMod g a p
+  let B := powMod g b p
+  let x := 127
+  let h := powMod g x p
+  [s!"Diffie–Hellman: A = {A}, B = {B}, Alice's key {powMod B a p}, Bob's key {powMod A b p}",
+   s!"ElGamal public key h = {h}; encrypt 331 with k = 213: {enc h 213 331}",
+   s!"decrypt: {dec x (enc h 213 331)}",
+   s!"all messages < 467 round-trip (k = 5): {(List.range p).all (fun m => dec x (enc h 5 m) == m)}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: Diffie–Hellman: A = 224, B = 87, Alice's key 367, Bob's key 367
+-- expect: ElGamal public key h = 132; encrypt 331 with k = 213: (29, 424)
+-- expect: decrypt: 331
+-- expect: all messages < 467 round-trip (k = 5): true

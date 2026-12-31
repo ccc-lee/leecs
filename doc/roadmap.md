@@ -89,6 +89,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.56 | 網路：交替位元協定在會遺失、重複的通道上依序無遺漏無重複地傳遞 | ✅ |
 | v0.57 | Dijkstra 的認證最優性：一次掃描檢查可行位勢，通過即保證每個距離最短 | ✅ |
 | v0.58 | 自動機：判定 DFA 等價，封閉集合證書或區分字串 | ✅ |
+| v0.59 | 密碼學：Diffie–Hellman 金鑰一致、ElGamal 解密正確 | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -586,6 +587,11 @@ Hamming(7,4)：**`hamming_corrects`**（任一單一位元翻轉或無錯，症�
 
 `Automata.Equiv`：在有限字母表上探索兩台 DFA 一起可達的狀態對（各附一個抵達字串）。`check_sound`（含起始對、對每個符號封閉、接受一致的集合證明語言相等）；
 **`equiv_sound`**（`decideEq` 答 `equal` 則接受相同字串，答 `differ w` 則在 `w` 上不同；燃料不足時只會答 `unknown`）。
+
+## Diffie–Hellman 與 ElGamal（v0.59 已完成）
+
+`Crypto.PublicKey`：模質數 p、底數 g 不被 p 整除。**`dh_agree`**（雙方算出同一把金鑰）、`pow_ne_zero_mod`（Euclid 引理）、`cancel` 與 `fermat_one`（`A^(p-1) ≡ 1`）、
+**`elgamal_correct`**（公鑰 `h = g^x`，密文 `(g^k, m·h^k)` 以 `c₂·(c₁^x)^(p-2)` 解回 m，對所有 `m < p`）。
 
 ## 尚未做的主題（截至 v0.30）
 

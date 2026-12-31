@@ -1,0 +1,228 @@
+/-! # Floyd–Warshall all-pairs shortest walks
+
+Weights `w i j : Nat` on every ordered pair (a missing edge is a large weight).
+A walk from `i` to `j` is the list of vertices strictly between them, of
+weight `pw i l j`. `fw k i j` is the specification: the least weight of a
+walk whose inner vertices are all below `k`, computed by the recurrence
+`fw (k+1) i j = min (fw k i j) (fw k i k + fw k k j)` (Floyd 1962, Warshall).
+- `fw_sound`: `fw k i j` is the weight of some such walk;
+- **`fw_optimal`**: no such walk is lighter (a walk through `k` is cut at
+  the first and the last visit of `k`; the loop in between weighs at least 0);
+- `fwT` computes the tables in `n` rounds over a matrix (`O(n³)` entries);
+  **`fwT_spec`**: entry `(i, j)` of round `k` is `fw k i j`, so after `n`
+  rounds every entry is the least weight of any walk. -/
+import Std.Arith
+import Std.List
+import Std.ListLemmas
+
+namespace Leecs
+namespace FloydWarshall
+
+theorem mem_dec (k : Nat) : (l : List Nat) → k ∈ l ∨ ¬ k ∈ l
+  | [] => Or.inr (fun m => by cases m)
+  | v :: l => by
+    by_cases e : v = k
+    · exact Or.inl (by rw [e]; exact List.mem_cons_self k l)
+    · cases mem_dec k l with
+      | inl m => exact Or.inl (List.mem_cons_of_mem v m)
+      | inr m => exact Or.inr (fun x => by
+          cases List.mem_cons.mp x with
+          | inl y => exact e y.symm
+          | inr y => exact m y)
+
+def mn (a b : Nat) : Nat := if a ≤ b then a else b
+
+theorem mn_le_l (a b : Nat) : mn a b ≤ a unfolding mn := by
+  show (if a ≤ b then a else b) ≤ a
+  by_cases h : a ≤ b
+  · rw [if_pos h]; omega
+  · rw [if_neg h]; omega
+theorem mn_le_r (a b : Nat) : mn a b ≤ b unfolding mn := by
+  show (if a ≤ b then a else b) ≤ b
+  by_cases h : a ≤ b
+  · rw [if_pos h]; exact h
+  · rw [if_neg h]; omega
+theorem mn_eq (a b : Nat) : mn a b = a ∨ mn a b = b unfolding mn := by
+  show (if a ≤ b then a else b) = a ∨ (if a ≤ b then a else b) = b
+  by_cases h : a ≤ b
+  · rw [if_pos h]; exact Or.inl rfl
+  · rw [if_neg h]; exact Or.inr rfl
+
+variable (w : Nat → Nat → Nat)
+
+/-- The weight of the walk `i, l…, j`. -/
+def pw : Nat → List Nat → Nat → Nat
+  | i, [], j => w i j
+  | i, v :: l, j => w i v + pw v l j
+
+theorem pw_nil (i j : Nat) : pw w i [] j = w i j unfolding pw := rfl
+theorem pw_cons (i v : Nat) (l : List Nat) (j : Nat) : pw w i (v :: l) j = w i v + pw w v l j unfolding pw := rfl
+
+theorem pw_split : (i : Nat) → (A : List Nat) → (k : Nat) → (B : List Nat) → (j : Nat) →
+    pw w i (A ++ k :: B) j = pw w i A k + pw w k B j
+  | i, [], k, B, j => by rw [List.nil_append, pw_cons, pw_nil]
+  | i, v :: A, k, B, j => by
+    rw [List.cons_append, pw_cons, pw_cons, pw_split v A k B j]; omega
+
+def fw : Nat → Nat → Nat → Nat
+  | 0, i, j => w i j
+  | k + 1, i, j => mn (fw k i j) (fw k i k + fw k k j)
+
+theorem fw_zero (i j : Nat) : fw w 0 i j = w i j unfolding fw := rfl
+theorem fw_succ (k i j : Nat) : fw w (k + 1) i j = mn (fw w k i j) (fw w k i k + fw w k k j) unfolding fw := rfl
+
+abbrev Below (k : Nat) (l : List Nat) : Prop := ∀ v, v ∈ l → v < k
+
+theorem below_app {k : Nat} {A B : List Nat} (h : Below k (A ++ B)) : Below k A ∧ Below k B :=
+  ⟨fun v m => h v (List.mem_append_left B m), fun v m => h v (List.mem_append_right A m)⟩
+
+theorem below_cons {k a : Nat} {l : List Nat} (h : Below k (a :: l)) : Below k l :=
+  fun v m => h v (List.mem_cons_of_mem a m)
+
+/-- **The recurrence is achieved by a walk.** -/
+theorem fw_sound : (k i j : Nat) → ∃ l, Below k l ∧ pw w i l j = fw w k i j
+  | 0, i, j => ⟨[], fun v m => by cases m, by rw [pw_nil, fw_zero]⟩
+  | k + 1, i, j => by
+    rw [fw_succ]
+    cases mn_eq (fw w k i j) (fw w k i k + fw w k k j) with
+    | inl e =>
+      obtain ⟨l, b, p⟩ := fw_sound k i j
+      exact ⟨l, fun v m => by have := b v m; omega, by rw [e, p]⟩
+    | inr e =>
+      obtain ⟨A, bA, pA⟩ := fw_sound k i k
+      obtain ⟨B, bB, pB⟩ := fw_sound k k j
+      refine ⟨A ++ k :: B, fun v m => ?_, by rw [e, pw_split, pA, pB]⟩
+      cases List.mem_append.mp m with
+      | inl x => have := bA v x; omega
+      | inr x =>
+        cases List.mem_cons.mp x with
+        | inl y => omega
+        | inr y => have := bB v y; omega
+
+/-- Cut at the first visit of `k`. -/
+theorem first_visit (k : Nat) : (l : List Nat) → k ∈ l → ∃ A B, l = A ++ k :: B ∧ ¬ k ∈ A
+  | [], m => by cases m
+  | v :: l, m => by
+    by_cases e : v = k
+    · exact ⟨[], l, by rw [e, List.nil_append], fun x => by cases x⟩
+    · have m' : k ∈ l := by
+        cases List.mem_cons.mp m with
+        | inl x => exact (e x.symm).elim
+        | inr x => exact x
+      obtain ⟨A, B, h, n⟩ := first_visit k l m'
+      refine ⟨v :: A, B, by rw [h, List.cons_append], fun x => ?_⟩
+      cases List.mem_cons.mp x with
+      | inl y => exact e y.symm
+      | inr y => exact n y
+
+/-- Cut at the last visit of `k`. -/
+theorem last_visit (k : Nat) : (l : List Nat) → k ∈ l → ∃ A B, l = A ++ k :: B ∧ ¬ k ∈ B
+  | [], m => by cases m
+  | v :: l, m => by
+    cases mem_dec k l with
+    | inl h =>
+      obtain ⟨A, B, e, n⟩ := last_visit k l h
+      exact ⟨v :: A, B, by rw [e, List.cons_append], n⟩
+    | inr h =>
+      have e : v = k := by
+        cases List.mem_cons.mp m with
+        | inl x => exact x.symm
+        | inr x => exact (h x).elim
+      exact ⟨[], l, by rw [e, List.nil_append], h⟩
+
+theorem below_pred {k : Nat} {l : List Nat} (b : Below (k + 1) l) (n : ¬ k ∈ l) : Below k l := fun v m => by
+  have := b v m
+  have : v ≠ k := fun e => n (by rw [← e]; exact m)
+  omega
+
+/-- **No walk with inner vertices below `k` is lighter than `fw k i j`.** -/
+theorem fw_optimal : (k i j : Nat) → (l : List Nat) → Below k l → fw w k i j ≤ pw w i l j
+  | 0, i, j, [], _ => by rw [fw_zero, pw_nil]; omega
+  | 0, i, j, v :: l, b => by have := b v (List.mem_cons_self v l); omega
+  | k + 1, i, j, l, b => by
+    rw [fw_succ]
+    cases mem_dec k l with
+    | inl m =>
+      obtain ⟨A, B, e, nA⟩ := first_visit k l m
+      rw [e] at b
+      have bb := below_app b
+      have bB := below_cons bb.2
+      have hA := fw_optimal k i k A (below_pred bb.1 nA)
+      -- the part after `k`: drop everything up to the last visit
+      have hB : fw w k k j ≤ pw w k B j := by
+        cases mem_dec k B with
+        | inl mB =>
+          obtain ⟨C, D, eB, nD⟩ := last_visit k B mB
+          rw [eB] at bB
+          have hD := fw_optimal k k j D (below_pred (below_cons (below_app bB).2) nD)
+          rw [eB, pw_split]
+          omega
+        | inr mB => exact fw_optimal k k j B (below_pred bB mB)
+      rw [e, pw_split]
+      have := mn_le_r (fw w k i j) (fw w k i k + fw w k k j)
+      omega
+    | inr m =>
+      have := fw_optimal k i j l (below_pred b m)
+      have := mn_le_l (fw w k i j) (fw w k i k + fw w k k j)
+      omega
+
+/-! ## The tables -/
+
+def tab {α : Type} (f : Nat → α) : Nat → Nat → List α
+  | _, 0 => []
+  | i, m + 1 => f i :: tab f (i + 1) m
+
+def nthD {α : Type} (d : α) : List α → Nat → α
+  | [], _ => d
+  | a :: _, 0 => a
+  | _ :: l, t + 1 => nthD d l t
+
+theorem tab_succ {α : Type} (f : Nat → α) (i m : Nat) : tab f i (m + 1) = f i :: tab f (i + 1) m unfolding tab := rfl
+theorem nthD_zero {α : Type} (d a : α) (l : List α) : nthD d (a :: l) 0 = a unfolding nthD := rfl
+theorem nthD_succ {α : Type} (d a : α) (l : List α) (t : Nat) : nthD d (a :: l) (t + 1) = nthD d l t unfolding nthD := rfl
+
+theorem nth_tab {α : Type} (d : α) (f : Nat → α) : (i m t : Nat) → t < m → nthD d (tab f i m) t = f (i + t)
+  | i, 0, t, h => by omega
+  | i, m + 1, 0, _ => by
+    rw [tab_succ, nthD_zero, Nat.add_zero]
+  | i, m + 1, t + 1, h => by
+    rw [tab_succ, nthD_succ, nth_tab d f (i + 1) m t (by omega), show i + 1 + t = i + (t + 1) by omega]
+
+abbrev Mat := List (List Nat)
+
+def at (M : Mat) (i j : Nat) : Nat := nthD 0 (nthD [] M i) j
+
+def mk (n : Nat) (f : Nat → Nat → Nat) : Mat := tab (fun i => tab (fun j => f i j) 0 n) 0 n
+
+theorem at_mk (n : Nat) (f : Nat → Nat → Nat) (i j : Nat) (hi : i < n) (hj : j < n) : at (mk n f) i j = f i j
+    unfolding at mk := by
+  show nthD 0 (nthD [] (tab (fun i => tab (fun j => f i j) 0 n) 0 n) i) j = f i j
+  rw [nth_tab [] (fun i => tab (fun j => f i j) 0 n) 0 n i hi, Nat.zero_add]
+  show nthD 0 (tab (fun j => f i j) 0 n) j = f i j
+  rw [nth_tab 0 (fun j => f i j) 0 n j hj, Nat.zero_add]
+
+def stepT (n : Nat) (M : Mat) (k : Nat) : Mat := mk n (fun i j => mn (at M i j) (at M i k + at M k j))
+
+/-- Round `k` of the algorithm on `n` vertices. -/
+def fwT (n : Nat) : Nat → Mat
+  | 0 => mk n w
+  | k + 1 => stepT n (fwT n k) k
+
+theorem fwT_zero (n : Nat) : fwT w n 0 = mk n w := by rw [fwT]
+theorem fwT_succ (n k : Nat) : fwT w n (k + 1) = stepT n (fwT w n k) k := by rw [fwT]
+
+/-- **The tables follow the recurrence.** -/
+theorem fwT_spec (n : Nat) : (k : Nat) → k ≤ n → ∀ i j, i < n → j < n → at (fwT w n k) i j = fw w k i j
+  | 0, _, i, j, hi, hj => by rw [fwT_zero, at_mk n w i j hi hj, fw_zero]
+  | k + 1, hk, i, j, hi, hj => by
+    rw [fwT_succ, stepT, at_mk _ _ i j hi hj, fw_succ, fwT_spec n k (by omega) i j hi hj,
+      fwT_spec n k (by omega) i k hi (by omega), fwT_spec n k (by omega) k j (by omega) hj]
+
+/-- **All pairs**: after `n` rounds, entry `(i, j)` is the least weight of a walk from `i` to `j`. -/
+theorem all_pairs (n i j : Nat) (hi : i < n) (hj : j < n) :
+    (∀ l, Below n l → at (fwT w n n) i j ≤ pw w i l j) ∧ ∃ l, Below n l ∧ pw w i l j = at (fwT w n n) i j := by
+  rw [fwT_spec w n n (Nat.le_refl n) i j hi hj]
+  exact ⟨fun l b => fw_optimal w n i j l b, fw_sound w n i j⟩
+
+end FloydWarshall
+end Leecs

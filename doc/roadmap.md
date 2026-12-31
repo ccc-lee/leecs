@@ -127,6 +127,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.94 | 演算法：Boyer–Moore 多數投票，一次掃描找出過半元素 | ✅ |
 | v0.95 | 演算法：快速傅立葉轉換（數論版），正確性與多項式乘法 | ✅ |
 | v0.96 | 自動機：DFA 最小化（Moore 演算法），正確且最小 | ✅ |
+| v0.97 | 演算法：Floyd–Warshall 全點對最短路徑，最優性已證明 | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -801,6 +802,10 @@ Bloom 過濾器（m 個位元，每個雜湊函數設一位）：**`bloom_no_fal
 ## DFA 最小化（v0.96 已完成）
 
 `Automata.Minimize`：狀態為小於 n 的數，字母表為 alpha。`eqk k p q`：長度不超過 k 的字都分不開 p、q；某輪不再改變（`Stable`，以 `stableB` 檢查）後，把每個狀態換成第一個與它等價的狀態。`eqk_refl/symm/trans`（等價關係）；`distinguish`（不等價的狀態有字分開）；**`min_correct`**（合併後的自動機接受相同的字）；**`min_distinct`**（合併後任兩個不同狀態都可被某個字分開，所以不可能更小，Myhill–Nerode）。測試：把 6 狀態的「二進位數被 3 整除」DFA 化成 3 狀態。
+
+## Floyd–Warshall 全點對最短路徑（v0.97 已完成）
+
+`Algo.FloydWarshall`：每個有序點對都有權重 `w i j : Nat`（缺邊用大權重）。路徑以中間點串列表示，權重為 `pw i l j`。規格 `fw k i j`：中間點都小於 k 的最輕路徑，遞迴式 `fw (k+1) i j = min (fw k i j) (fw k i k + fw k k j)`。`fw_sound`（有路徑達到此值）；**`fw_optimal`**（沒有更輕的路徑：在 k 的第一次與最後一次出現處切開，中間的迴圈權重 ≥ 0）；`fwT` 以矩陣做 n 輪（O(n³) 個元素），**`fwT_spec`**、**`all_pairs`**（n 輪後每個元素就是任何路徑的最小權重）。測試與窮舉比對。
 
 ## 尚未做的主題（截至 v0.30）
 

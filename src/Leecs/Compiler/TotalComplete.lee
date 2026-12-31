@@ -1,0 +1,124 @@
+/-! # Completeness of total-correctness Hoare logic
+
+`Compiler.HoareTotal` proves the total-correctness rules sound. Here they are
+shown complete (relative to arbitrary assertions, as in `Compiler.Hoare`):
+- `twp c Q`: the total weakest precondition, "`c` terminates in a state
+  satisfying `Q`";
+- `Count b c s n`: from `s` the loop `while b do c` runs its body exactly `n`
+  times; it is unique (`count_det`, by determinism of `Exec`) and exists whenever
+  the loop terminates (`count_of_exec`);
+- the variant for the while rule is that count, `V s` (chosen classically);
+- **`twp_der`**: `[twp c Q] c [Q]` is derivable, by induction on `c`;
+- **`total_complete`**: every valid total-correctness triple is derivable, so
+  `tder_iff_tvalid`: derivability and validity coincide. -/
+import Std.Arith
+import Std.Classical
+import Leecs.Compiler.HoareTotal
+
+namespace Leecs
+namespace TotalComplete
+
+open Leecs.Hoare
+open Leecs.HoareTotal (TValid TDer total_sound)
+
+abbrev twp (c : Com) (Q : Assn) : Assn := fun s => ∃ t, Exec c s t ∧ Q t
+
+inductive Count (b : BE) (c : Com) : St → Nat → Prop where
+  | done {s : St} : bval s b = false → Count b c s 0
+  | more {s t : St} {n : Nat} : bval s b = true → Exec c s t → Count b c t n → Count b c s (n + 1)
+
+theorem tf {s : St} {b : BE} (h1 : bval s b = true) (h2 : bval s b = false) : False := by rw [h1] at h2; cases h2
+
+theorem count_det (b : BE) (c : Com) {s : St} {n : Nat} (h : Count b c s n) : ∀ m, Count b c s m → n = m := by
+  induction h with
+  | done hb =>
+    intro m h2
+    cases h2 with
+    | done _ => rfl
+    | more hb2 _ _ => exact (tf hb2 hb).elim
+  | more hb hc _ ih =>
+    intro m h2
+    cases h2 with
+    | done hb2 => exact (tf hb hb2).elim
+    | more _ hc2 hn2 =>
+      have e := exec_det _ _ _ hc _ hc2
+      rw [← e] at hn2
+      rw [ih _ hn2]
+
+theorem count_of_exec (b : BE) (c : Com) : ∀ w s t, Exec w s t → w = .while b c → ∃ n, Count b c s n := by
+  intro w s t h
+  induction h with
+  | skip _ => intro e; cases e
+  | assign _ _ _ => intro e; cases e
+  | seq _ _ _ _ => intro e; cases e
+  | ifT _ _ _ => intro e; cases e
+  | ifF _ _ _ => intro e; cases e
+  | whileF hb => intro e; cases e; exact ⟨0, Count.done hb⟩
+  | whileT hb h1 _ _ ih2 =>
+    intro e
+    cases e
+    obtain ⟨n, hn⟩ := ih2 rfl
+    exact ⟨n + 1, Count.more hb h1 hn⟩
+
+theorem exN (b : BE) (c : Com) (s : St) : ∃ n : Nat, (∃ m, Count b c s m) → Count b c s n :=
+  (Classical.em (∃ m, Count b c s m)).elim (fun ⟨m, hm⟩ => ⟨m, fun _ => hm⟩) (fun h => ⟨0, fun x => (h x).elim⟩)
+
+/-- The variant: how many more times the body runs. -/
+noncomputable def V (b : BE) (c : Com) (s : St) : Nat := Classical.choose (exN b c s)
+
+theorem V_spec (b : BE) (c : Com) (s : St) (n : Nat) (h : Count b c s n) : V b c s = n unfolding V :=
+  count_det b c (Classical.choose_spec (p := fun k : Nat => (∃ m, Count b c s m) → Count b c s k) (exN b c s) ⟨n, h⟩) n h
+
+/-- After a body run from a state that still loops, the variant drops. -/
+theorem while_step (b : BE) (c : Com) (Q : Assn) (s : St) (n : Nat)
+    (h : twp (.while b c) Q s ∧ bval s b = true ∧ V b c s = n) :
+    twp c (fun t => twp (.while b c) Q t ∧ V b c t < n) s := by
+  obtain ⟨⟨u, hw, hq⟩, hb, hv⟩ := h
+  cases hw with
+  | whileF hb2 => exact (tf hb hb2).elim
+  | whileT _ hc hw2 =>
+    refine ⟨_, hc, ⟨u, hw2, hq⟩, ?_⟩
+    obtain ⟨m, hm⟩ := count_of_exec b c _ _ _ hw2 rfl
+    rw [V_spec b c _ m hm]
+    rw [V_spec b c s (m + 1) (Count.more hb hc hm)] at hv
+    omega
+
+/-- **The total weakest precondition is derivable.** -/
+theorem twp_der : (c : Com) → (Q : Assn) → TDer (twp c Q) c Q
+  | .skip, Q => TDer.conseq (fun s ⟨t, h, q⟩ => by cases h; exact q) (TDer.skip Q) (fun _ h => h)
+  | .assign x a, Q => TDer.conseq (fun s ⟨t, h, q⟩ => by cases h; exact q) (TDer.assign Q x a) (fun _ h => h)
+  | .seq c d, Q =>
+    TDer.conseq (fun s ⟨u, h, q⟩ => by
+        cases h with
+        | seq h1 h2 => exact ⟨_, h1, _, h2, q⟩)
+      (TDer.seq (twp_der c (twp d Q)) (twp_der d Q)) (fun _ h => h)
+  | .ifte b c d, Q =>
+    TDer.ifte
+      (TDer.conseq (fun s ⟨⟨t, h, q⟩, hb⟩ => by
+          cases h with
+          | ifT _ h1 => exact ⟨t, h1, q⟩
+          | ifF hb2 _ => exact (tf hb hb2).elim)
+        (twp_der c Q) (fun _ h => h))
+      (TDer.conseq (fun s ⟨⟨t, h, q⟩, hb⟩ => by
+          cases h with
+          | ifT hb2 _ => exact (tf hb2 hb).elim
+          | ifF _ h1 => exact ⟨t, h1, q⟩)
+        (twp_der d Q) (fun _ h => h))
+  | .while b c, Q =>
+    TDer.conseq (fun _ h => h)
+      (TDer.while (V b c) (fun n =>
+        TDer.conseq (fun s h => while_step b c Q s n h) (twp_der c _) (fun _ h => h)))
+      (fun s ⟨⟨u, hw, hq⟩, hb⟩ => by
+        cases hw with
+        | whileF _ => exact hq
+        | whileT hb2 _ _ => exact (tf hb2 hb).elim)
+
+/-- **Completeness of total correctness.** -/
+theorem total_complete (P : Assn) (c : Com) (Q : Assn) (v : TValid P c Q) : TDer P c Q :=
+  TDer.conseq (fun s hp => v s hp) (twp_der c Q) (fun _ h => h)
+
+theorem tder_iff_tvalid (P : Assn) (c : Com) (Q : Assn) : TDer P c Q ↔ TValid P c Q :=
+  ⟨total_sound P c Q, total_complete P c Q⟩
+
+end TotalComplete
+end Leecs

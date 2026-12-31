@@ -1,0 +1,44 @@
+-- The variant used in the completeness proof is the number of loop iterations still to come.
+import Leecs.Compiler.TotalComplete
+
+open Leecs Leecs.Hoare
+
+/-- Count the iterations of `while b do c` from `s` (fuelled). -/
+def count (b : BE) (c : Com) : Nat → St → Option Nat
+  | 0, _ => none
+  | f + 1, s => if bval s b then next (fun t => count b c f t) (run 1000 c s) else some 0
+where
+  next (k : St → Option Nat) : Option St → Option Nat
+    | some t => (k t).map (· + 1)
+    | none => none
+
+/-- Euclid's subtraction loop: while x ≠ y, subtract the smaller from the larger. -/
+def gcdLoop : Com :=
+  .while (.neg (.conj (.neg (.lt (.var 0) (.var 1))) (.neg (.lt (.var 1) (.var 0)))))
+    (.ifte (.lt (.var 0) (.var 1)) (.assign 1 (.sub (.var 1) (.var 0))) (.assign 0 (.sub (.var 0) (.var 1))))
+
+def st (x y : Nat) : St := fun i => if i = 0 then x else if i = 1 then y else 0
+
+def body : Com := .ifte (.lt (.var 0) (.var 1)) (.assign 1 (.sub (.var 1) (.var 0))) (.assign 0 (.sub (.var 0) (.var 1)))
+def guard : BE := .neg (.conj (.neg (.lt (.var 0) (.var 1))) (.neg (.lt (.var 1) (.var 0))))
+
+/-- The variant drops by exactly one per iteration along a run. -/
+def dropOK (k : St → Bool) : Option St → Option Nat → Bool
+  | some t, some n => (count guard body 1000 t == some (n - 1)) && k t
+  | _, _ => false
+
+def drops : Nat → St → Bool
+  | 0, _ => true
+  | f + 1, s => if bval s guard then dropOK (drops f) (run 1000 body s) (count guard body 1000 s) else true
+
+def lines : List String :=
+  [s!"Euclid by subtraction: iterations from (12, 18), (35, 14), (1, 9), (7, 7): {[(12, 18), (35, 14), (1, 9), (7, 7)].map (fun (x, y) => count guard body 1000 (st x y))}",
+   s!"results: {[(12, 18), (35, 14), (1, 9), (7, 7)].map (fun (x, y) => (run 1000 gcdLoop (st x y)).map (fun s => s 0))}",
+   s!"variant drops by one each iteration for all 1 ≤ x, y ≤ 15: {(List.range 15).all (fun x => (List.range 15).all (fun y => drops 100 (st (x + 1) (y + 1))))}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: Euclid by subtraction: iterations from (12, 18), (35, 14), (1, 9), (7, 7): [(some 2), (some 3), (some 8), (some 0)]
+-- expect: results: [(some 6), (some 7), (some 1), (some 7)]
+-- expect: variant drops by one each iteration for all 1 ≤ x, y ≤ 15: true

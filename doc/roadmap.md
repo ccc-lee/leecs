@@ -157,6 +157,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.124 | 硬體：三級管線處理器對指令集的正確性（Burch–Dill） | ✅ |
 | v0.125 | 可計算性：λ 演算的 Church–Rosser 定理 | ✅ |
 | v0.126 | 數論：歐拉定理 a^φ(n) ≡ 1 (mod n) | ✅ |
+| v0.127 | 編譯器/驗證：Hoare 全正確性邏輯的完備性 | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -952,14 +953,18 @@ Bloom 過濾器（m 個位元，每個雜湊函數設一位）：**`bloom_no_fal
 
 `Algo.Euler`：`units n` 列出與 n 互質的剩餘 x < n，`phi n` 為其個數（歐拉函數）。`cancel`（與 n 互質的因數可在模 n 下消去）；`coprime_mulmod`（a、x 都是單位時 a·x mod n 也是）；`perm_of_sub`（無重複的串列包含於另一個等長無重複串列時，是它的排列）；所以乘以單位 a 會排列所有單位（`mulMap_perm`），比較兩邊乘積得 **`euler`**（gcd a n = 1 時 a^φ(n) ≡ 1 (mod n)，Euler 1763）。費馬小定理（`Algo.Fermat`）是 n 為質數、φ(n) = n − 1 的特例。測試：2 ≤ n ≤ 60 的每個單位都成立；非單位 2 在模 12 下不成立。
 
+## Hoare 全正確性的完備性（v0.127 已完成）
+
+`Compiler.TotalComplete`：`Compiler.HoareTotal` 已證全正確性規則的健全性，這裡證明完備性（相對於任意斷言，如同 `Compiler.Hoare`）。`twp c Q`（全最弱前置條件：c 會終止於滿足 Q 的狀態）；`Count b c s n`（從 s 起迴圈主體恰好再執行 n 次；由 Exec 的確定性唯一，`count_det`；迴圈終止時存在，`count_of_exec`）；while 規則的變量就是這個次數 `V s`（以古典選擇定義）；**`twp_der`**（[twp c Q] c [Q] 可推導，對 c 歸納）；**`total_complete`**（每個有效的全正確性三元組都可推導），所以 `tder_iff_tvalid`（可推導與有效等價）。測試：以直譯器計算減法版歐幾里得迴圈的迭代次數，每次迭代恰好減一。
+
 ## 尚未做的主題（截至 v0.30）
 
 以下主題有價值，但證明量大或已由其他函式庫涵蓋，暫不實作：
-- 演算法：KMP 的正確性證明、Dijkstra 最優性的一般不變量證明（v0.57 以認證檢查代替）、DFS、Kruskal 的最優性（交換論證）、Prim。
+- 演算法：DFS 與強連通分量、Kruskal 總權重最小（交換論證；v0.117 已證循環性質與最小瓶頸）、Prim、Huffman 的最佳性。（KMP 已於 v0.115、Dijkstra 不變式已於 v0.116 完成。）
 - 邏輯：一階 resolution 的完備性（Herbrand 定理、提升引理）、Skolem 化；HOL 本身；STLC 小步語意的強正規化（v0.39 已證環境語意的正規化）、System F 的正規化與保持性。
-- 可計算性：λ 演算的 Church–Rosser（v0.43 已證組合邏輯）；μ-遞迴 ＝ 圖靈機（Ct `MuEqTuring`）；s-m-n 與遞迴定理對圖靈機的構造（v0.21 以公理化系統代替）。
-- 驗證：Kripke 結構上的 LTL 模型檢查（Büchi 自動機）；Hoare 全正確性的完備性。
-- 數論：一般的歐拉定理（v0.38 已證費馬小定理與 RSA 正確性）。
+- 可計算性：（λ 演算的 Church–Rosser 已於 v0.125 完成）；μ-遞迴 ＝ 圖靈機（Ct `MuEqTuring`）；s-m-n 與遞迴定理對圖靈機的構造（v0.21 以公理化系統代替）。
+- 驗證：Kripke 結構上的 LTL 模型檢查（Büchi 自動機）。（Hoare 全正確性的完備性已於 v0.127 完成。）
+- 數論：（一般的歐拉定理已於 v0.126 完成）。
 - ZFC：冪集、分離、正則、替換、選擇在 HF 中以句子形式成立。
 
 ## 慣例

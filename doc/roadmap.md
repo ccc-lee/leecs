@@ -166,6 +166,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.133 | 密碼學：Schnorr 識別協定（零知識證明） | ✅ |
 | v0.134 | 剖析：LR 移入—歸約剖析與 SLR(1) 表 | ✅ |
 | v0.135 | 編碼：Reed–Solomon 碼與 Singleton 界 | ✅ |
+| v0.136 | 演算法：Strassen 矩陣乘法 | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -996,6 +997,10 @@ Bloom 過濾器（m 個位元，每個雜湊函數設一位）：**`bloom_no_fal
 ## Reed–Solomon 碼與 Singleton 界（v0.135 已完成）
 
 `Coding.ReedSolomon`。**Singleton 界**（Singleton 1964）：長度 n、數字 0…q−1、任兩字距離 ≥ d ≥ 1 的碼，兩個碼字不能有相同的前 n−d+1 位，所以把前綴當成小於 q^(n−d+1) 的數是單射，**`singleton`**：碼字至多 q^(n−d+1) 個。**Reed–Solomon 碼**（Reed & Solomon 1960）：模質數 q，至多 k 個係數的訊息是多項式，碼字是它在 n 個模 q 兩兩相異的點上的值（`enc`）。`rootsL`（係數至多 |L| 個、在 L 上都為 0 的多項式處處為 0，用 `Crypto.Shamir` 的綜合除法）；**`rs_distance`**（不同訊息的碼字至少有 n−k+1 處不同，達到 Singleton 界，是 MDS 碼）；`hd_triangle`（模 q 的 Hamming 距離滿足三角不等式）；**`rs_unique_decoding`**（2t + k ≤ n 時，與兩個碼字都差不超過 t 的收到字來自同一訊息，可更正 t 個錯）；**`rs_erasures`**（任 k 個正確符號以 Lagrange 插值還原訊息）。測試：Z/5 上 n=4、k=2 的 25 個碼字最小距離 3、恰達 Singleton 界；Z/7 上 n=6、k=2 隨機 60 次兩錯更正成功；Z/13 上的抹除還原與距離。
+
+## Strassen 矩陣乘法（v0.136 已完成）
+
+`Algo.Strassen`：矩陣是函數 `Nat → Nat → Int`，`mm n A B` 是 n × n 左上角的教科書乘積。Strassen（1969）把 2h × 2h 矩陣切成 h × h 區塊，用七個區塊乘積 M₁…M₇ 代替八個，再以 C₁₁ = M₁+M₄−M₅+M₇、C₁₂ = M₃+M₅、C₂₁ = M₂+M₄、C₂₂ = M₁−M₂+M₃+M₆ 組回。`sum_split`（2h 項的和是前後兩半的和）；**`step_correct`**（區塊乘法若是 h × h 的教科書乘積，一步 Strassen 就是 2h × 2h 的教科書乘積；恆等式只用到加法交換，乘積本身從未交換順序，所以對區塊也成立）；**`strassen_correct`**（遞迴到 1 × 1，Strassen 演算法算出 2^k × 2^k 矩陣的乘積）；`mults_eq`（純量乘法 7^k 次，教科書方法 8^k 次，即 O(n^log₂7) ≈ O(n^2.81)）。測試：4×4、8×8、16×16 隨機矩陣與教科書乘積相同。
 
 ## 尚未做的主題（截至 v0.30）
 

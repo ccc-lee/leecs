@@ -1,0 +1,32 @@
+-- Strassen's algorithm against the schoolbook product.
+import Leecs.Algo.Strassen
+
+open Leecs Leecs.Strassen
+
+def lcg (s : Nat) : Nat := (s * 1103515245 + 12345) % 2147483648
+
+def rnd (seed : Nat) : Mat := fun i j => ((lcg (seed * 10007 + i * 131 + j) % 21 : Nat) : Int) - 10
+
+def agree (k : Nat) (A B : Mat) : Bool :=
+  (List.range (2 ^ k)).all (fun i => (List.range (2 ^ k)).all (fun j => strassen k A B i j == mm (2 ^ k) A B i j))
+
+def row (k : Nat) (C : Mat) (i : Nat) : List Int := (List.range (2 ^ k)).map (fun j => C i j)
+
+def A2 : Mat := fun i j => [[1, 2], [3, 4]].getD i [] |>.getD j 0
+def B2 : Mat := fun i j => [[5, 6], [7, 8]].getD i [] |>.getD j 0
+
+def lines : List String :=
+  [s!"2×2: [[1,2],[3,4]]·[[5,6],[7,8]] = {row 1 (strassen 1 A2 B2) 0}, {row 1 (strassen 1 A2 B2) 1}",
+   s!"4×4, 10 random pairs: Strassen = schoolbook: {(List.range 10).all (fun s => agree 2 (rnd (2 * s)) (rnd (2 * s + 1)))}",
+   s!"8×8, 5 random pairs: {(List.range 5).all (fun s => agree 3 (rnd (2 * s + 50)) (rnd (2 * s + 51)))}",
+   s!"16×16, 1 random pair: {agree 4 (rnd 98) (rnd 99)}",
+   s!"scalar multiplications for n = 1, 2, 4, …, 1024: Strassen {(List.range 11).map mults}, schoolbook {(List.range 11).map (fun k => 8 ^ k)}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: 2×2: [[1,2],[3,4]]·[[5,6],[7,8]] = [19, 22], [43, 50]
+-- expect: 4×4, 10 random pairs: Strassen = schoolbook: true
+-- expect: 8×8, 5 random pairs: true
+-- expect: 16×16, 1 random pair: true
+-- expect: scalar multiplications for n = 1, 2, 4, …, 1024: Strassen [1, 7, 49, 343, 2401, 16807, 117649, 823543, 5764801, 40353607, 282475249], schoolbook [1, 8, 64, 512, 4096, 32768, 262144, 2097152, 16777216, 134217728, 1073741824]

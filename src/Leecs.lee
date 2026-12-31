@@ -153,3 +153,4 @@ import Leecs.Crypto.Shamir
 import Leecs.Crypto.Schnorr
 import Leecs.Parsing.LR
 import Leecs.Coding.ReedSolomon
+import Leecs.Algo.Strassen

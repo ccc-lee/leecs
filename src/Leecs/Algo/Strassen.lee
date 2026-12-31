@@ -1,0 +1,191 @@
+/-! # Strassen's matrix multiplication
+
+Matrices are functions `Nat → Nat → Int`; `mm n A B` is the schoolbook product
+of the `n × n` corners (`(A·B) i j = Σ_{t<n} A i t · B t j`). Strassen (1969)
+multiplies `2h × 2h` matrices by splitting them into `h × h` blocks and using
+seven block products instead of eight:
+`M₁ = (A₁₁+A₂₂)(B₁₁+B₂₂)`, `M₂ = (A₂₁+A₂₂)B₁₁`, `M₃ = A₁₁(B₁₂−B₂₂)`,
+`M₄ = A₂₂(B₂₁−B₁₁)`, `M₅ = (A₁₁+A₁₂)B₂₂`, `M₆ = (A₂₁−A₁₁)(B₁₁+B₁₂)`,
+`M₇ = (A₁₂−A₂₂)(B₂₁+B₂₂)`, then `C₁₁ = M₁+M₄−M₅+M₇`, `C₁₂ = M₃+M₅`,
+`C₂₁ = M₂+M₄`, `C₂₂ = M₁−M₂+M₃+M₆`.
+- `sum_split`: a sum over `2h` is the sums over the two halves;
+- **`step_correct`**: if the block multiplier is the schoolbook product on
+  `h × h`, one Strassen step is the schoolbook product on `2h × 2h` (the
+  identities hold because `Int` addition commutes; the products themselves are
+  never commuted, so the same proof works for blocks);
+- **`strassen_correct`**: recursing down to `1 × 1`, Strassen's algorithm
+  computes the product of `2^k × 2^k` matrices;
+- `mults_eq`: it performs `7^k` scalar multiplications (`8^k` for the
+  schoolbook method), so `O(n^log₂7) = O(n^2.81)`. -/
+import Std.Arith
+import Std.Nat
+import Std.Int
+import Std.Ring
+
+namespace Leecs
+namespace Strassen
+
+abbrev Mat := Nat → Nat → Int
+
+def S : Nat → (Nat → Int) → Int
+  | 0, _ => 0
+  | n + 1, f => S n f + f n
+
+theorem S_zero (f : Nat → Int) : S 0 f = 0 := by rw [S]
+theorem S_succ (n : Nat) (f : Nat → Int) : S (n + 1) f = S n f + f n := by rw [S]
+
+/-- The schoolbook product of the `n × n` corners. -/
+def mm (n : Nat) (A B : Mat) : Mat := fun i j => S n (fun t => A i t * B t j)
+
+theorem mm_ap (n : Nat) (A B : Mat) (i j : Nat) : mm n A B i j = S n (fun t => A i t * B t j) unfolding mm := rfl
+
+theorem sum_split (h : Nat) (f : Nat → Int) : (m : Nat) → S (h + m) f = S h f + S m (fun t => f (h + t))
+  | 0 => by rw [Nat.add_zero, S_zero]; ring
+  | m + 1 => by
+    rw [show h + (m + 1) = (h + m) + 1 by omega, S_succ, S_succ, sum_split h f m]; ring
+
+theorem S_congr (n : Nat) (f g : Nat → Int) (h : ∀ t, f t = g t) : S n f = S n g := by
+  induction n with
+  | zero => rw [S_zero, S_zero]
+  | succ n ih => rw [S_succ, S_succ, ih, h n]
+
+/-- Linear combinations of sums, pointwise. -/
+theorem S_comb4 (n : Nat) (a b c d e f : Nat → Int) (h : ∀ t, a t - b t + c t + d t = e t + f t) :
+    S n a - S n b + S n c + S n d = S n e + S n f := by
+  induction n with
+  | zero => rw [S_zero, S_zero, S_zero, S_zero, S_zero, S_zero]; ring
+  | succ n ih =>
+    rw [S_succ, S_succ, S_succ, S_succ, S_succ, S_succ]
+    have := h n
+    linarith
+
+theorem S_comb2 (n : Nat) (a b e f : Nat → Int) (h : ∀ t, a t + b t = e t + f t) :
+    S n a + S n b = S n e + S n f := by
+  induction n with
+  | zero => rw [S_zero, S_zero, S_zero, S_zero]
+  | succ n ih =>
+    rw [S_succ, S_succ, S_succ, S_succ]
+    have := h n
+    linarith
+
+def madd (A B : Mat) : Mat := fun i j => A i j + B i j
+def msub (A B : Mat) : Mat := fun i j => A i j - B i j
+def q12 (h : Nat) (A : Mat) : Mat := fun i j => A i (h + j)
+def q21 (h : Nat) (A : Mat) : Mat := fun i j => A (h + i) j
+def q22 (h : Nat) (A : Mat) : Mat := fun i j => A (h + i) (h + j)
+
+theorem madd_ap (A B : Mat) (i j : Nat) : madd A B i j = A i j + B i j unfolding madd := rfl
+theorem msub_ap (A B : Mat) (i j : Nat) : msub A B i j = A i j - B i j unfolding msub := rfl
+theorem q12_ap (h : Nat) (A : Mat) (i j : Nat) : q12 h A i j = A i (h + j) unfolding q12 := rfl
+theorem q21_ap (h : Nat) (A : Mat) (i j : Nat) : q21 h A i j = A (h + i) j unfolding q21 := rfl
+theorem q22_ap (h : Nat) (A : Mat) (i j : Nat) : q22 h A i j = A (h + i) (h + j) unfolding q22 := rfl
+
+/-- Put four `h × h` blocks together. -/
+def combine (h : Nat) (C11 C12 C21 C22 : Mat) : Mat := fun i j =>
+  if i < h then (if j < h then C11 i j else C12 i (j - h)) else (if j < h then C21 (i - h) j else C22 (i - h) (j - h))
+
+theorem combine_ap (h : Nat) (C11 C12 C21 C22 : Mat) (i j : Nat) : combine h C11 C12 C21 C22 i j =
+    if i < h then (if j < h then C11 i j else C12 i (j - h)) else (if j < h then C21 (i - h) j else C22 (i - h) (j - h))
+  unfolding combine := rfl
+
+/-- One Strassen step with block multiplier `mul`. -/
+def step (h : Nat) (mul : Mat → Mat → Mat) (A B : Mat) : Mat :=
+  combine h
+    (madd (msub (madd (mul (madd A (q22 h A)) (madd B (q22 h B))) (mul (q22 h A) (msub (q21 h B) B)))
+      (mul (madd A (q12 h A)) (q22 h B))) (mul (msub (q12 h A) (q22 h A)) (madd (q21 h B) (q22 h B))))
+    (madd (mul A (msub (q12 h B) (q22 h B))) (mul (madd A (q12 h A)) (q22 h B)))
+    (madd (mul (madd (q21 h A) (q22 h A)) B) (mul (q22 h A) (msub (q21 h B) B)))
+    (madd (madd (msub (mul (madd A (q22 h A)) (madd B (q22 h B))) (mul (madd (q21 h A) (q22 h A)) B))
+      (mul A (msub (q12 h B) (q22 h B)))) (mul (msub (q21 h A) A) (madd B (q12 h B))))
+
+/-- **One step is correct.** -/
+theorem step_correct (h : Nat) (mul : Mat → Mat → Mat)
+    (hm : ∀ X Y i j, i < h → j < h → mul X Y i j = mm h X Y i j) (A B : Mat) (i j : Nat) (hi : i < h + h)
+    (hj : j < h + h) : step h mul A B i j = mm (h + h) A B i j := by
+  rw [step, combine_ap, mm_ap, sum_split h _ h]
+  by_cases a : i < h
+  · rw [if_pos a]
+    by_cases b : j < h
+    · rw [if_pos b, madd_ap, msub_ap, madd_ap, hm _ _ i j a b, hm _ _ i j a b, hm _ _ i j a b, hm _ _ i j a b,
+        mm_ap, mm_ap, mm_ap, mm_ap]
+      have c := S_comb4 h (fun t => madd A (q22 h A) i t * madd B (q22 h B) t j)
+        (fun t => madd A (q12 h A) i t * q22 h B t j)
+        (fun t => q22 h A i t * msub (q21 h B) B t j)
+        (fun t => msub (q12 h A) (q22 h A) i t * madd (q21 h B) (q22 h B) t j)
+        (fun t => A i t * B t j) (fun t => A i (h + t) * B (h + t) j) (fun t => by
+        show madd A (q22 h A) i t * madd B (q22 h B) t j - madd A (q12 h A) i t * q22 h B t j
+          + q22 h A i t * msub (q21 h B) B t j + msub (q12 h A) (q22 h A) i t * madd (q21 h B) (q22 h B) t j = _
+        simp only [madd_ap, msub_ap, q12_ap, q21_ap, q22_ap]
+        ring)
+      linarith
+    · rw [if_neg b]
+      have b' : j - h < h := by omega
+      rw [madd_ap, hm _ _ i _ a b', hm _ _ i _ a b', mm_ap, mm_ap]
+      have e : h + (j - h) = j := by omega
+      apply S_comb2
+      intro t
+      simp only [madd_ap, msub_ap, q12_ap, q21_ap, q22_ap]
+      rw [e]
+      ring
+  · rw [if_neg a]
+    have a' : i - h < h := by omega
+    have e : h + (i - h) = i := by omega
+    by_cases b : j < h
+    · rw [if_pos b, madd_ap, hm _ _ _ j a' b, hm _ _ _ j a' b, mm_ap, mm_ap]
+      apply S_comb2
+      intro t
+      simp only [madd_ap, msub_ap, q12_ap, q21_ap, q22_ap]
+      rw [e]
+      ring
+    · rw [if_neg b]
+      have b' : j - h < h := by omega
+      have e2 : h + (j - h) = j := by omega
+      rw [madd_ap, madd_ap, msub_ap, hm _ _ _ _ a' b', hm _ _ _ _ a' b', hm _ _ _ _ a' b', hm _ _ _ _ a' b',
+        mm_ap, mm_ap, mm_ap, mm_ap]
+      have c := S_comb4 h (fun t => madd A (q22 h A) (i - h) t * madd B (q22 h B) t (j - h))
+        (fun t => madd (q21 h A) (q22 h A) (i - h) t * B t (j - h))
+        (fun t => A (i - h) t * msub (q12 h B) (q22 h B) t (j - h))
+        (fun t => msub (q21 h A) A (i - h) t * madd B (q12 h B) t (j - h))
+        (fun t => A i t * B t j) (fun t => A i (h + t) * B (h + t) j) (fun t => by
+        show madd A (q22 h A) (i - h) t * madd B (q22 h B) t (j - h) - madd (q21 h A) (q22 h A) (i - h) t * B t (j - h)
+          + A (i - h) t * msub (q12 h B) (q22 h B) t (j - h) + msub (q21 h A) A (i - h) t * madd B (q12 h B) t (j - h) = _
+        simp only [madd_ap, msub_ap, q12_ap, q21_ap, q22_ap]
+        rw [e, e2]
+        ring)
+      linarith
+
+/-- Strassen's algorithm on `2^k × 2^k` matrices. -/
+def strassen : Nat → Mat → Mat → Mat
+  | 0, A, B => fun i j => A i 0 * B 0 j
+  | k + 1, A, B => step (2 ^ k) (strassen k) A B
+
+theorem strassen_zero (A B : Mat) : strassen 0 A B = fun i j => A i 0 * B 0 j := by rw [strassen]
+theorem strassen_succ (k : Nat) (A B : Mat) : strassen (k + 1) A B = step (2 ^ k) (strassen k) A B := by rw [strassen]
+
+/-- **Strassen's algorithm computes the matrix product.** -/
+theorem strassen_correct : (k : Nat) → ∀ (A B : Mat) (i j : Nat), i < 2 ^ k → j < 2 ^ k →
+    strassen k A B i j = mm (2 ^ k) A B i j
+  | 0, A, B, i, j, hi, hj => by
+    rw [Nat.pow_zero] at hi hj
+    have i0 : i = 0 := by omega
+    have j0 : j = 0 := by omega
+    rw [strassen_zero, Nat.pow_zero, mm_ap, S_succ, S_zero, i0, j0]
+    show A 0 0 * B 0 0 = 0 + A 0 0 * B 0 0
+    ring
+  | k + 1, A, B, i, j, hi, hj => by
+    have e : 2 ^ (k + 1) = 2 ^ k + 2 ^ k := by rw [Nat.pow_succ_eq]; omega
+    rw [e] at hi hj
+    rw [strassen_succ, e]
+    exact step_correct (2 ^ k) (strassen k) (fun X Y i' j' a b => strassen_correct k X Y i' j' a b) A B i j hi hj
+
+/-- Scalar multiplications performed. -/
+def mults : Nat → Nat
+  | 0 => 1
+  | k + 1 => 7 * mults k
+
+theorem mults_eq : (k : Nat) → mults k = 7 ^ k
+  | 0 => by rw [mults, Nat.pow_zero]
+  | k + 1 => by rw [mults, mults_eq k, Nat.pow_succ_eq]; ring
+
+end Strassen
+end Leecs

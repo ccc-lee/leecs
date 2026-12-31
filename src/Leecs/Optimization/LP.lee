@@ -1,0 +1,252 @@
+/-! # Linear programming duality
+
+Primal: maximize `c·x` subject to `A x ≤ b`, `x ≥ 0`.
+Dual:   minimize `b·y` subject to `Aᵀ y ≥ c`, `y ≥ 0`.
+Vectors are lists of integers and `A` is a list of rows.
+- `dot_mulV`: `y·(A x) = (Aᵀ y)·x` (the two ways of summing `Σ yᵢ Aᵢⱼ xⱼ`);
+- **`weak_duality`**: for feasible `x` and `y`, `c·x ≤ b·y`;
+- **`optimal_cert`**: if `c·x = b·y` both are optimal;
+- **`slackness`**: `c·x = b·y` exactly when complementary slackness holds:
+  `yᵢ > 0 ⇒ (A x)ᵢ = bᵢ` and `xⱼ > 0 ⇒ (Aᵀ y)ⱼ = cⱼ`.
+(Strong duality, that the optima are always equal, needs Farkas' lemma and
+is not proved; the test checks it on examples by brute force.) -/
+import Std.Arith
+import Std.Int
+import Std.Ring
+import Std.List
+
+namespace Leecs
+namespace LP
+
+abbrev Vec := List Int
+
+def dot : Vec → Vec → Int
+  | a :: u, b :: v => a * b + dot u v
+  | _, _ => 0
+
+theorem dot_cc (a b : Int) (u v : Vec) : dot (a :: u) (b :: v) = a * b + dot u v unfolding dot := rfl
+theorem dot_nil_l (v : Vec) : dot [] v = 0 unfolding dot := by cases v <;> rfl
+theorem dot_nil_r (u : Vec) : dot u [] = 0 unfolding dot := by cases u <;> rfl
+
+def mulV : List Vec → Vec → Vec
+  | [], _ => []
+  | r :: A, x => dot r x :: mulV A x
+
+def addV : Vec → Vec → Vec
+  | a :: u, b :: v => (a + b) :: addV u v
+  | _, _ => []
+
+def scale (c : Int) : Vec → Vec
+  | [] => []
+  | a :: u => (c * a) :: scale c u
+
+def zeros : Nat → Vec
+  | 0 => []
+  | n + 1 => 0 :: zeros n
+
+/-- `Aᵀ y` for rows of length `n`. -/
+def mulT (n : Nat) : List Vec → Vec → Vec
+  | r :: A, yi :: y => addV (scale yi r) (mulT n A y)
+  | _, _ => zeros n
+
+theorem mulV_nil (x : Vec) : mulV [] x = [] := by rw [mulV]
+theorem mulV_cons (r : Vec) (A : List Vec) (x : Vec) : mulV (r :: A) x = dot r x :: mulV A x := by rw [mulV]
+theorem addV_cc (a b : Int) (u v : Vec) : addV (a :: u) (b :: v) = (a + b) :: addV u v unfolding addV := rfl
+theorem addV_nil_l (v : Vec) : addV [] v = [] unfolding addV := by cases v <;> rfl
+theorem scale_nil (c : Int) : scale c [] = [] := by rw [scale]
+theorem scale_cons (c a : Int) (u : Vec) : scale c (a :: u) = (c * a) :: scale c u := by rw [scale]
+theorem mulT_cc (n : Nat) (r : Vec) (A : List Vec) (yi : Int) (y : Vec) :
+    mulT n (r :: A) (yi :: y) = addV (scale yi r) (mulT n A y) unfolding mulT := rfl
+theorem mulT_nil (n : Nat) (y : Vec) : mulT n [] y = zeros n unfolding mulT := by cases y <;> rfl
+
+theorem dot_zeros : (n : Nat) → (x : Vec) → dot (zeros n) x = 0
+  | 0, x => by rw [zeros, dot_nil_l]
+  | n + 1, [] => by rw [dot_nil_r]
+  | n + 1, a :: x => by rw [zeros, dot_cc, dot_zeros n x]; ring
+
+theorem dot_addV : (u v x : Vec) → u.length = v.length → dot (addV u v) x = dot u x + dot v x
+  | [], v, x, h => by
+    cases v with
+    | nil => rw [addV_nil_l, dot_nil_l]; ring
+    | cons b v => rw [List.length_nil, List.length_cons] at h; omega
+  | a :: u, [], x, h => by rw [List.length_nil, List.length_cons] at h; omega
+  | a :: u, b :: v, [], h => by rw [addV_cc]; simp only [dot_nil_r]
+  | a :: u, b :: v, c :: x, h => by
+    rw [List.length_cons, List.length_cons] at h
+    rw [addV_cc, dot_cc, dot_cc, dot_cc, dot_addV u v x (by omega)]
+    ring
+
+theorem dot_scale (c : Int) : (u x : Vec) → dot (scale c u) x = c * dot u x
+  | [], x => by rw [scale_nil, dot_nil_l]; ring
+  | a :: u, [] => by rw [scale_cons]; simp only [dot_nil_r]; ring
+  | a :: u, b :: x => by rw [scale_cons, dot_cc, dot_cc, dot_scale c u x]; ring
+
+theorem len_scale (c : Int) : (u : Vec) → (scale c u).length = u.length
+  | [] => by rw [scale_nil]
+  | a :: u => by rw [scale_cons, List.length_cons, List.length_cons, len_scale c u]
+
+theorem len_zeros : (n : Nat) → (zeros n).length = n
+  | 0 => by rw [zeros, List.length_nil]
+  | n + 1 => by rw [zeros, List.length_cons, len_zeros n]
+
+theorem len_addV : (u v : Vec) → u.length = v.length → (addV u v).length = u.length
+  | [], v, _ => by rw [addV_nil_l]
+  | a :: u, [], h => by rw [List.length_nil, List.length_cons] at h; omega
+  | a :: u, b :: v, h => by
+    rw [List.length_cons, List.length_cons] at h
+    rw [addV_cc, List.length_cons, List.length_cons, len_addV u v (by omega)]
+
+/-- Every row has length `n`. -/
+def Rows (n : Nat) : List Vec → Prop
+  | [] => True
+  | r :: A => r.length = n ∧ Rows n A
+
+theorem rows_cons (n : Nat) (r : Vec) (A : List Vec) : Rows n (r :: A) ↔ r.length = n ∧ Rows n A unfolding Rows := Iff.rfl
+
+theorem len_mulT (n : Nat) : (A : List Vec) → (y : Vec) → Rows n A → (mulT n A y).length = n
+  | [], y, _ => by rw [mulT_nil, len_zeros]
+  | r :: A, [], _ => by unfold mulT; rw [len_zeros]
+  | r :: A, yi :: y, h => by
+    have h' := (rows_cons n r A).mp h
+    rw [mulT_cc, len_addV _ _ (by rw [len_scale, len_mulT n A y h'.2, h'.1]), len_scale, h'.1]
+
+/-- **`y·(A x) = (Aᵀ y)·x`.** -/
+theorem dot_mulV (n : Nat) (x : Vec) : (A : List Vec) → (y : Vec) → Rows n A → A.length = y.length →
+    dot y (mulV A x) = dot (mulT n A y) x
+  | [], y, _, h => by
+    cases y with
+    | nil => rw [mulV_nil, dot_nil_l, mulT_nil, dot_zeros]
+    | cons b y => rw [List.length_nil, List.length_cons] at h; omega
+  | r :: A, [], _, h => by rw [List.length_nil, List.length_cons] at h; omega
+  | r :: A, yi :: y, hr, h => by
+    have hr' := (rows_cons n r A).mp hr
+    rw [List.length_cons, List.length_cons] at h
+    rw [mulV_cons, dot_cc, mulT_cc, dot_addV _ _ x (by rw [len_scale, len_mulT n A y hr'.2, hr'.1]), dot_scale,
+      dot_mulV n x A y hr'.2 (by omega)]
+
+/-! ## Componentwise order -/
+
+def LeV : Vec → Vec → Prop
+  | a :: u, b :: v => a ≤ b ∧ LeV u v
+  | [], [] => True
+  | _, _ => False
+
+def Nonneg : Vec → Prop
+  | [] => True
+  | a :: u => 0 ≤ a ∧ Nonneg u
+
+theorem leV_cc (a b : Int) (u v : Vec) : LeV (a :: u) (b :: v) ↔ a ≤ b ∧ LeV u v unfolding LeV := Iff.rfl
+theorem nonneg_cons (a : Int) (u : Vec) : Nonneg (a :: u) ↔ 0 ≤ a ∧ Nonneg u unfolding Nonneg := Iff.rfl
+
+theorem dot_mono : (u v x : Vec) → LeV u v → Nonneg x → dot u x ≤ dot v x
+  | [], [], x, _, _ => by omega
+  | [], b :: v, x, h, _ => by unfold LeV at h; exact h.elim
+  | a :: u, [], x, h, _ => by unfold LeV at h; exact h.elim
+  | a :: u, b :: v, [], _, _ => by simp only [dot_nil_r]
+  | a :: u, b :: v, c :: x, h, hx => by
+    obtain ⟨h1, h2⟩ := (leV_cc a b u v).mp h
+    obtain ⟨x1, x2⟩ := (nonneg_cons c x).mp hx
+    rw [dot_cc, dot_cc]
+    have := dot_mono u v x h2 x2
+    have := Int.mul_nonneg (show 0 ≤ b - a by omega) x1
+    have e : (b - a) * c = b * c - a * c := by ring
+    omega
+
+theorem dot_comm : (a b : Vec) → dot a b = dot b a
+  | [], b => by rw [dot_nil_l, dot_nil_r]
+  | x :: a, [] => by rw [dot_nil_l, dot_nil_r]
+  | x :: a, y :: b => by rw [dot_cc, dot_cc, dot_comm a b]; ring
+
+/-! ## Duality -/
+
+abbrev Primal (A : List Vec) (b x : Vec) : Prop := LeV (mulV A x) b ∧ Nonneg x
+abbrev Dual (n : Nat) (A : List Vec) (c y : Vec) : Prop := LeV c (mulT n A y) ∧ Nonneg y
+
+/-- **Weak duality.** -/
+theorem weak_duality (n : Nat) (A : List Vec) (b c x y : Vec) (hr : Rows n A) (hl : A.length = y.length)
+    (px : Primal A b x) (dy : Dual n A c y) : dot c x ≤ dot b y := by
+  have h1 := dot_mono c (mulT n A y) x dy.1 px.2
+  have h2 := dot_mono (mulV A x) b y px.1 dy.2
+  rw [← dot_mulV n x A y hr hl, dot_comm y (mulV A x)] at h1
+  rw [dot_comm (mulV A x) y, dot_comm b y] at h2
+  rw [dot_comm (mulV A x) y] at h1
+  rw [dot_comm b y]
+  omega
+
+/-- **Equal objectives certify optimality** of both. -/
+theorem optimal_cert (n : Nat) (A : List Vec) (b c x y : Vec) (hr : Rows n A) (hl : A.length = y.length)
+    (px : Primal A b x) (dy : Dual n A c y) (eq : dot c x = dot b y) :
+    (∀ x' : Vec, Primal A b x' → dot c x' ≤ dot c x) ∧ (∀ y' : Vec, A.length = y'.length → Dual n A c y' → dot b y ≤ dot b y') :=
+  ⟨fun x' px' => by have := weak_duality n A b c x' y hr hl px' dy; omega,
+   fun y' hl' dy' => by have := weak_duality n A b c x y' hr hl' px dy'; omega⟩
+
+/-! ## Complementary slackness -/
+
+/-- `yᵢ > 0 ⇒ uᵢ = vᵢ` componentwise. -/
+def Slack : Vec → Vec → Vec → Prop
+  | yi :: y, a :: u, b :: v => (0 < yi → a = b) ∧ Slack y u v
+  | _, _, _ => True
+
+theorem slack_ccc (yi a b : Int) (y u v : Vec) : Slack (yi :: y) (a :: u) (b :: v) ↔ (0 < yi → a = b) ∧ Slack y u v
+  unfolding Slack := Iff.rfl
+
+/-- If `u ≤ v` and `y ≥ 0`, then `y·u = y·v` iff slackness holds. -/
+theorem slack_iff : (y u v : Vec) → LeV u v → Nonneg y → (dot y u = dot y v ↔ Slack y u v)
+  | [], u, v, _, _ => by
+    rw [dot_nil_l, dot_nil_l]
+    cases u <;> cases v <;> exact ⟨fun _ => by unfold Slack; exact trivial, fun _ => rfl⟩
+  | yi :: y, [], v, h, _ => by
+    cases v with
+    | nil => exact ⟨fun _ => by unfold Slack; exact trivial, fun _ => rfl⟩
+    | cons b v => unfold LeV at h; exact h.elim
+  | yi :: y, a :: u, [], h, _ => by unfold LeV at h; exact h.elim
+  | yi :: y, a :: u, b :: v, h, hy => by
+    obtain ⟨h1, h2⟩ := (leV_cc a b u v).mp h
+    obtain ⟨y1, y2⟩ := (nonneg_cons yi y).mp hy
+    have ih := slack_iff y u v h2 y2
+    rw [dot_cc, dot_cc]
+    have m := dot_mono u v y h2 y2
+    rw [dot_comm u y, dot_comm v y] at m
+    have p := Int.mul_nonneg y1 (show 0 ≤ b - a by omega)
+    have e : yi * (b - a) = yi * b - yi * a := by ring
+    constructor
+    · intro eq
+      have rest : dot y u = dot y v := by omega
+      refine (slack_ccc yi a b y u v).mpr ⟨fun pos => ?_, ih.mp rest⟩
+      have z : yi * (b - a) = 0 := by omega
+      by_cases c : a = b
+      · exact c
+      · have pos2 : 0 < b - a := by omega
+        have := Int.mul_pos pos pos2
+        omega
+    · intro sl
+      obtain ⟨s1, s2⟩ := (slack_ccc yi a b y u v).mp sl
+      have rest := ih.mpr s2
+      by_cases c : 0 < yi
+      · rw [s1 c, rest]
+      · have : yi = 0 := by omega
+        rw [this, rest]; ring
+
+/-- **Complementary slackness.** -/
+theorem slackness (n : Nat) (A : List Vec) (b c x y : Vec) (hr : Rows n A) (hl : A.length = y.length)
+    (px : Primal A b x) (dy : Dual n A c y) :
+    dot c x = dot b y ↔ Slack y (mulV A x) b ∧ Slack x c (mulT n A y) := by
+  have k := dot_mulV n x A y hr hl
+  have s1 := slack_iff y (mulV A x) b px.1 dy.2
+  have s2 := slack_iff x c (mulT n A y) dy.1 px.2
+  have m1 := dot_mono c (mulT n A y) x dy.1 px.2
+  have m2 := dot_mono (mulV A x) b y px.1 dy.2
+  rw [dot_comm c x, dot_comm (mulT n A y) x] at m1
+  rw [dot_comm (mulV A x) y, dot_comm b y] at m2
+  rw [dot_comm (mulT n A y) x] at k
+  rw [dot_comm c x, dot_comm b y]
+  constructor
+  · intro eq
+    exact ⟨s1.mp (by omega), s2.mp (by omega)⟩
+  · intro ⟨a1, a2⟩
+    have := s1.mpr a1
+    have := s2.mpr a2
+    omega
+
+end LP
+end Leecs

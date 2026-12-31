@@ -11,7 +11,8 @@ source `s` and the sink `t`. A cut is a predicate `S` with `S s`, `¬ S t`.
 - **`weak_duality`**: the value of any feasible flow is at most the capacity
   of any cut (`out s ≤ inn s + cap S`);
 - **`max_flow_cert`**: a flow whose value equals the capacity of a cut is
-  maximum (and the cut minimum). The test finds both with Ford–Fulkerson. -/
+  maximum (and the cut minimum). The test finds both with Ford–Fulkerson.
+Strong duality (no augmenting path means a maximum flow) is in `Algo.MinCut`. -/
 import Std.Arith
 import Std.Ring
 import Std.List

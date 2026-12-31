@@ -141,6 +141,7 @@ lee test         # run tests/
 | `Leecs.Network.GoBackN` | Go-Back-N | sliding window mod M; receiver test exact when W < M; safety |
 | `Leecs.Automata.Kleene` | Kleene (DFA → regex) | McNaughton–Yamada R k i j; the regex matches exactly the accepted words |
 | `Leecs.Algo.MinCut` | Max-flow min-cut | no augmenting path ⇒ maximum flow; closed residual cut saturated |
+| `Leecs.Optimization.LP` | LP duality | weak duality; optimality certificate; complementary slackness |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

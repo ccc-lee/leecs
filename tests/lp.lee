@@ -1,0 +1,38 @@
+-- LP duality on a small production problem: primal and dual optima meet, with complementary slackness.
+import Leecs.Optimization.LP
+
+open Leecs Leecs.LP
+
+-- maximize 3 x₁ + 5 x₂  s.t.  x₁ ≤ 4,  x₂ ≤ 6,  3 x₁ + 2 x₂ ≤ 18,  x ≥ 0
+def A : List Vec := [[1, 0], [0, 1], [3, 2]]
+def b : Vec := [4, 6, 18]
+def c : Vec := [3, 5]
+
+def leB : Vec → Vec → Bool
+  | p :: u, q :: v => decide (p ≤ q) && leB u v
+  | [], [] => true
+  | _, _ => false
+
+def primalOK (x : Vec) : Bool := leB (mulV A x) b && x.all (fun v => decide (0 ≤ v))
+def dualOK (y : Vec) : Bool := leB c (mulT 2 A y) && y.all (fun v => decide (0 ≤ v))
+
+def grid2 : List Vec := (List.range 11).flatMap (fun i => (List.range 11).map (fun j => [(i : Int), (j : Int)]))
+def grid3 : List Vec := (List.range 7).flatMap (fun i => (List.range 7).flatMap (fun j => (List.range 7).map (fun k => [(i : Int), (j : Int), (k : Int)])))
+
+def best : Int := (grid2.filter primalOK).foldl (fun m x => if dot c x > m then dot c x else m) 0
+def bestD : Int := (grid3.filter dualOK).foldl (fun m y => if dot b y < m then dot b y else m) 1000
+
+def x : Vec := [2, 6]
+def y : Vec := [0, 3, 1]
+
+def lines : List String :=
+  [s!"x = {x}: feasible {primalOK x}, value {dot c x}; y = {y}: feasible {dualOK y}, value {dot b y}",
+   s!"A x = {mulV A x} (b = {b}), Aᵀ y = {mulT 2 A y} (c = {c}): slack where y > 0 or x > 0 is tight",
+   s!"brute force: best primal {best}, best dual {bestD}; weak duality on all pairs: {(grid2.filter primalOK).all (fun x => (grid3.filter dualOK).all (fun y => decide (dot c x ≤ dot b y)))}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: x = [2, 6]: feasible true, value 36; y = [0, 3, 1]: feasible true, value 36
+-- expect: A x = [2, 6, 18] (b = [4, 6, 18]), Aᵀ y = [3, 5] (c = [3, 5]): slack where y > 0 or x > 0 is tight
+-- expect: brute force: best primal 36, best dual 36; weak duality on all pairs: true

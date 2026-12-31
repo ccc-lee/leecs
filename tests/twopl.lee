@@ -1,0 +1,46 @@
+-- Two-phase locking: a legal 2PL schedule has an acyclic precedence graph; dropping 2PL allows a cycle.
+import Leecs.Database.TwoPL
+
+open Leecs Leecs.TwoPL Leecs.TwoPL.Ev
+
+def get (l : List Ev) (k : Nat) : Ev := l.getD k (acc 99 99)
+
+def holdsB (l : List Ev) (t x k : Nat) : Bool :=
+  (List.range k).any (fun p => (match get l p with | lock t' x' => t' == t && x' == x | _ => false) &&
+    (List.range k).all (fun q => !(p < q) || !(match get l q with | unlock t' x' => t' == t && x' == x | _ => false)))
+
+def legalB (l : List Ev) : Bool :=
+  (List.range l.length).all (fun k => match get l k with
+    | acc t x => holdsB l t x k
+    | lock t x => (List.range 5).all (fun t' => t' == t || !holdsB l t' x k)
+    | unlock _ _ => true)
+
+def twoPhaseB (l : List Ev) : Bool :=
+  (List.range l.length).all (fun p => (List.range l.length).all (fun q =>
+    match get l p, get l q with
+    | unlock t _, lock t' _ => t != t' || q < p
+    | _, _ => true))
+
+def edges (l : List Ev) : List (Nat × Nat) :=
+  ((List.range l.length).flatMap (fun a => (List.range l.length).filterMap (fun b =>
+    match get l a, get l b with
+    | acc i x, acc j y => if a < b && i != j && x == y then some (i, j) else none
+    | _, _ => none))).eraseDups
+
+-- T1 and T2 both touch x and y; T1 keeps its locks until it has all it needs
+def good : List Ev :=
+  [lock 1 0, acc 1 0, lock 1 1, unlock 1 0, lock 2 0, acc 2 0, acc 1 1, unlock 1 1, lock 2 1, acc 2 1, unlock 2 0, unlock 2 1]
+
+-- T1 releases x, then locks y after T2 has used it
+def bad : List Ev :=
+  [lock 1 0, acc 1 0, unlock 1 0, lock 2 0, acc 2 0, lock 2 1, acc 2 1, unlock 2 0, unlock 2 1, lock 1 1, acc 1 1, unlock 1 1]
+
+def lines : List String :=
+  [s!"2PL schedule: legal {legalB good}, two-phase {twoPhaseB good}, precedence edges {edges good}",
+   s!"non-2PL schedule: legal {legalB bad}, two-phase {twoPhaseB bad}, precedence edges {edges bad} (a cycle)"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: 2PL schedule: legal true, two-phase true, precedence edges [(1, 2)]
+-- expect: non-2PL schedule: legal true, two-phase false, precedence edges [(1, 2), (2, 1)] (a cycle)

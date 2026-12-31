@@ -1,0 +1,109 @@
+/-! # Two-phase locking gives conflict serializability
+
+A schedule is a sequence of events `s 0, s 1, …`: transaction `t` locks item
+`x`, unlocks it, or accesses it. Locks are exclusive.
+- `Legal`: every access happens while its transaction holds the lock, and a
+  lock is granted only when no other transaction holds it;
+- `TwoPhase`: no transaction locks anything after its first unlock
+  (Eswaran, Gray, Lorie, Traiger 1976).
+An edge `Tᵢ → Tⱼ` of the precedence graph is an access of `Tᵢ` followed
+by an access of `Tⱼ ≠ Tᵢ` to the same item.
+- `edge_lock`: along an edge, `Tⱼ` takes a lock after every lock of `Tᵢ`
+  (its lock point is later);
+- **`acyclic`**: the precedence graph of a legal two-phase schedule has no
+  cycle, so (`Database.Serial`) the schedule is conflict-equivalent to the
+  serial one in lock-point order. -/
+import Std.Arith
+import Std.Classical
+
+namespace Leecs
+namespace TwoPL
+
+inductive Ev where
+  | lock (t x : Nat)
+  | unlock (t x : Nat)
+  | acc (t x : Nat)
+
+open Ev
+
+abbrev Sched := Nat → Ev
+
+/-- `t` holds the lock on `x` just before position `k`. -/
+def Holds (s : Sched) (t x k : Nat) : Prop :=
+  ∃ p, p < k ∧ s p = lock t x ∧ ∀ q, p < q → q < k → s q ≠ unlock t x
+
+structure Legal (s : Sched) : Prop where
+  held : ∀ k t x, s k = acc t x → Holds s t x k
+  excl : ∀ k t t' x, s k = lock t x → t' ≠ t → ¬ Holds s t' x k
+
+def TwoPhase (s : Sched) : Prop := ∀ t x y p q, s p = unlock t x → s q = lock t y → q < p
+
+def Edge (s : Sched) (i j : Nat) : Prop := i ≠ j ∧ ∃ x pa pb, pa < pb ∧ s pa = acc i x ∧ s pb = acc j x
+
+/-- All locks of `i` come before position `l`. -/
+def LocksBefore (s : Sched) (i l : Nat) : Prop := ∀ q z, s q = lock i z → q < l
+
+theorem lock_inj {i j x y : Nat} (h : lock i x = lock j y) : i = j := by cases h; rfl
+theorem lock_acc {i j x y : Nat} (h : lock i x = acc j y) : False := by cases h
+theorem unlock_lock {i j x y : Nat} (h : unlock i x = lock j y) : False := by cases h
+
+/-- **Along an edge the lock point moves forward.** -/
+theorem edge_lock (s : Sched) (L : Legal s) (T : TwoPhase s) (i j : Nat) (e : Edge s i j) :
+    ∃ l y, s l = lock j y ∧ LocksBefore s i l unfolding Edge LocksBefore TwoPhase Holds := by
+  obtain ⟨hij, x, pa, pb, hab, ha, hb⟩ := e
+  obtain ⟨la, hla, sla, fa⟩ := L.held pa i x ha
+  obtain ⟨lb, hlb, slb, fb⟩ := L.held pb j x hb
+  refine ⟨lb, x, slb, ?_⟩
+  -- `j` cannot have locked first
+  have c1 : ¬ lb < la := fun c => by
+    have h : Holds s j x la := by
+      unfold Holds
+      exact ⟨lb, c, slb, fun q h1 h2 => fb q h1 (by omega)⟩
+    exact L.excl la i j x sla (fun k => hij k.symm) h
+  have c2 : lb ≠ la := fun c => by
+    rw [c] at slb
+    exact hij (lock_inj (sla.symm.trans slb))
+  have c3 : ¬ lb ≤ pa := fun c => by
+    by_cases d : lb = pa
+    · rw [d] at slb
+      exact lock_acc (slb.symm.trans ha)
+    · have h : Holds s i x lb := by
+        unfold Holds
+        exact ⟨la, by omega, sla, fun q h1 h2 => fa q h1 (by omega)⟩
+      exact L.excl lb j i x slb hij h
+  -- so `i` unlocked `x` between its lock and `j`'s
+  have nh : ¬ Holds s i x lb := L.excl lb j i x slb hij
+  have u : ∃ q, la < q ∧ q < lb ∧ s q = unlock i x := Classical.byContradiction (fun nu => by
+    apply nh
+    unfold Holds
+    refine ⟨la, by omega, sla, fun q h1 h2 hq => nu ⟨q, h1, h2, hq⟩⟩)
+  obtain ⟨q, _, hq, sq⟩ := u
+  intro q' z sq'
+  have := T i x z q q' sq sq'
+  omega
+
+inductive Path (s : Sched) : Nat → Nat → Prop where
+  | one {i j : Nat} : Edge s i j → Path s i j
+  | cons {i j k : Nat} : Edge s i j → Path s j k → Path s i k
+
+theorem path_lock (s : Sched) (L : Legal s) (T : TwoPhase s) {i k : Nat} (p : Path s i k) :
+    ∃ l y, s l = lock k y ∧ LocksBefore s i l unfolding LocksBefore := by
+  induction p with
+  | one e => exact edge_lock s L T _ _ e
+  | cons e _ ih =>
+    obtain ⟨l₁, y₁, s₁, b₁⟩ := edge_lock s L T _ _ e
+    obtain ⟨l₂, y₂, s₂, b₂⟩ := ih
+    refine ⟨l₂, y₂, s₂, fun q z sq => ?_⟩
+    have := b₁ q z sq
+    have := b₂ l₁ y₁ s₁
+    omega
+
+/-- **Two-phase locking: the precedence graph has no cycle.** -/
+theorem acyclic (s : Sched) (L : Legal s) (T : TwoPhase s) (t : Nat) : ¬ Path s t t unfolding LocksBefore := by
+  intro p
+  obtain ⟨l, y, sl, b⟩ := path_lock s L T p
+  have := b l y sl
+  omega
+
+end TwoPL
+end Leecs

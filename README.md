@@ -90,6 +90,7 @@ lee test         # run tests/
 | `Leecs.Info.Kraft` | Kraft's inequality | Σ 2^-|w| ≤ 1 for prefix-free codes |
 | `Leecs.OS.Paging` | page replacement | LRU's stack property (no anomaly) and Belady's anomaly for FIFO |
 | `Leecs.Algo.LowerBound` | comparison-sorting lower bound | decision trees: n! ≤ 2^height, Ω(n log n) comparisons |
+| `Leecs.Compiler.AbsInt` | abstract interpretation | parity analysis of IMP, sound by checking a post-fixpoint |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

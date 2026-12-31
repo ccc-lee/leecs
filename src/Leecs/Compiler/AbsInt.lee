@@ -1,0 +1,358 @@
+/-! # Abstract interpretation: a parity analysis of IMP
+
+The abstract domain `⊥ ≤ even, odd ≤ ⊤` describes sets of numbers (`gam`).
+Abstract arithmetic is sound (`aadd_sound`, `amul_sound`, **`aval_sound`**).
+An abstract state is a list of parities for the variables `0, 1, …` (later
+variables are `⊤`). Commands are analysed forwards (`acom`); a conditional
+joins both branches, and a loop iterates `W ← A ⊔ ⟦c⟧W` a few times, then
+*checks* that the result is a post-fixpoint (`A ⊑ W`, `⟦c⟧W ⊑ W`), answering
+`⊤` everywhere if not. So no monotonicity or termination argument is needed:
+`loop_inv` (a post-fixpoint of the body is a loop invariant), and
+- **`acom_sound`**: if a run starts in a state described by `A`, it ends in
+  a state described by `acom c A`. -/
+import Std.Arith
+import Std.Ring
+import Leecs.Compiler.Hoare
+
+namespace Leecs
+namespace AbsInt
+
+open Leecs.Hoare
+
+inductive Par where
+  | bot
+  | ev
+  | od
+  | top
+
+def gam : Par → Nat → Prop
+  | .bot, _ => False
+  | .ev, v => v % 2 = 0
+  | .od, v => v % 2 = 1
+  | .top, _ => True
+
+def lePar : Par → Par → Bool
+  | .bot, _ => true
+  | _, .top => true
+  | .ev, .ev => true
+  | .od, .od => true
+  | _, _ => false
+
+def join : Par → Par → Par
+  | .bot, q => q
+  | p, .bot => p
+  | .ev, .ev => .ev
+  | .od, .od => .od
+  | _, _ => .top
+
+def ofNat (n : Nat) : Par := if n % 2 = 0 then .ev else .od
+
+def aadd : Par → Par → Par
+  | .bot, _ => .bot
+  | _, .bot => .bot
+  | .ev, .ev => .ev
+  | .ev, .od => .od
+  | .od, .ev => .od
+  | .od, .od => .ev
+  | _, _ => .top
+
+def amul : Par → Par → Par
+  | .bot, _ => .bot
+  | _, .bot => .bot
+  | .ev, _ => .ev
+  | _, .ev => .ev
+  | .od, .od => .od
+  | _, _ => .top
+
+def asub : Par → Par → Par
+  | .bot, _ => .bot
+  | _, .bot => .bot
+  | _, _ => .top
+
+/-! ## Soundness of the domain -/
+
+theorem gam_le : (p q : Par) → lePar p q = true → (v : Nat) → gam p v → gam q v := by
+  intro p q h v g
+  cases p <;> cases q <;> first | exact g | (rw [gam] at g; exact g.elim) | (rw [gam]; trivial) |
+    (rw [lePar] at h; exact (Bool.false_ne_true h).elim)
+
+theorem gam_join_l : (p q : Par) → (v : Nat) → gam p v → gam (join p q) v := by
+  intro p q v g
+  cases p <;> cases q <;> first | exact g | (rw [gam] at g; exact g.elim) | (rw [join, gam]; trivial) |
+    (rw [join]; exact g)
+
+theorem gam_join_r : (p q : Par) → (v : Nat) → gam q v → gam (join p q) v := by
+  intro p q v g
+  cases p <;> cases q <;> first | exact g | (rw [gam] at g; exact g.elim) | (rw [join, gam]; trivial) |
+    (rw [join]; exact g)
+
+theorem ofNat_sound (n : Nat) : gam (ofNat n) n unfolding ofNat := by
+  show gam (if n % 2 = 0 then Par.ev else Par.od) n
+  by_cases h : n % 2 = 0
+  · rw [if_pos h, gam]; exact h
+  · rw [if_neg h, gam]; omega
+
+theorem even_mul (v w : Nat) (h : v % 2 = 0) : (v * w) % 2 = 0 := by
+  have hv : v = 2 * (v / 2) := by omega
+  generalize v / 2 = a at hv
+  rw [hv]
+  have e : 2 * a * w = 2 * (a * w) := by ring
+  rw [e]
+  generalize a * w = b
+  omega
+
+theorem odd_mul (v w : Nat) (h1 : v % 2 = 1) (h2 : w % 2 = 1) : (v * w) % 2 = 1 := by
+  have hv : v = 2 * (v / 2) + 1 := by omega
+  have hw : w = 2 * (w / 2) + 1 := by omega
+  generalize v / 2 = a at hv
+  generalize w / 2 = b at hw
+  rw [hv, hw]
+  have e : (2 * a + 1) * (2 * b + 1) = 2 * (2 * a * b + a + b) + 1 := by ring
+  rw [e]
+  generalize 2 * a * b + a + b = c
+  omega
+
+theorem aadd_sound (p q : Par) (v w : Nat) (gp : gam p v) (gq : gam q w) : gam (aadd p q) (v + w) := by
+  cases p <;> cases q <;> rw [gam] at gp gq <;> first | exact gp.elim | exact gq.elim | (rw [aadd, gam]; trivial) |
+    (rw [aadd, gam]; omega)
+
+theorem amul_sound (p q : Par) (v w : Nat) (gp : gam p v) (gq : gam q w) : gam (amul p q) (v * w) := by
+  cases p <;> cases q <;> rw [gam] at gp gq <;> first | exact gp.elim | exact gq.elim | (rw [amul, gam]; trivial) |
+    (rw [amul, gam]; exact even_mul v w gp) | (rw [amul, gam, Nat.mul_comm]; exact even_mul w v gq) |
+    (rw [amul, gam]; exact odd_mul v w gp gq)
+
+theorem asub_sound (p q : Par) (v w : Nat) (gp : gam p v) (gq : gam q w) : gam (asub p q) (v - w) := by
+  cases p <;> cases q <;> rw [gam] at gp gq <;> first | exact gp.elim | exact gq.elim | (rw [asub, gam]; trivial)
+
+/-! ## Abstract states -/
+
+/-- Abstract values of variables `0, 1, …`; variables past the end are `⊤`. -/
+abbrev AS := List Par
+
+def get : AS → Nat → Par
+  | [], _ => .top
+  | p :: _, 0 => p
+  | _ :: A, n + 1 => get A n
+
+def set : AS → Nat → Par → AS
+  | [], _, _ => []
+  | _ :: A, 0, q => q :: A
+  | p :: A, n + 1, q => p :: set A n q
+
+theorem get_nil (n : Nat) : get [] n = .top unfolding get := by cases n <;> rfl
+theorem get_zero (p : Par) (A : AS) : get (p :: A) 0 = p unfolding get := rfl
+theorem get_succ (p : Par) (A : AS) (n : Nat) : get (p :: A) (n + 1) = get A n unfolding get := rfl
+theorem set_nil (n : Nat) (q : Par) : set [] n q = [] unfolding set := by cases n <;> rfl
+theorem set_zero (p q : Par) (A : AS) : set (p :: A) 0 q = q :: A unfolding set := rfl
+theorem set_succ (p q : Par) (A : AS) (n : Nat) : set (p :: A) (n + 1) q = p :: set A n q unfolding set := rfl
+
+/-- After `set A x q`, variable `x` is `q` or `⊤`, the others are unchanged. -/
+theorem get_set : (A : AS) → (x y : Nat) → (q : Par) →
+    (y = x → get (set A x q) y = q ∨ get (set A x q) y = .top) ∧ (¬ y = x → get (set A x q) y = get A y)
+  | [], x, y, q => by rw [set_nil, get_nil]; exact ⟨fun _ => Or.inr rfl, fun _ => rfl⟩
+  | p :: A, 0, 0, q => by rw [set_zero, get_zero]; exact ⟨fun _ => Or.inl rfl, fun h => (h rfl).elim⟩
+  | p :: A, 0, y + 1, q => by
+    rw [set_zero, get_succ, get_succ]
+    exact ⟨fun h => by cases h, fun _ => rfl⟩
+  | p :: A, x + 1, 0, q => by
+    rw [set_succ, get_zero, get_zero]
+    exact ⟨fun h => by cases h, fun _ => rfl⟩
+  | p :: A, x + 1, y + 1, q => by
+    rw [set_succ, get_succ, get_succ]
+    have ih := get_set A x y q
+    exact ⟨fun h => ih.1 (by omega), fun h => ih.2 (by omega)⟩
+
+def jn : AS → AS → AS
+  | p :: A, q :: B => join p q :: jn A B
+  | _, _ => []
+
+theorem join_top_l (p : Par) : join .top p = .top := by cases p <;> rw [join]
+theorem join_top_r (p : Par) : join p .top = .top := by cases p <;> rw [join]
+
+theorem get_jn : (A B : AS) → (y : Nat) → get (jn A B) y = join (get A y) (get B y)
+  | [], B, y => by
+    have : jn [] B = [] := by unfold jn; rfl
+    rw [this, get_nil, join_top_l]
+  | p :: A, [], y => by
+    have : jn (p :: A) [] = [] := by unfold jn; rfl
+    rw [this, get_nil, join_top_r]
+  | p :: A, q :: B, 0 => by
+    have : jn (p :: A) (q :: B) = join p q :: jn A B := by unfold jn; rfl
+    rw [this, get_zero, get_zero, get_zero]
+  | p :: A, q :: B, y + 1 => by
+    have : jn (p :: A) (q :: B) = join p q :: jn A B := by unfold jn; rfl
+    rw [this, get_succ, get_succ, get_succ, get_jn A B y]
+
+def isTop : Par → Bool
+  | .top => true
+  | _ => false
+
+def allTop : AS → Bool
+  | [] => true
+  | p :: A => isTop p && allTop A
+
+/-- `A ⊑ B` on every variable. -/
+def leL : AS → AS → Bool
+  | [], B => allTop B
+  | _ :: _, [] => true
+  | p :: A, q :: B => lePar p q && leL A B
+
+theorem and_l {a b : Bool} (h : (a && b) = true) : a = true := by cases a <;> cases b <;> first | rfl | exact h
+theorem and_r {a b : Bool} (h : (a && b) = true) : b = true := by cases a <;> cases b <;> first | rfl | exact h
+
+theorem le_top (p : Par) : lePar p .top = true := by cases p <;> decide
+
+theorem isTop_eq (p : Par) (h : isTop p = true) : p = .top := by
+  cases p <;> first | rfl | (rw [isTop] at h; exact (Bool.false_ne_true h).elim)
+
+theorem allTop_get : (B : AS) → allTop B = true → (y : Nat) → get B y = .top
+  | [], _, y => get_nil y
+  | p :: B, h, 0 => by
+    rw [allTop] at h
+    rw [get_zero]
+    exact isTop_eq p (and_l h)
+  | p :: B, h, y + 1 => by
+    rw [allTop] at h
+    rw [get_succ]
+    exact allTop_get B (and_r h) y
+
+theorem leL_get : (A B : AS) → leL A B = true → (y : Nat) → lePar (get A y) (get B y) = true
+  | [], B, h, y => by
+    have h' : allTop B = true := by rw [leL] at h; exact h
+    rw [get_nil, allTop_get B h' y]
+    decide
+  | p :: A, [], _, y => by rw [get_nil]; exact le_top _
+  | p :: A, q :: B, h, 0 => by
+    have h' : (lePar p q && leL A B) = true := by rw [leL] at h; exact h
+    rw [get_zero, get_zero]
+    exact and_l h'
+  | p :: A, q :: B, h, y + 1 => by
+    have h' : (lePar p q && leL A B) = true := by rw [leL] at h; exact h
+    rw [get_succ, get_succ]
+    exact leL_get A B (and_r h') y
+
+/-- The state `s` is described by `A`. -/
+abbrev Sound (A : AS) (s : St) : Prop := ∀ x, gam (get A x) (s x)
+
+theorem sound_le (A B : AS) (h : leL A B = true) (s : St) (sa : Sound A s) : Sound B s :=
+  fun x => gam_le _ _ (leL_get A B h x) (s x) (sa x)
+
+theorem sound_nil (s : St) : Sound [] s := fun x => by rw [get_nil, gam]; trivial
+
+/-! ## Expressions -/
+
+def aval' (A : AS) : AE → Par
+  | .num n => ofNat n
+  | .var x => get A x
+  | .add a b => aadd (aval' A a) (aval' A b)
+  | .sub a b => asub (aval' A a) (aval' A b)
+  | .mul a b => amul (aval' A a) (aval' A b)
+
+theorem aval_sound (A : AS) (s : St) (h : Sound A s) : (a : AE) → gam (aval' A a) (aval s a)
+  | .num n => by rw [aval', aval]; exact ofNat_sound n
+  | .var x => by rw [aval', aval]; exact h x
+  | .add a b => by rw [aval', aval]; exact aadd_sound _ _ _ _ (aval_sound A s h a) (aval_sound A s h b)
+  | .sub a b => by rw [aval', aval]; exact asub_sound _ _ _ _ (aval_sound A s h a) (aval_sound A s h b)
+  | .mul a b => by rw [aval', aval]; exact amul_sound _ _ _ _ (aval_sound A s h a) (aval_sound A s h b)
+
+theorem sound_set (A : AS) (s : St) (h : Sound A s) (x v : Nat) (q : Par) (g : gam q v) :
+    Sound (set A x q) (upd s x v) := by
+  intro y
+  have k := get_set A x y q
+  by_cases e : y = x
+  · rw [e] at k
+    rw [e, upd_same]
+    cases k.1 rfl with
+    | inl k1 => rw [k1]; exact g
+    | inr k2 => rw [k2, gam]; trivial
+  · rw [k.2 e, upd_other s x v y e]
+    exact h y
+
+/-! ## Commands -/
+
+def iter (f : AS → AS) (A : AS) : Nat → AS
+  | 0 => A
+  | n + 1 => jn A (f (iter f A n))
+
+def pickW : Bool → AS → AS
+  | true, W => W
+  | false, _ => []
+
+/-- Keep the candidate invariant `W` only if it is a post-fixpoint above `A`. -/
+def check (f : AS → AS) (A W : AS) : AS := pickW (leL A W && leL (f W) W) W
+
+abbrev wres (f : AS → AS) (A : AS) : AS := check f A (iter f A (2 * A.length + 2))
+
+def acom : Com → AS → AS
+  | .skip, A => A
+  | .assign x a, A => set A x (aval' A a)
+  | .seq c d, A => acom d (acom c A)
+  | .ifte _ c d, A => jn (acom c A) (acom d A)
+  | .while _ c, A => wres (acom c) A
+
+theorem acom_skip (A : AS) : acom .skip A = A unfolding acom := rfl
+theorem acom_assign (x : Nat) (a : AE) (A : AS) : acom (.assign x a) A = set A x (aval' A a) unfolding acom := rfl
+theorem acom_seq (c d : Com) (A : AS) : acom (.seq c d) A = acom d (acom c A) unfolding acom := rfl
+theorem acom_if (b : BE) (c d : Com) (A : AS) : acom (.ifte b c d) A = jn (acom c A) (acom d A) unfolding acom := rfl
+theorem acom_while (b : BE) (c : Com) (A : AS) : acom (.while b c) A = wres (acom c) A unfolding acom := rfl
+
+theorem sound_jn_l (A B : AS) (s : St) (h : Sound A s) : Sound (jn A B) s := fun x => by
+  rw [get_jn]; exact gam_join_l _ _ _ (h x)
+theorem sound_jn_r (A B : AS) (s : St) (h : Sound B s) : Sound (jn A B) s := fun x => by
+  rw [get_jn]; exact gam_join_r _ _ _ (h x)
+
+/-- A post-fixpoint of the body is a loop invariant. -/
+theorem loop_inv (b : BE) (c : Com) (hb : ∀ A s t, Exec c s t → Sound A s → Sound (acom c A) t)
+    (W : AS) (hW : leL (acom c W) W = true) (c' : Com) (s u : St) (h : Exec c' s u) :
+    c' = .while b c → Sound W s → Sound W u := by
+  induction h with
+  | skip => intro e; cases e
+  | assign => intro e; cases e
+  | seq => intro e; cases e
+  | ifT => intro e; cases e
+  | ifF => intro e; cases e
+  | whileF _ => intro _ sw; exact sw
+  | whileT _ h1 _ _ ih2 =>
+    intro e sw
+    cases e
+    exact ih2 rfl (sound_le _ _ hW _ (hb W _ _ h1 sw))
+
+theorem check_sound (b : BE) (c : Com) (hb : ∀ A s t, Exec c s t → Sound A s → Sound (acom c A) t)
+    (A W : AS) (s u : St) (h : Exec (.while b c) s u) (sa : Sound A s) : Sound (check (acom c) A W) u
+    unfolding check := by
+  show Sound (pickW (leL A W && leL (acom c W) W) W) u
+  cases hc : leL A W with
+  | false => rw [pickW]; exact sound_nil u
+  | true =>
+    cases hf : leL (acom c W) W with
+    | false => rw [pickW]; exact sound_nil u
+    | true =>
+      rw [pickW]
+      exact loop_inv b c hb W hf _ s u h rfl (sound_le A W hc s sa)
+
+/-- **The analysis is sound.** -/
+theorem acom_sound : (c : Com) → ∀ A s t, Exec c s t → Sound A s → Sound (acom c A) t
+  | .skip, A, s, t, h, sa => by
+    rw [acom_skip]
+    cases h
+    exact sa
+  | .assign x a, A, s, t, h, sa => by
+    rw [acom_assign]
+    cases h
+    exact sound_set A s sa x _ _ (aval_sound A s sa a)
+  | .seq c d, A, s, t, h, sa => by
+    rw [acom_seq]
+    cases h with
+    | seq h1 h2 => exact acom_sound d _ _ _ h2 (acom_sound c A s _ h1 sa)
+  | .ifte b c d, A, s, t, h, sa => by
+    rw [acom_if]
+    cases h with
+    | ifT _ h1 => exact sound_jn_l _ _ _ (acom_sound c A s t h1 sa)
+    | ifF _ h2 => exact sound_jn_r _ _ _ (acom_sound d A s t h2 sa)
+  | .while b c, A, s, t, h, sa => by
+    rw [acom_while]
+    show Sound (check (acom c) A (iter (acom c) A (2 * A.length + 2))) t
+    exact check_sound b c (acom_sound c) A _ s t h sa
+
+end AbsInt
+end Leecs

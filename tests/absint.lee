@@ -1,0 +1,65 @@
+-- Parity analysis of IMP programs.
+import Leecs.Compiler.AbsInt
+
+open Leecs Leecs.Hoare Leecs.AbsInt
+
+def showA : AE → String
+  | .num n => toString n
+  | .var x => s!"x{x}"
+  | .add a b => s!"({showA a} + {showA b})"
+  | .sub a b => s!"({showA a} - {showA b})"
+  | .mul a b => s!"({showA a} * {showA b})"
+
+def showB : BE → String
+  | .tt => "true"
+  | .ff => "false"
+  | .neg b => s!"¬{showB b}"
+  | .conj a b => s!"({showB a} ∧ {showB b})"
+  | .le a b => s!"{showA a} ≤ {showA b}"
+  | .lt a b => s!"{showA a} < {showA b}"
+
+def showC : Com → String
+  | .skip => "skip"
+  | .assign x a => s!"x{x} := {showA a}"
+  | .seq c d => s!"{showC c}; {showC d}"
+  | .ifte b c d => s!"if {showB b} then ({showC c}) else ({showC d})"
+  | .while b c => s!"while {showB b} do ({showC c})"
+
+def showP : Par → String
+  | .bot => "⊥"
+  | .ev => "even"
+  | .od => "odd"
+  | .top => "⊤"
+
+def showS (A : AS) : String := String.intercalate ", " ((List.range 4).map (fun x => s!"x{x}:{showP (get A x)}"))
+
+/-- x0 even, x1 odd: while x2 < 10 do (x0 := x0 + 2; x1 := x1 + x0; x2 := x2 + 1); x3 := x0 * x1 + 1 -/
+def p1 : Com :=
+  .seq (.while (.lt (.var 2) (.num 10))
+      (.seq (.assign 0 (.add (.var 0) (.num 2)))
+       (.seq (.assign 1 (.add (.var 1) (.var 0)))
+        (.assign 2 (.add (.var 2) (.num 1))))))
+    (.assign 3 (.add (.mul (.var 0) (.var 1)) (.num 1)))
+
+/-- x0 := x0 + 1 flips the parity each round: the analysis answers ⊤ for x0. -/
+def p2 : Com := .while (.lt (.var 0) (.num 10)) (.assign 0 (.add (.var 0) (.num 1)))
+
+def start : AS := [.ev, .od, .top, .top]
+
+def lines : List String :=
+  [s!"p1: {showC p1}",
+   s!"  from {showS start}",
+   s!"  to   {showS (acom p1 start)}",
+   s!"p2: {showC p2}",
+   s!"  from {showS start}",
+   s!"  to   {showS (acom p2 start)}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: p1: while x2 < 10 do (x0 := (x0 + 2); x1 := (x1 + x0); x2 := (x2 + 1)); x3 := ((x0 * x1) + 1)
+-- expect:   from x0:even, x1:odd, x2:⊤, x3:⊤
+-- expect:   to   x0:even, x1:odd, x2:⊤, x3:odd
+-- expect: p2: while x0 < 10 do (x0 := (x0 + 1))
+-- expect:   from x0:even, x1:odd, x2:⊤, x3:⊤
+-- expect:   to   x0:⊤, x1:odd, x2:⊤, x3:⊤

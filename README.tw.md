@@ -90,6 +90,7 @@ lee test         # 執行 tests/
 | `Leecs.Info.Kraft` | Kraft 不等式 | 前綴碼滿足 Σ 2^-|w| ≤ 1 |
 | `Leecs.OS.Paging` | 分頁置換 | LRU 堆疊性質（無異常）與 FIFO 的 Belady 異常 |
 | `Leecs.Algo.LowerBound` | 比較排序下界 | 決策樹：n! ≤ 2^height，需 Ω(n log n) 次比較 |
+| `Leecs.Compiler.AbsInt` | 抽象解譯 | IMP 的奇偶分析，檢查後不動點保證健全 |
 | `Leecs.Grammar.CFG` | 上下文無關文法、推導樹語意 | `S → aSb \| ε` 恰好產生 aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | 無限制文法、喬姆斯基層級、BFS 產生器 | 算出的改寫都是推導步；產生的字都在語言中 |
 | `Leecs.Grammar.Examples` | aⁿbᵐ、aⁿbⁿ、回文、括號、aⁿbⁿcⁿ、a^(2^k) | 短字上文法 = 辨識器（測試） |

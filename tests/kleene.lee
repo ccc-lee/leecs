@@ -1,0 +1,38 @@
+-- DFA to regular expression (McNaughton–Yamada), checked with the derivative matcher.
+import Leecs.Automata.Kleene
+
+open Leecs Leecs.Kleene
+
+/-- Binary numbers (most significant bit first) that are multiples of 3: state = value mod 3. -/
+def mod3 (q : Nat) (b : Bool) : Nat := (2 * q + (if b then 1 else 0)) % 3
+
+/-- Words over {a, b} with an even number of a's and ending in b (states 0..3). -/
+def eb (q : Nat) (c : Char) : Nat :=
+  let par := q % 2
+  let par' := if c = 'a' then 1 - par else par
+  par' + (if c = 'b' then 2 else 0)
+
+def words {α : Type} (al : List α) : Nat → List (List α)
+  | 0 => [[]]
+  | k + 1 => [] :: (words al k).flatMap (fun w => al.map (fun a => a :: w))
+
+def size : Regex σ → Nat
+  | .empty => 1
+  | .eps => 1
+  | .chr _ => 1
+  | .alt r s => size r + size s + 1
+  | .seq r s => size r + size s + 1
+  | .star r => size r + 1
+
+def r3 : Regex Bool := toRegex mod3 [false, true] 3 0 (fun q => q == 0)
+def rb : Regex Char := toRegex eb ['a', 'b'] 4 0 (fun q => q == 2)
+
+def lines : List String :=
+  [s!"multiples of 3 in binary: regex of size {size r3}, agrees with the DFA on all {(words [false, true] 6).length} words up to length 6: {(words [false, true] 6).all (fun w => Regex.matches r3 w == (run mod3 0 w == 0))}",
+   s!"even a's, ending in b: regex of size {size rb}, agrees on all words up to length 6: {(words ['a', 'b'] 6).all (fun w => Regex.matches rb w == (run eb 0 w == 2))}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: multiples of 3 in binary: regex of size 250, agrees with the DFA on all 127 words up to length 6: true
+-- expect: even a's, ending in b: regex of size 842, agrees on all words up to length 6: true

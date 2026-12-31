@@ -1,0 +1,392 @@
+/-! # Kleene's theorem: from a DFA to a regular expression
+
+`Automata.Regex` turns a regular expression into a DFA (derivatives); this is the
+other direction (McNaughton–Yamada 1960). The automaton has states `0, …, n-1`,
+a transition function `step`, and an alphabet `alpha` (a list).
+`R k i j` describes the words leading from `i` to `j` whose intermediate states
+(those entered after a nonempty proper prefix) are all `< k`:
+- `R 0 i j`: the empty word (if `i = j`) or one letter;
+- `R (k+1) i j = R k i j | R k i k (R k k k)* R k k j`.
+`Ok k i w j` says the same with paths: every letter is in `alpha`, reading `w`
+from `i` ends in `j`, and the states in between are `< k`.
+- `ok_append`: paths join at a state `< k`; `split`: a path through `k` splits at
+  its first visit to `k`; `star_ok`: a starred loop is a path;
+- **`R_spec`**: `Matches (R k i j) w ↔ Ok k i w j`;
+- **`toRegex_spec`**: if `step` keeps states below `n`, the regular expression
+  `toRegex` matches exactly the words over `alpha` the automaton accepts. -/
+import Std.Arith
+import Leecs.Automata.Regex
+
+namespace Leecs
+namespace Kleene
+
+open Leecs.Regex (Matches)
+
+variable {σ : Type}
+
+/-! ## Inverting `Matches` -/
+
+theorem m_empty {w : List σ} (h : Matches (Regex.empty : Regex σ) w) : False := by cases h
+theorem m_eps {w : List σ} (h : Matches (Regex.eps : Regex σ) w) : w = [] := by cases h; rfl
+theorem m_chr {a : σ} {w : List σ} (h : Matches (Regex.chr a) w) : w = [a] := by cases h; rfl
+theorem m_alt {r s : Regex σ} {w : List σ} (h : Matches (Regex.alt r s) w) : Matches r w ∨ Matches s w := by
+  cases h with
+  | altL h1 => exact Or.inl h1
+  | altR h2 => exact Or.inr h2
+theorem m_seq {r s : Regex σ} {w : List σ} (h : Matches (Regex.seq r s) w) :
+    ∃ u v, w = u ++ v ∧ Matches r u ∧ Matches s v := by
+  cases h with
+  | seq hu hv => exact ⟨_, _, rfl, hu, hv⟩
+
+/-- Anything closed under `++` and holding `[]` holds every word of `r*` if it holds every word of `r`. -/
+theorem star_ok (P : List σ → Prop) (hnil : P []) (hcat : ∀ u v, P u → P v → P (u ++ v)) (r : Regex σ)
+    (hr : ∀ x, Matches r x → P x) {r' : Regex σ} {w : List σ} (h : Matches r' w) : r' = Regex.star r → P w := by
+  induction h with
+  | eps => intro e; cases e
+  | chr a => intro e; cases e
+  | altL _ _ => intro e; cases e
+  | altR _ _ => intro e; cases e
+  | seq _ _ _ _ => intro e; cases e
+  | starNil => intro _; exact hnil
+  | @starCons r0 u v hu hv _ ih2 =>
+    intro e
+    cases e
+    exact hcat u v (hr u hu) (ih2 rfl)
+
+/-! ## Paths -/
+
+/-- From state `q`, already entered: if letters follow, `q < k`. -/
+def T (step : Nat → σ → Nat) (alpha : List σ) (k : Nat) : Nat → List σ → Nat → Prop
+  | q, [], j => q = j
+  | q, b :: w, j => q < k ∧ b ∈ alpha ∧ T step alpha k (step q b) w j
+
+def Ok (step : Nat → σ → Nat) (alpha : List σ) (k : Nat) : Nat → List σ → Nat → Prop
+  | i, [], j => i = j
+  | i, a :: w, j => a ∈ alpha ∧ T step alpha k (step i a) w j
+
+variable (step : Nat → σ → Nat) (alpha : List σ)
+
+theorem T_nil (k q j : Nat) : T step alpha k q [] j ↔ q = j unfolding T := Iff.rfl
+theorem T_cons (k q j : Nat) (b : σ) (w : List σ) :
+    T step alpha k q (b :: w) j ↔ q < k ∧ b ∈ alpha ∧ T step alpha k (step q b) w j unfolding T := Iff.rfl
+theorem Ok_nil (k i j : Nat) : Ok step alpha k i [] j ↔ i = j unfolding Ok := Iff.rfl
+theorem Ok_cons (k i j : Nat) (a : σ) (w : List σ) :
+    Ok step alpha k i (a :: w) j ↔ a ∈ alpha ∧ T step alpha k (step i a) w j unfolding Ok := Iff.rfl
+
+theorem T_mono (k k' : Nat) (hk : k ≤ k') : (w : List σ) → (q j : Nat) → T step alpha k q w j → T step alpha k' q w j
+  | [], q, j, h => (T_nil step alpha k' q j).mpr ((T_nil step alpha k q j).mp h)
+  | b :: w, q, j, h => by
+    obtain ⟨h1, h2, h3⟩ := (T_cons step alpha k q j b w).mp h
+    exact (T_cons step alpha k' q j b w).mpr ⟨by omega, h2, T_mono k k' hk w _ j h3⟩
+
+theorem Ok_mono (k k' : Nat) (hk : k ≤ k') (w : List σ) (i j : Nat) (h : Ok step alpha k i w j) : Ok step alpha k' i w j := by
+  cases w with
+  | nil => exact (Ok_nil step alpha k' i j).mpr ((Ok_nil step alpha k i j).mp h)
+  | cons a w =>
+    obtain ⟨h1, h2⟩ := (Ok_cons step alpha k i j a w).mp h
+    exact (Ok_cons step alpha k' i j a w).mpr ⟨h1, T_mono step alpha k k' hk w _ j h2⟩
+
+/-- An `Ok` path from an entered state `m < k` is a `T` path. -/
+theorem T_of_Ok (k m j : Nat) (hm : m < k) (v : List σ) (h : Ok step alpha k m v j) : T step alpha k m v j := by
+  cases v with
+  | nil => exact (T_nil step alpha k m j).mpr ((Ok_nil step alpha k m j).mp h)
+  | cons b w =>
+    obtain ⟨h1, h2⟩ := (Ok_cons step alpha k m j b w).mp h
+    exact (T_cons step alpha k m j b w).mpr ⟨hm, h1, h2⟩
+
+theorem T_append (k m j : Nat) (hm : m < k) (v : List σ) (hv : Ok step alpha k m v j) :
+    (u : List σ) → (q : Nat) → T step alpha k q u m → T step alpha k q (u ++ v) j
+  | [], q, h => by
+    rw [List.nil_append]
+    have e := (T_nil step alpha k q m).mp h
+    rw [e]; exact T_of_Ok step alpha k m j hm v hv
+  | b :: u, q, h => by
+    obtain ⟨h1, h2, h3⟩ := (T_cons step alpha k q m b u).mp h
+    rw [List.cons_append]
+    exact (T_cons step alpha k q j b _).mpr ⟨h1, h2, T_append k m j hm v hv u _ h3⟩
+
+/-- Paths join at a state `< k`. -/
+theorem ok_append (k i m j : Nat) (hm : m < k) (u v : List σ) (hu : Ok step alpha k i u m) (hv : Ok step alpha k m v j) :
+    Ok step alpha k i (u ++ v) j := by
+  cases u with
+  | nil =>
+    rw [List.nil_append]
+    have e := (Ok_nil step alpha k i m).mp hu
+    rw [e]; exact hv
+  | cons a u =>
+    obtain ⟨h1, h2⟩ := (Ok_cons step alpha k i m a u).mp hu
+    rw [List.cons_append]
+    exact (Ok_cons step alpha k i j a _).mpr ⟨h1, T_append step alpha k m j hm v hv u _ h2⟩
+
+theorem T_split (k j : Nat) : (w : List σ) → (q : Nat) → T step alpha (k + 1) q w j →
+    T step alpha k q w j ∨ ∃ u v, w = u ++ v ∧ T step alpha k q u k ∧ Ok step alpha (k + 1) k v j
+  | [], q, h => Or.inl ((T_nil step alpha k q j).mpr ((T_nil step alpha (k + 1) q j).mp h))
+  | b :: w, q, h => by
+    obtain ⟨h1, h2, h3⟩ := (T_cons step alpha (k + 1) q j b w).mp h
+    by_cases e : q = k
+    · refine Or.inr ⟨[], b :: w, by rw [List.nil_append], (T_nil step alpha k q k).mpr e, ?_⟩
+      have hk : Ok step alpha (k + 1) q (b :: w) j := (Ok_cons step alpha (k + 1) q j b w).mpr ⟨h2, h3⟩
+      rw [e] at hk
+      exact hk
+    · cases T_split k j w _ h3 with
+      | inl l => exact Or.inl ((T_cons step alpha k q j b w).mpr ⟨by omega, h2, l⟩)
+      | inr r =>
+        obtain ⟨u, v, ew, hu, hv⟩ := r
+        refine Or.inr ⟨b :: u, v, by rw [ew, List.cons_append], (T_cons step alpha k q k b u).mpr ⟨by omega, h2, hu⟩, hv⟩
+
+/-- **A path through `k` splits at its first visit to `k`** (after a nonempty prefix). -/
+theorem split (k i j : Nat) (w : List σ) (h : Ok step alpha (k + 1) i w j) :
+    Ok step alpha k i w j ∨ ∃ a u v, w = (a :: u) ++ v ∧ Ok step alpha k i (a :: u) k ∧ Ok step alpha (k + 1) k v j := by
+  cases w with
+  | nil => exact Or.inl ((Ok_nil step alpha k i j).mpr ((Ok_nil step alpha (k + 1) i j).mp h))
+  | cons a w =>
+    obtain ⟨h1, h2⟩ := (Ok_cons step alpha (k + 1) i j a w).mp h
+    cases T_split step alpha k j w _ h2 with
+    | inl l => exact Or.inl ((Ok_cons step alpha k i j a w).mpr ⟨h1, l⟩)
+    | inr r =>
+      obtain ⟨u, v, ew, hu, hv⟩ := r
+      exact Or.inr ⟨a, u, v, by rw [ew, List.cons_append], (Ok_cons step alpha k i k a u).mpr ⟨h1, hu⟩, hv⟩
+
+/-! ## The regular expressions -/
+
+/-- Words of length at most one from `i` to `j`. -/
+def base (i j : Nat) : List σ → Regex σ
+  | [] => if i = j then Regex.eps else Regex.empty
+  | a :: l => if step i a = j then Regex.alt (Regex.chr a) (base i j l) else base i j l
+
+def R : Nat → Nat → Nat → Regex σ
+  | 0, i, j => base step i j alpha
+  | k + 1, i, j => Regex.alt (R k i j) (Regex.seq (R k i k) (Regex.seq (Regex.star (R k k k)) (R k k j)))
+
+theorem R_zero (i j : Nat) : R step alpha 0 i j = base step i j alpha := by rw [R]
+theorem R_succ (k i j : Nat) : R step alpha (k + 1) i j =
+    Regex.alt (R step alpha k i j) (Regex.seq (R step alpha k i k) (Regex.seq (Regex.star (R step alpha k k k)) (R step alpha k k j))) := by
+  rw [R]
+
+theorem base_spec (i j : Nat) (w : List σ) : (l : List σ) →
+    (Matches (base step i j l) w ↔ (w = [] ∧ i = j) ∨ ∃ a, a ∈ l ∧ step i a = j ∧ w = [a])
+  | [] => by
+    rw [base]
+    by_cases e : i = j
+    · rw [if_pos e]
+      exact ⟨fun h => Or.inl ⟨m_eps h, e⟩, fun h => by
+        cases h with
+        | inl k => rw [k.1]; exact Matches.eps
+        | inr k => obtain ⟨a, m, _⟩ := k; cases m⟩
+    · rw [if_neg e]
+      exact ⟨fun h => (m_empty h).elim, fun h => by
+        cases h with
+        | inl k => exact (e k.2).elim
+        | inr k => obtain ⟨a, m, _⟩ := k; cases m⟩
+  | a :: l => by
+    have ih := base_spec i j w l
+    rw [base]
+    by_cases e : step i a = j
+    · rw [if_pos e]
+      constructor
+      · intro h
+        cases m_alt h with
+        | inl k => exact Or.inr ⟨a, List.mem_cons_self a l, e, m_chr k⟩
+        | inr k =>
+          cases ih.mp k with
+          | inl k2 => exact Or.inl k2
+          | inr k2 =>
+            obtain ⟨b, m, hb, hw⟩ := k2
+            exact Or.inr ⟨b, List.mem_cons_of_mem a m, hb, hw⟩
+      · intro h
+        cases h with
+        | inl k => exact Matches.altR (ih.mpr (Or.inl k))
+        | inr k =>
+          obtain ⟨b, m, hb, hw⟩ := k
+          cases List.mem_cons.mp m with
+          | inl eb => rw [hw, eb]; exact Matches.altL (Matches.chr a)
+          | inr mb => exact Matches.altR (ih.mpr (Or.inr ⟨b, mb, hb, hw⟩))
+    · rw [if_neg e]
+      refine ih.trans ⟨fun h => ?_, fun h => ?_⟩
+      · cases h with
+        | inl k => exact Or.inl k
+        | inr k =>
+          obtain ⟨b, m, hb, hw⟩ := k
+          exact Or.inr ⟨b, List.mem_cons_of_mem a m, hb, hw⟩
+      · cases h with
+        | inl k => exact Or.inl k
+        | inr k =>
+          obtain ⟨b, m, hb, hw⟩ := k
+          cases List.mem_cons.mp m with
+          | inl eb => rw [eb] at hb; exact (e hb).elim
+          | inr mb => exact Or.inr ⟨b, mb, hb, hw⟩
+
+theorem ok_zero (i j : Nat) (w : List σ) :
+    Ok step alpha 0 i w j ↔ (w = [] ∧ i = j) ∨ ∃ a, a ∈ alpha ∧ step i a = j ∧ w = [a] := by
+  cases w with
+  | nil =>
+    refine ⟨fun h => Or.inl ⟨rfl, (Ok_nil step alpha 0 i j).mp h⟩, fun h => ?_⟩
+    cases h with
+    | inl k => exact (Ok_nil step alpha 0 i j).mpr k.2
+    | inr k => obtain ⟨a, _, _, hw⟩ := k; cases hw
+  | cons a w =>
+    constructor
+    · intro h
+      obtain ⟨h1, h2⟩ := (Ok_cons step alpha 0 i j a w).mp h
+      cases w with
+      | nil => exact Or.inr ⟨a, h1, (T_nil step alpha 0 _ j).mp h2, rfl⟩
+      | cons b w' =>
+        have := ((T_cons step alpha 0 _ j b w').mp h2).1
+        exfalso; omega
+    · intro h
+      cases h with
+      | inl k => cases k.1
+      | inr k =>
+        obtain ⟨b, m, hb, hw⟩ := k
+        cases hw
+        exact (Ok_cons step alpha 0 i j b []).mpr ⟨m, (T_nil step alpha 0 _ j).mpr hb⟩
+
+/-- Loops at `k` followed by a path to `j`. -/
+theorem loops (k j : Nat) (ihk : ∀ i j' w, Matches (R step alpha k i j') w ↔ Ok step alpha k i w j') :
+    (N : Nat) → (v : List σ) → v.length ≤ N → Ok step alpha (k + 1) k v j →
+      Matches (Regex.seq (Regex.star (R step alpha k k k)) (R step alpha k k j)) v
+  | N, v, hN, h => by
+    cases split step alpha k k j v h with
+    | inl l =>
+      have e : v = [] ++ v := by rw [List.nil_append]
+      rw [e]; exact Matches.seq Matches.starNil ((ihk k j v).mpr l)
+    | inr r =>
+      obtain ⟨a, u, v', ev, hu, hv'⟩ := r
+      cases N with
+      | zero => rw [ev, List.cons_append, List.length_cons] at hN; omega
+      | succ N' =>
+        have len : v'.length ≤ N' := by
+          rw [ev, List.cons_append, List.length_cons, List.length_append] at hN; omega
+        obtain ⟨x, y, exy, hx, hy⟩ := m_seq (loops k j ihk N' v' len hv')
+        rw [ev, exy, ← List.append_assoc]
+        exact Matches.seq (Matches.starCons ((ihk k k _).mpr hu) hx) hy
+
+/-- **McNaughton–Yamada.** -/
+theorem R_spec : (k i j : Nat) → (w : List σ) → (Matches (R step alpha k i j) w ↔ Ok step alpha k i w j)
+  | 0, i, j, w => by rw [R_zero]; exact (base_spec step i j w alpha).trans (ok_zero step alpha i j w).symm
+  | k + 1, i, j, w => by
+    have ih : ∀ i j' w, Matches (R step alpha k i j') w ↔ Ok step alpha k i w j' := fun i j' w => R_spec k i j' w
+    rw [R_succ]
+    constructor
+    · intro h
+      cases m_alt h with
+      | inl l => exact Ok_mono step alpha k (k + 1) (by omega) w i j ((ih i j w).mp l)
+      | inr r =>
+        obtain ⟨u, v, ew, hu, hv⟩ := m_seq r
+        obtain ⟨x, y, ev, hx, hy⟩ := m_seq hv
+        have pu := Ok_mono step alpha k (k + 1) (by omega) u i k ((ih i k u).mp hu)
+        have py := Ok_mono step alpha k (k + 1) (by omega) y k j ((ih k j y).mp hy)
+        have px : Ok step alpha (k + 1) k x k :=
+          star_ok (fun x => Ok step alpha (k + 1) k x k) ((Ok_nil step alpha (k + 1) k k).mpr rfl)
+            (fun a b ha hb => ok_append step alpha (k + 1) k k k (by omega) a b ha hb) (R step alpha k k k)
+            (fun x hx => Ok_mono step alpha k (k + 1) (by omega) x k k ((ih k k x).mp hx)) hx rfl
+        rw [ew, ev]
+        exact ok_append step alpha (k + 1) i k j (by omega) u _ pu (ok_append step alpha (k + 1) k k j (by omega) x y px py)
+    · intro h
+      cases split step alpha k i j w h with
+      | inl l => exact Matches.altL ((ih i j w).mpr l)
+      | inr r =>
+        obtain ⟨a, u, v, ew, hu, hv⟩ := r
+        rw [ew]
+        exact Matches.altR (Matches.seq ((ih i k _).mpr hu) (loops step alpha k j ih v.length v (Nat.le_refl _) hv))
+
+/-! ## The whole automaton -/
+
+/-- All letters in the alphabet. -/
+def AllIn : List σ → Prop
+  | [] => True
+  | a :: w => a ∈ alpha ∧ AllIn w
+
+def run : Nat → List σ → Nat
+  | q, [] => q
+  | q, a :: w => run (step q a) w
+
+theorem run_nil (q : Nat) : run step q [] = q := by rw [run]
+theorem run_cons (q : Nat) (a : σ) (w : List σ) : run step q (a :: w) = run step (step q a) w := by rw [run]
+theorem allIn_nil : AllIn alpha ([] : List σ) unfolding AllIn := trivial
+theorem allIn_cons (a : σ) (w : List σ) : AllIn alpha (a :: w) ↔ a ∈ alpha ∧ AllIn alpha w unfolding AllIn := Iff.rfl
+
+theorem T_full (n : Nat) (hc : ∀ q a, q < n → step q a < n) : (w : List σ) → (q j : Nat) → q < n →
+    (T step alpha n q w j ↔ AllIn alpha w ∧ run step q w = j)
+  | [], q, j, _ => by
+    rw [run_nil]
+    exact ⟨fun h => ⟨allIn_nil alpha, (T_nil step alpha n q j).mp h⟩, fun h => (T_nil step alpha n q j).mpr h.2⟩
+  | b :: w, q, j, hq => by
+    rw [run_cons]
+    have ih := T_full n hc w (step q b) j (hc q b hq)
+    constructor
+    · intro h
+      obtain ⟨_, h2, h3⟩ := (T_cons step alpha n q j b w).mp h
+      obtain ⟨a1, a2⟩ := ih.mp h3
+      exact ⟨(allIn_cons alpha b w).mpr ⟨h2, a1⟩, a2⟩
+    · intro ⟨a1, a2⟩
+      obtain ⟨b1, b2⟩ := (allIn_cons alpha b w).mp a1
+      exact (T_cons step alpha n q j b w).mpr ⟨hq, b1, ih.mpr ⟨b2, a2⟩⟩
+
+theorem ok_full (n : Nat) (hc : ∀ q a, q < n → step q a < n) (i j : Nat) (hi : i < n) (w : List σ) :
+    Ok step alpha n i w j ↔ AllIn alpha w ∧ run step i w = j := by
+  cases w with
+  | nil =>
+    rw [run_nil]
+    exact ⟨fun h => ⟨allIn_nil alpha, (Ok_nil step alpha n i j).mp h⟩, fun h => (Ok_nil step alpha n i j).mpr h.2⟩
+  | cons a w =>
+    rw [run_cons]
+    have t := T_full step alpha n hc w (step i a) j (hc i a hi)
+    constructor
+    · intro h
+      obtain ⟨h1, h2⟩ := (Ok_cons step alpha n i j a w).mp h
+      obtain ⟨a1, a2⟩ := t.mp h2
+      exact ⟨(allIn_cons alpha a w).mpr ⟨h1, a1⟩, a2⟩
+    · intro ⟨a1, a2⟩
+      obtain ⟨b1, b2⟩ := (allIn_cons alpha a w).mp a1
+      exact (Ok_cons step alpha n i j a w).mpr ⟨b1, t.mpr ⟨b2, a2⟩⟩
+
+/-- Union over the accepting states `j < m`. -/
+def accR (n s : Nat) (acc : Nat → Bool) : Nat → Regex σ
+  | 0 => Regex.empty
+  | m + 1 => if acc m = true then Regex.alt (R step alpha n s m) (accR n s acc m) else accR n s acc m
+
+theorem accR_spec (n s : Nat) (acc : Nat → Bool) (w : List σ) : (m : Nat) →
+    (Matches (accR step alpha n s acc m) w ↔ ∃ j, j < m ∧ acc j = true ∧ Matches (R step alpha n s j) w)
+  | 0 => by
+    rw [accR]
+    exact ⟨fun h => (m_empty h).elim, fun ⟨j, hj, _⟩ => by omega⟩
+  | m + 1 => by
+    have ih := accR_spec n s acc w m
+    rw [accR]
+    by_cases c : acc m = true
+    · rw [if_pos c]
+      constructor
+      · intro h
+        cases m_alt h with
+        | inl k => exact ⟨m, by omega, c, k⟩
+        | inr k => obtain ⟨j, hj, a, mj⟩ := ih.mp k; exact ⟨j, by omega, a, mj⟩
+      · intro ⟨j, hj, a, mj⟩
+        by_cases e : j = m
+        · rw [e] at mj; exact Matches.altL mj
+        · exact Matches.altR (ih.mpr ⟨j, by omega, a, mj⟩)
+    · rw [if_neg c]
+      refine ih.trans ⟨fun ⟨j, hj, a, mj⟩ => ⟨j, by omega, a, mj⟩, fun ⟨j, hj, a, mj⟩ => ⟨j, ?_, a, mj⟩⟩
+      by_cases e : j = m
+      · rw [e] at a; exact (c a).elim
+      · omega
+
+/-- The regular expression of the automaton `(n, step, s, acc)` over `alpha`. -/
+def toRegex (n s : Nat) (acc : Nat → Bool) : Regex σ := accR step alpha n s acc n
+
+/-- **Kleene**: the regular expression matches exactly the accepted words over the alphabet. -/
+theorem toRegex_spec (n s : Nat) (acc : Nat → Bool) (hc : ∀ q a, q < n → step q a < n) (hs : s < n) (w : List σ) :
+    Matches (toRegex step alpha n s acc) w ↔ AllIn alpha w ∧ acc (run step s w) = true unfolding toRegex := by
+  refine (accR_spec step alpha n s acc w n).trans ⟨fun ⟨j, hj, a, mj⟩ => ?_, fun ⟨a1, a2⟩ => ?_⟩
+  · obtain ⟨b1, b2⟩ := (ok_full step alpha n hc s j hs w).mp ((R_spec step alpha n s j w).mp mj)
+    rw [b2]; exact ⟨b1, a⟩
+  · have lt : run step s w < n := by
+      have gen : ∀ (w : List σ) q, q < n → run step q w < n := fun w => by
+        induction w with
+        | nil => intro q hq; rw [run_nil]; exact hq
+        | cons a w ih => intro q hq; rw [run_cons]; exact ih _ (hc q a hq)
+      exact gen w s hs
+    exact ⟨run step s w, lt, a2, (R_spec step alpha n s _ w).mpr ((ok_full step alpha n hc s _ hs w).mpr ⟨a1, rfl⟩)⟩
+
+end Kleene
+end Leecs

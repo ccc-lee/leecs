@@ -90,6 +90,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.57 | Dijkstra 的認證最優性：一次掃描檢查可行位勢，通過即保證每個距離最短 | ✅ |
 | v0.58 | 自動機：判定 DFA 等價，封閉集合證書或區分字串 | ✅ |
 | v0.59 | 密碼學：Diffie–Hellman 金鑰一致、ElGamal 解密正確 | ✅ |
+| v0.60 | 資料庫：函數相依的屬性閉包判定蘊含（Armstrong 關係） | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -592,6 +593,11 @@ Hamming(7,4)：**`hamming_corrects`**（任一單一位元翻轉或無錯，症�
 
 `Crypto.PublicKey`：模質數 p、底數 g 不被 p 整除。**`dh_agree`**（雙方算出同一把金鑰）、`pow_ne_zero_mod`（Euclid 引理）、`cancel` 與 `fermat_one`（`A^(p-1) ≡ 1`）、
 **`elgamal_correct`**（公鑰 `h = g^x`，密文 `(g^k, m·h^k)` 以 `c₂·(c₁^x)^(p-2)` 解回 m，對所有 `m < p`）。
+
+## 函數相依與屬性閉包（v0.60 已完成）
+
+`Database.FD`：值組是 `Nat → Nat`，關係是值組串列；`F` 蘊含 `X → a` 指每個滿足 `F` 的關係都滿足 `X → a`。`step_sound`（閉包演算法只加入被蘊含的屬性）、
+`not_implied`（恰在封閉集合 C 上一致的兩值組關係滿足 F 卻不滿足 `X → a`）、`closure_closed`（`|F|+1` 輪必達封閉）、**`implied_iff`**（`a ∈ closure F X ⟺ F ⊨ X → a`）。測試算候選鍵與 BCNF 違規。
 
 ## 尚未做的主題（截至 v0.30）
 

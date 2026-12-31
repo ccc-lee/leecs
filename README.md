@@ -79,6 +79,7 @@ lee test         # run tests/
 | `Leecs.Network.ABP` | alternating bit protocol | in-order delivery without loss or duplication over lossy, duplicating channels |
 | `Leecs.Automata.Equiv` | DFA equivalence | product exploration gives a closed-set certificate or a distinguishing word |
 | `Leecs.Crypto.PublicKey` | Diffie–Hellman and ElGamal | key agreement and decryption correctness modulo a prime |
+| `Leecs.Database.FD` | functional dependencies | attribute closure decides implication (Armstrong relation); keys and BCNF |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

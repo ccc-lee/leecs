@@ -1,0 +1,261 @@
+/-! # Functional dependencies and attribute closure
+
+Attributes are `Nat`, a tuple is a function `Nat → Nat`, a relation a list of
+tuples. A functional dependency `X → Y` holds in `r` when tuples agreeing on
+`X` agree on `Y`. `F` implies `X → a` when every relation satisfying `F`
+satisfies `X → a`.
+- `step_sound`: the closure algorithm only adds implied attributes;
+- `not_implied`: for a closed set `C ⊇ X` and `a ∉ C`, the two-tuple relation
+  that agrees exactly on `C` satisfies `F` but not `X → a` (Armstrong);
+- `closure_closed`: `|F| + 1` rounds reach a closed set (each productive round
+  fires a new dependency);
+- **`implied_iff`**: `a ∈ closure F X` exactly when `F` implies `X → a`. So
+  implication, keys and normal-form tests are decidable. -/
+import Std.Arith
+import Std.List
+import Std.ListLemmas
+import Leecs.Prelude
+
+namespace Leecs
+namespace FD
+
+abbrev Tuple := Nat → Nat
+abbrev Dep := List Nat × List Nat
+
+abbrev Agree (t u : Tuple) (X : List Nat) : Prop := ∀ a, a ∈ X → t a = u a
+abbrev Sat (r : List Tuple) (f : Dep) : Prop := ∀ t u, t ∈ r → u ∈ r → Agree t u f.1 → Agree t u f.2
+abbrev SatAll (r : List Tuple) (F : List Dep) : Prop := ∀ f, f ∈ F → Sat r f
+abbrev Implies (F : List Dep) (X : List Nat) (a : Nat) : Prop :=
+  ∀ r, SatAll r F → ∀ t u, t ∈ r → u ∈ r → Agree t u X → t a = u a
+
+/-! ## The algorithm -/
+
+theorem dec_true {p : Prop} [d : Decidable p] (h : p) : decide p = true := by
+  cases d with
+  | isTrue _ => rfl
+  | isFalse n => exact (n h).elim
+
+def subB (X C : List Nat) : Bool := X.all (fun a => decide (a ∈ C))
+
+theorem subB_iff (X C : List Nat) : subB X C = true ↔ ∀ a, a ∈ X → a ∈ C unfolding subB :=
+  ⟨fun h a m => of_decide_eq_true ((all_iff X).mp h a m), fun h => (all_iff X).mpr (fun a m => dec_true (h a m))⟩
+
+abbrev fires (C : List Nat) (f : Dep) : Bool := subB f.1 C
+
+def step (F : List Dep) (C : List Nat) : List Nat := C ++ (F.filter (fires C)).flatMap Prod.snd
+
+def clo (F : List Dep) : Nat → List Nat → List Nat
+  | 0, C => C
+  | n + 1, C => clo F n (step F C)
+
+def closure (F : List Dep) (X : List Nat) : List Nat := clo F (F.length + 1) X
+
+theorem clo_zero (F : List Dep) (C : List Nat) : clo F 0 C = C := by rw [clo]
+theorem clo_succ (F : List Dep) (n : Nat) (C : List Nat) : clo F (n + 1) C = clo F n (step F C) := by rw [clo]
+
+theorem mem_step (F : List Dep) (C : List Nat) (a : Nat) :
+    a ∈ step F C ↔ a ∈ C ∨ ∃ f, f ∈ F ∧ fires C f = true ∧ a ∈ f.2 unfolding step := by
+  constructor
+  · intro m
+    cases List.mem_append.mp m with
+    | inl k => exact Or.inl k
+    | inr k =>
+      obtain ⟨f, mf, af⟩ := List.mem_flatMap.mp k
+      have k2 := List.mem_filter.mp mf
+      exact Or.inr ⟨f, k2.1, k2.2, af⟩
+  · intro h
+    cases h with
+    | inl k => exact List.mem_append_left _ k
+    | inr k =>
+      obtain ⟨f, mf, hf, af⟩ := k
+      exact List.mem_append_right _ (List.mem_flatMap.mpr ⟨f, List.mem_filter.mpr ⟨mf, hf⟩, af⟩)
+
+/-! ## Soundness -/
+
+theorem step_sound (F : List Dep) (X C : List Nat) (h : ∀ a, a ∈ C → Implies F X a) :
+    ∀ a, a ∈ step F C → Implies F X a := by
+  intro a m
+  cases (mem_step F C a).mp m with
+  | inl k => exact h a k
+  | inr k =>
+    obtain ⟨f, mf, hf, af⟩ := k
+    intro r hr t u mt mu ag
+    have lhs : Agree t u f.1 := fun b mb => h b ((subB_iff f.1 C).mp hf b mb) r hr t u mt mu ag
+    exact hr f mf t u mt mu lhs a af
+
+theorem clo_sound (F : List Dep) (X : List Nat) : (n : Nat) → (C : List Nat) → (∀ a, a ∈ C → Implies F X a) →
+    ∀ a, a ∈ clo F n C → Implies F X a
+  | 0, C, h => by rw [clo_zero]; exact h
+  | n + 1, C, h => by rw [clo_succ]; exact clo_sound F X n _ (step_sound F X C h)
+
+/-! ## Completeness: the Armstrong relation -/
+
+abbrev Closed (F : List Dep) (C : List Nat) : Prop := ∀ f, f ∈ F → fires C f = true → ∀ a, a ∈ f.2 → a ∈ C
+
+def zero : Tuple := fun _ => 0
+def mark (C : List Nat) : Tuple := fun b => if b ∈ C then 0 else 1
+
+theorem mark_zero (C : List Nat) (b : Nat) : mark C b = 0 ↔ b ∈ C unfolding mark := by
+  by_cases h : b ∈ C
+  · show (if b ∈ C then 0 else 1) = 0 ↔ b ∈ C
+    rw [if_pos h]; exact ⟨fun _ => h, fun _ => rfl⟩
+  · show (if b ∈ C then 0 else 1) = 0 ↔ b ∈ C
+    rw [if_neg h]; exact ⟨fun e => by cases e, fun k => (h k).elim⟩
+
+theorem agree_mark (C X : List Nat) : Agree zero (mark C) X ↔ ∀ a, a ∈ X → a ∈ C unfolding zero := by
+  constructor
+  · intro h a m
+    exact (mark_zero C a).mp (h a m).symm
+  · intro h a m
+    show 0 = mark C a
+    exact ((mark_zero C a).mpr (h a m)).symm
+
+theorem agree_symm {t u : Tuple} {X : List Nat} (h : Agree t u X) : Agree u t X := fun a m => (h a m).symm
+
+theorem armstrong_sat (F : List Dep) (C : List Nat) (hc : Closed F C) : SatAll [zero, mark C] F := by
+  intro f mf t u mt mu ag
+  -- the two tuples are equal, or they are `zero` and `mark C`
+  have key : Agree zero (mark C) f.1 → Agree zero (mark C) f.2 := by
+    intro k
+    have sub := (agree_mark C f.1).mp k
+    exact (agree_mark C f.2).mpr (hc f mf ((subB_iff f.1 C).mpr sub))
+  cases List.mem_cons.mp mt with
+  | inl et =>
+    cases List.mem_cons.mp mu with
+    | inl eu => rw [et, eu]; exact fun _ _ => rfl
+    | inr ku =>
+      cases List.mem_cons.mp ku with
+      | inl eu => rw [et, eu] at *; exact key ag
+      | inr k => cases k
+  | inr kt =>
+    cases List.mem_cons.mp kt with
+    | inl et =>
+      cases List.mem_cons.mp mu with
+      | inl eu => rw [et, eu] at *; exact agree_symm (key (agree_symm ag))
+      | inr ku =>
+        cases List.mem_cons.mp ku with
+        | inl eu => rw [et, eu]; exact fun _ _ => rfl
+        | inr k => cases k
+    | inr k => cases k
+
+theorem not_implied (F : List Dep) (X C : List Nat) (a : Nat) (hc : Closed F C) (hx : ∀ b, b ∈ X → b ∈ C)
+    (ha : ¬ a ∈ C) : ¬ Implies F X a unfolding zero := by
+  intro h
+  have e := h [zero, mark C] (armstrong_sat F C hc) zero (mark C) (List.mem_cons_self _ _)
+    (List.mem_cons_of_mem _ (List.mem_cons_self _ _)) ((agree_mark C X).mpr hx)
+  exact ha ((mark_zero C a).mp e.symm)
+
+/-! ## Termination -/
+
+theorem nt {b : Bool} (h : b = false) : ¬ b = true := by rw [h]; exact Bool.false_ne_true
+
+theorem filter_len_le {α : Type} (p q : α → Bool) (h : ∀ x, p x = true → q x = true) :
+    (l : List α) → (l.filter p).length ≤ (l.filter q).length
+  | [] => by rw [List.filter_nil, List.filter_nil]; exact Nat.le_refl _
+  | x :: l => by
+    have ih := filter_len_le p q h l
+    cases hp : p x with
+    | true =>
+      rw [List.filter_cons_of_pos l hp, List.filter_cons_of_pos l (h x hp), List.length_cons, List.length_cons]
+      omega
+    | false =>
+      rw [List.filter_cons_of_neg l (nt hp)]
+      cases hq : q x with
+      | true => rw [List.filter_cons_of_pos l hq, List.length_cons]; omega
+      | false => rw [List.filter_cons_of_neg l (nt hq)]; exact ih
+
+theorem filter_len_eq {α : Type} (p q : α → Bool) (h : ∀ x, p x = true → q x = true) :
+    (l : List α) → (l.filter p).length = (l.filter q).length → ∀ x, x ∈ l → q x = true → p x = true
+  | [], _, x, m => by cases m
+  | y :: l, e, x, m => by
+    have le := filter_len_le p q h l
+    cases hp : p y with
+    | true =>
+      rw [List.filter_cons_of_pos l hp, List.filter_cons_of_pos l (h y hp), List.length_cons, List.length_cons] at e
+      have e' : (l.filter p).length = (l.filter q).length := by omega
+      intro hq
+      cases List.mem_cons.mp m with
+      | inl k => rw [k]; exact hp
+      | inr k => exact filter_len_eq p q h l e' x k hq
+    | false =>
+      rw [List.filter_cons_of_neg l (nt hp)] at e
+      cases hq : q y with
+      | true =>
+        rw [List.filter_cons_of_pos l hq, List.length_cons] at e
+        omega
+      | false =>
+        rw [List.filter_cons_of_neg l (nt hq)] at e
+        intro hqx
+        cases List.mem_cons.mp m with
+        | inl k => rw [k, hq] at hqx; cases hqx
+        | inr k => exact filter_len_eq p q h l e x k hqx
+
+theorem filter_len_bound {α : Type} (p : α → Bool) : (l : List α) → (l.filter p).length ≤ l.length
+  | [] => by rw [List.filter_nil]; exact Nat.le_refl _
+  | x :: l => by
+    have ih := filter_len_bound p l
+    rw [List.length_cons]
+    cases hp : p x with
+    | true => rw [List.filter_cons_of_pos l hp, List.length_cons]; omega
+    | false => rw [List.filter_cons_of_neg l (nt hp)]; omega
+
+theorem fires_mono (C D : List Nat) (h : ∀ a, a ∈ C → a ∈ D) (f : Dep) (k : fires C f = true) : fires D f = true :=
+  (subB_iff f.1 D).mpr (fun a m => h a ((subB_iff f.1 C).mp k a m))
+
+theorem sub_step (F : List Dep) (C : List Nat) : ∀ a, a ∈ C → a ∈ step F C :=
+  fun a m => (mem_step F C a).mpr (Or.inl m)
+
+abbrev cnt (F : List Dep) (C : List Nat) : Nat := (F.filter (fires C)).length
+
+theorem closed_of_stable (F : List Dep) (C : List Nat) (e : cnt F C = cnt F (step F C)) : Closed F (step F C) := by
+  intro f mf hf a af
+  have old := filter_len_eq (fires C) (fires (step F C)) (fires_mono C _ (sub_step F C)) F e f mf hf
+  exact (mem_step F C a).mpr (Or.inr ⟨f, mf, old, af⟩)
+
+theorem step_closed (F : List Dep) (C : List Nat) (hc : Closed F C) : Closed F (step F C) := by
+  have back : ∀ a, a ∈ step F C → a ∈ C := fun a m => by
+    cases (mem_step F C a).mp m with
+    | inl k => exact k
+    | inr k =>
+      obtain ⟨f, mf, hf, af⟩ := k
+      exact hc f mf hf a af
+  intro f mf hf a af
+  exact sub_step F C a (hc f mf (fires_mono _ C back f hf) a af)
+
+theorem clo_closed_of (F : List Dep) : (n : Nat) → (C : List Nat) → Closed F C → Closed F (clo F n C)
+  | 0, C, h => by rw [clo_zero]; exact h
+  | n + 1, C, h => by rw [clo_succ]; exact clo_closed_of F n _ (step_closed F C h)
+
+theorem clo_closed (F : List Dep) : (n : Nat) → (C : List Nat) → F.length + 1 ≤ n + cnt F C → Closed F (clo F n C)
+  | 0, C, h => by
+    have hb : cnt F C ≤ F.length := filter_len_bound _ F
+    omega
+  | n + 1, C, h => by
+    rw [clo_succ]
+    have le : cnt F C ≤ cnt F (step F C) := filter_len_le (fires C) (fires (step F C)) (fires_mono C _ (sub_step F C)) F
+    by_cases e : cnt F C = cnt F (step F C)
+    · exact clo_closed_of F n _ (closed_of_stable F C e)
+    · exact clo_closed F n _ (by omega)
+
+theorem closure_closed (F : List Dep) (X : List Nat) : Closed F (closure F X) unfolding closure :=
+  clo_closed F _ X (by omega)
+
+theorem clo_super (F : List Dep) : (n : Nat) → (C : List Nat) → ∀ a, a ∈ C → a ∈ clo F n C
+  | 0, C, a, m => by rw [clo_zero]; exact m
+  | n + 1, C, a, m => by rw [clo_succ]; exact clo_super F n _ a (sub_step F C a m)
+
+/-- **The closure decides implication.** -/
+theorem implied_iff (F : List Dep) (X : List Nat) (a : Nat) : a ∈ closure F X ↔ Implies F X a unfolding closure := by
+  constructor
+  · intro m
+    have base : ∀ b, b ∈ X → Implies F X b := fun b mb r _ t u _ _ ag => ag b mb
+    exact clo_sound F X _ X base a m
+  · intro h
+    by_cases m : a ∈ closure F X
+    · exact m
+    · exact (not_implied F X _ a (closure_closed F X) (fun b mb => by
+        show b ∈ clo F (F.length + 1) X
+        exact clo_super F _ X b mb) m h).elim
+
+end FD
+end Leecs

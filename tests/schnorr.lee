@@ -1,0 +1,46 @@
+-- Schnorr identification with p = 467, q = 233, g = 4 (order 233).
+import Leecs.Crypto.Schnorr
+import Leecs.Algo.CRT
+
+open Leecs Leecs.Schnorr
+
+def p : Nat := 467
+def q : Nat := 233
+def g : Nat := 4
+
+def pw (a e : Nat) : Nat := NumTheory.powMod a e p
+
+def accepts (y t c s : Nat) : Bool := pw g s == t * pw y c % p
+
+def lcg (s : Nat) : Nat := (s * 1103515245 + 12345) % 2147483648
+
+def key (tr : Nat × Nat × Nat) : Nat := tr.1 * 1000000 + tr.2.1 * 1000 + tr.2.2
+
+def insK (k : Nat) : List Nat → List Nat
+  | [] => [k]
+  | m :: l => if k ≤ m then k :: m :: l else m :: insK k l
+
+def sortK (l : List Nat) : List Nat := l.foldr insK []
+
+def realL (x c : Nat) : List Nat := (List.range q).map (fun r => key ((pw g r), c, (r + c * x) % q))
+def simL (y c : Nat) : List Nat := (List.range q).map (fun s => key ((NumTheory.powMod (pw g s * pw y (q - c)) 1 p), c, s))
+
+def lines : List String :=
+  let x := 101
+  let y := pw g x
+  [s!"setup: g^q mod p = {pw g q}, g mod p = {g % p}; secret x = {x}, public y = {y}",
+   s!"completeness on 50 random (r, c): {(List.range 50).all (fun i => let r := lcg (i + 1) % q; let c := lcg (i + 77) % q; accepts y (pw g r) c (r + c * x))}",
+   s!"extracted from (c, s) = (5, r+5x), (17, r+17x) with r = 42: {extract q 5 17 (42 + 5 * x) (42 + 17 * x) % q}",
+   s!"extraction from 30 random transcript pairs gives x: {(List.range 30).all (fun i => let r := lcg (i + 5) % q; let c := lcg (i + 9) % q; let c' := (c + 1 + lcg (i + 13) % (q - 1)) % q; extract q c c' (r + c * x) (r + c' * x) % q == x)}",
+   s!"simulated transcripts accept: {(List.range 40).all (fun s => let c := s % q; accepts y (pw g s * pw y (q - c) % p) c s)}",
+   s!"real and simulated transcripts are the same multiset for c = 0, 1, 7, 232: {[0, 1, 7, 232].all (fun c => sortK (realL x c) == sortK (simL y c))}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: setup: g^q mod p = 1, g mod p = 4; secret x = 101, public y = 449
+-- expect: completeness on 50 random (r, c): true
+-- expect: extracted from (c, s) = (5, r+5x), (17, r+17x) with r = 42: 101
+-- expect: extraction from 30 random transcript pairs gives x: true
+-- expect: simulated transcripts accept: true
+-- expect: real and simulated transcripts are the same multiset for c = 0, 1, 7, 232: true

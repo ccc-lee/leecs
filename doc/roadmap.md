@@ -163,6 +163,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.130 | 演算法：Huffman 編碼的最佳性 | ✅ |
 | v0.131 | 驗證：分離邏輯與框架規則 | ✅ |
 | v0.132 | 密碼學：Shamir 秘密分享與 Lagrange 插值 | ✅ |
+| v0.133 | 密碼學：Schnorr 識別協定（零知識證明） | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -981,6 +982,10 @@ Bloom 過濾器（m 個位元，每個雜湊函數設一位）：**`bloom_no_fal
 ## Shamir 秘密分享與 Lagrange 插值（v0.132 已完成）
 
 `Crypto.Shamir`：多項式是整數係數串列（低次在前），在質數 q 下讀取。`prime_mul`（整數上的歐幾里得引理）；`inv_spec`（不被 q 整除的數有模 q 反元素，由擴展歐幾里得算法求得）；`quot_spec`（綜合除法 p(x) = (x − r)·s(x) + p(r)）；**`roots`**（至多 k 個係數、在 k 個模 q 相異的點為零的多項式處處模 q 為零）；`interp`（Lagrange 插值：通過各點 `interp_at`，至多 k 個係數）；**`interp_agree`**（通過這些點的多項式處處與它模 q 相同）；Shamir（1979）：秘密 s 藏在 f(0)，第 i 份是 (xᵢ, f(xᵢ))。**`shamir_reconstruct`**（任 k 份可還原 s）；**`shamir_secrecy`**（k − 1 份與每個候選秘密都相容，且各由唯一的模 q 多項式對應）。測試：模 257，5 份中任 3 份都還原出 123；2 份與全部 257 個候選秘密相容。
+
+## Schnorr 識別協定（v0.133 已完成）
+
+`Crypto.Schnorr`：質數 p、質數 q、模 p 下階為 q 的 g。證明者知道 x，公鑰 y = g^x mod p；先承諾 t = g^r，驗證者送挑戰 c < q，證明者回 s = r + c·x，驗證者檢查 g^s ≡ t·y^c (mod p)（Schnorr 1989）。`pow_red`、`order`、`pow_inj`（g 的指數在模 q 下運算）；**`completeness`**（誠實證明者必被接受）；**`special_soundness`**（同一承諾對兩個不同挑戰的兩個接受回應可取回 x，`extract`）；**`hvzk`**（誠實驗證者零知識：模擬器先選 s 再令 t = g^s·y^(q−c)，不需知道 x 就產生被接受的紀錄 `sim_accepts`；對每個挑戰，所有 r < q 的真實紀錄是所有 s < q 模擬紀錄的排列，兩個分布相同）。測試：p = 467、q = 233、g = 4，完整性、萃取、模擬紀錄與真實紀錄多重集相同。
 
 ## 尚未做的主題（截至 v0.30）
 

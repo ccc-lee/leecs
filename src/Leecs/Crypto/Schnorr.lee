@@ -1,0 +1,282 @@
+/-! # Schnorr identification: a zero-knowledge proof of a discrete logarithm
+
+A prime `p`, a prime `q`, and `g` of order `q` modulo `p` (`g^q ≡ 1`, `g ≢ 1`).
+The prover knows `x` with public key `y = g^x mod p`. It commits to `t = g^r`,
+the verifier sends a challenge `c < q`, the prover answers `s = r + c·x`, and
+the verifier accepts when `g^s ≡ t·y^c (mod p)` (Schnorr 1989).
+- `pow_red`, `order`, `pow_inj`: exponents of `g` live modulo `q`;
+- **`completeness`**: the honest prover is always accepted;
+- **`special_soundness`**: two accepting answers to different challenges for
+  the same commitment give `x` back (`extract`), so a prover who can answer two
+  challenges knows the secret;
+- **`hvzk`** (honest-verifier zero knowledge): the simulator, which picks `s`
+  first and sets `t = g^s·y^(q-c)` without knowing `x`, produces accepting
+  transcripts (`sim_accepts`), and for each challenge the real transcripts over
+  all `r < q` are a permutation of the simulated ones over all `s < q`: the two
+  distributions are the same. -/
+import Std.Arith
+import Std.Nat
+import Std.Gcd
+import Std.Perm
+import Leecs.Algo.NumTheory
+import Leecs.Algo.Fermat
+import Leecs.Algo.Euler
+import Leecs.Algo.CRT
+import Leecs.Crypto.PublicKey
+import Leecs.Crypto.Shamir
+
+namespace Leecs
+namespace Schnorr
+
+open Leecs.NumTheory (mul_mod pow_mod mod_mod mul_mod_right)
+open Leecs.Fermat (Prime coprime_lt)
+open List (Perm)
+
+abbrev Setup (p q g : Nat) : Prop := Prime p ∧ Prime q ∧ g ^ q % p = 1 ∧ g % p ≠ 1
+
+theorem mod_zero_of_dvd (p c : Nat) (hp : 1 ≤ p) (h : Nat.dvd p c) : c % p = 0 unfolding Nat.dvd := by
+  obtain ⟨k, e⟩ := h
+  rw [e, show p * k = p * k + 0 by omega, Nat.mod_add_mul_left _ _ _ hp]
+  exact Nat.mod_eq_of_lt 0 p (by omega)
+
+theorem eq_mod_of_sub (q x y : Nat) (hq : 1 ≤ q) (hxy : y ≤ x) (h : (x - y) % q = 0) : x % q = y % q := by
+  have d := Nat.div_add_mod (x - y) q
+  rw [h, Nat.add_zero] at d
+  rw [show x = q * ((x - y) / q) + y by omega, Nat.mod_add_mul_left _ _ _ hq]
+
+theorem add_cancel_mod (q A B s : Nat) (hq : 1 ≤ q) (h : (A + s) % q = (B + s) % q) : A % q = B % q := by
+  have dA := Nat.div_add_mod (A + s) q
+  have dB := Nat.div_add_mod (B + s) q
+  by_cases c : B ≤ A
+  · apply eq_mod_of_sub q A B hq c
+    have e : A - B = q * ((A + s) / q - (B + s) / q) := by rw [Nat.mul_sub]; omega
+    rw [e, show q * ((A + s) / q - (B + s) / q) = q * ((A + s) / q - (B + s) / q) + 0 by omega,
+      Nat.mod_add_mul_left _ _ _ hq]
+    exact Nat.mod_eq_of_lt 0 q (by omega)
+  · apply Eq.symm
+    apply eq_mod_of_sub q B A hq (by omega)
+    have e : B - A = q * ((B + s) / q - (A + s) / q) := by rw [Nat.mul_sub]; omega
+    rw [e, show q * ((B + s) / q - (A + s) / q) = q * ((B + s) / q - (A + s) / q) + 0 by omega,
+      Nat.mod_add_mul_left _ _ _ hq]
+    exact Nat.mod_eq_of_lt 0 q (by omega)
+
+theorem ferm (q A : Nat) (hq : Prime q) (hA : A % q ≠ 0) : A ^ (q - 1) % q = 1 % q := by
+  obtain ⟨Q, hQ⟩ : ∃ Q, q = Q + 2 := ⟨q - 2, by have := hq.1; omega⟩
+  rw [hQ] at hq hA ⊢
+  rw [show Q + 2 - 1 = Q + 1 by omega]
+  exact Leecs.PublicKey.fermat_one Q A hq hA
+
+/-- Cancel a factor not divisible by the prime `p`. -/
+theorem cancel_p (p c X Y : Nat) (hp : Prime p) (hc : c % p ≠ 0) (h : c * X % p = c * Y % p) : X % p = Y % p := by
+  have hp1 : 1 ≤ p := by have := hp.1; omega
+  have cop : Nat.gcd c p = 1 := Leecs.Shamir.coprime_of p c hp (fun d => hc (mod_zero_of_dvd p c hp1 d))
+  exact Leecs.Euler.cancel c p X Y hp1 cop h
+
+/-! ## Exponents modulo `q` -/
+
+section
+variable {p q g : Nat}
+
+theorem g_nz (H : Setup p q g) : g % p ≠ 0 := by
+  obtain ⟨hp, hq, hg, _⟩ := H
+  intro z
+  have hp1 : 1 ≤ p := by have := hp.1; omega
+  have := pow_mod g p hp1 q
+  rw [z, Nat.zero_pow (by have := hq.1; omega), Nat.mod_eq_of_lt 0 p (by omega), hg] at this
+  omega
+
+theorem pow_red (H : Setup p q g) (e : Nat) : g ^ e % p = g ^ (e % q) % p := by
+  obtain ⟨hp, hq, hg, _⟩ := H
+  have hp1 : 1 ≤ p := by have := hp.1; omega
+  have d := Nat.div_add_mod e q
+  conv => lhs; rw [← d]
+  rw [Nat.pow_add, Nat.pow_mul, mul_mod _ _ _ hp1, ← pow_mod (g ^ q) p hp1, hg, Nat.one_pow,
+    Nat.mod_eq_of_lt 1 p (by have := hp.1; omega), Nat.one_mul, mod_mod _ _ hp1]
+
+theorem order (H : Setup p q g) (e : Nat) (h : g ^ e % p = 1) : e % q = 0 := by
+  have H' := H
+  obtain ⟨hp, hq, hg, hg1⟩ := H'
+  have hp1 : 1 ≤ p := by have := hp.1; omega
+  have hq2 := hq.1
+  have hb : g ^ (e % q) % p = 1 := by rw [← pow_red H e]; exact h
+  by_cases z : e % q = 0
+  · exact z
+  · exfalso
+    have bl := Nat.mod_lt e q (by omega)
+    have f := ferm q (e % q) hq (by rw [Nat.mod_eq_of_lt _ _ bl]; exact z)
+    rw [Nat.mod_eq_of_lt 1 q (by omega)] at f
+    have pw : (e % q) ^ (q - 1) = (e % q) * (e % q) ^ (q - 2) := by
+      rw [show q - 1 = (q - 2) + 1 by omega, Nat.pow_succ_eq, Nat.mul_comm]
+    have k1 : g ^ ((e % q) * (e % q) ^ (q - 2)) % p = 1 := by
+      rw [Nat.pow_mul, ← pow_mod _ p hp1, hb, Nat.one_pow, Nat.mod_eq_of_lt 1 p (by have := hp.1; omega)]
+    rw [pow_red H, ← pw, f, Nat.pow_one] at k1
+    exact hg1 k1
+
+theorem pow_inj_le (H : Setup p q g) (a b : Nat) (hab : b ≤ a) (h : g ^ a % p = g ^ b % p) : a % q = b % q := by
+  have H' := H
+  obtain ⟨hp, hq, _, _⟩ := H'
+  have hp1 : 1 ≤ p := by have := hp.1; omega
+  have e : g ^ a = g ^ b * g ^ (a - b) := by rw [← Nat.pow_add, show b + (a - b) = a by omega]
+  rw [e, show g ^ b % p = g ^ b * 1 % p by rw [Nat.mul_one]] at h
+  have c := cancel_p p (g ^ b) _ _ hp (Leecs.PublicKey.pow_ne_zero_mod p g hp (g_nz H) b) h
+  rw [Nat.mod_eq_of_lt 1 p (by have := hp.1; omega)] at c
+  exact eq_mod_of_sub q a b (by have := hq.1; omega) hab (order H _ c)
+
+theorem pow_inj (H : Setup p q g) (a b : Nat) (h : g ^ a % p = g ^ b % p) : a % q = b % q := by
+  by_cases c : b ≤ a
+  · exact pow_inj_le H a b c h
+  · exact (pow_inj_le H b a (by omega) h.symm).symm
+
+/-! ## The protocol -/
+
+/-- **Completeness.** -/
+theorem completeness (H : Setup p q g) (x r c : Nat) :
+    g ^ (r + c * x) % p = (g ^ r % p) * (g ^ x % p) ^ c % p := by
+  obtain ⟨hp, _, _, _⟩ := H
+  have hp1 : 1 ≤ p := by have := hp.1; omega
+  rw [mul_mod _ _ _ hp1, mod_mod _ _ hp1, pow_mod _ _ hp1, ← mul_mod _ _ _ hp1, ← Nat.pow_mul, Nat.pow_add,
+    Nat.mul_comm x c]
+
+/-- The challenge difference `c - c'` modulo `q`, and the response difference `s - s'`. -/
+def dC (q c c' : Nat) : Nat := (c + (q - c')) % q
+def dS (q s s' : Nat) : Nat := (s + (q - 1) * s') % q
+
+/-- The extractor: `x = (s - s') / (c - c') mod q`. -/
+def extract (q c c' s s' : Nat) : Nat := dS q s s' * dC q c c' ^ (q - 2)
+
+theorem dC_pos (q c c' : Nat) (hq : 2 ≤ q) (hc : c < q) (hc' : c' < q) (ne : c ≠ c') :
+    0 < dC q c c' ∧ dC q c c' < q := by
+  rw [dC]
+  refine ⟨?_, Nat.mod_lt _ q (by omega)⟩
+  by_cases lt : c + (q - c') < q
+  · rw [Nat.mod_eq_of_lt _ _ lt]; omega
+  · have e : c + (q - c') = q * 1 + (c - c') := by omega
+    rw [e, Nat.mod_add_mul_left _ _ _ (by omega), Nat.mod_eq_of_lt _ _ (by omega)]
+    omega
+
+/-- **Special soundness**: two accepting transcripts with the same commitment
+and different challenges reveal the secret. -/
+theorem special_soundness (H : Setup p q g) (x t c c' s s' : Nat) (hc : c < q) (hc' : c' < q) (ne : c ≠ c')
+    (v1 : g ^ s % p = t * (g ^ x % p) ^ c % p) (v2 : g ^ s' % p = t * (g ^ x % p) ^ c' % p) :
+    g ^ extract q c c' s s' % p = g ^ x % p := by
+  have H' := H
+  obtain ⟨hp, hq, _, _⟩ := H'
+  have hp1 : 1 ≤ p := by have := hp.1; omega
+  have hq2 := hq.1
+  have hq1 : 1 ≤ q := by omega
+  -- the commitments cancel
+  have k : ∀ c0, t * (g ^ x % p) ^ c0 % p = t * g ^ (x * c0) % p := fun c0 => by
+    rw [← mul_mod_right t _ p hp1, pow_mod _ _ hp1, ← Nat.pow_mul, mul_mod_right t _ p hp1]
+  rw [k] at v1 v2
+  have cross : g ^ (s + x * c') % p = g ^ (s' + x * c) % p := by
+    rw [Nat.pow_add, Nat.pow_add, mul_mod _ _ _ hp1, v1, mul_mod (g ^ s') _ _ hp1, v2, ← mul_mod _ _ _ hp1,
+      ← mul_mod _ _ _ hp1]
+    rw [show t * g ^ (x * c) * g ^ (x * c') = t * g ^ (x * c') * g ^ (x * c) by
+      rw [Nat.mul_assoc, Nat.mul_comm (g ^ (x * c)), ← Nat.mul_assoc]]
+  have cong := pow_inj H _ _ cross
+  -- x · (c - c') ≡ s - s'
+  have l1 : (x * (c + (q - c')) + s') % q = s % q := by
+    have e : x * (c + (q - c')) + s' = (s' + x * c) + x * (q - c') := by rw [Nat.mul_add]; omega
+    rw [e, ← Nat.mod_add_mod _ _ _ hq1, ← cong, Nat.mod_add_mod _ _ _ hq1]
+    have e2 : s + x * c' + x * (q - c') = q * x + s := by
+      rw [Nat.add_assoc, ← Nat.mul_add, show c' + (q - c') = q by omega, Nat.mul_comm]; omega
+    rw [e2, Nat.mod_add_mul_left _ _ _ hq1]
+  have l2 : (dS q s s' + s') % q = s % q := by
+    rw [dS, Nat.mod_add_mod _ _ _ hq1]
+    have e : s + (q - 1) * s' + s' = q * s' + s := by
+      have : (q - 1) * s' + s' = q * s' := by
+        rw [show q * s' = ((q - 1) + 1) * s' by rw [show q - 1 + 1 = q by omega], Nat.add_mul, Nat.one_mul]
+      omega
+    rw [e, Nat.mod_add_mul_left _ _ _ hq1]
+  have l3 : (x * dC q c c') % q = dS q s s' % q := by
+    rw [dC, mul_mod_right _ _ _ hq1]
+    exact add_cancel_mod q _ _ s' hq1 (l1.trans l2.symm)
+  -- d · extract ≡ d · x, then cancel d
+  obtain ⟨d0, dq⟩ := dC_pos q c c' hq2 hc hc' ne
+  have fd := ferm q (dC q c c') hq (by rw [Nat.mod_eq_of_lt _ _ dq]; omega)
+  rw [Nat.mod_eq_of_lt 1 q (by omega)] at fd
+  have l4 : dC q c c' * extract q c c' s s' % q = dC q c c' * x % q := by
+    rw [extract, show dC q c c' * (dS q s s' * dC q c c' ^ (q - 2)) = dS q s s' * dC q c c' ^ (q - 1) by
+      rw [show q - 1 = (q - 2) + 1 by omega, Nat.pow_succ_eq]; ring]
+    rw [mul_mod _ _ _ hq1, fd, Nat.mul_one, mod_mod _ _ hq1, Nat.mul_comm (dC q c c'), l3]
+  have cop := coprime_lt q (dC q c c') hq d0 dq
+  have xx := Leecs.Euler.cancel (dC q c c') q _ _ hq1 cop l4
+  rw [pow_red H, xx, ← pow_red H]
+
+/-! ## Zero knowledge -/
+
+/-- A real transcript `(t, c, s)` from the prover's randomness `r`. -/
+def real (p q g x c r : Nat) : Nat × Nat × Nat := (g ^ r % p, c, (r + c * x) % q)
+
+/-- A simulated transcript from `s`, using only the public key `y`. -/
+def sim (p q g y c s : Nat) : Nat × Nat × Nat := (g ^ s * y ^ (q - c) % p, c, s)
+
+theorem sim_accepts (H : Setup p q g) (x c s : Nat) (hc : c ≤ q) :
+    g ^ s % p = (g ^ s * (g ^ x % p) ^ (q - c) % p) * (g ^ x % p) ^ c % p := by
+  have H' := H
+  obtain ⟨hp, _, hg, _⟩ := H'
+  have hp1 : 1 ≤ p := by have := hp.1; omega
+  rw [mul_mod _ _ _ hp1, mod_mod _ _ hp1, ← mul_mod _ _ _ hp1, Nat.mul_assoc, ← Nat.pow_add,
+    show q - c + c = q by omega, ← mul_mod_right _ _ _ hp1, pow_mod _ _ hp1, ← Nat.pow_mul, Nat.mul_comm x q,
+    Nat.pow_mul, ← pow_mod (g ^ q) p hp1, hg, Nat.one_pow, Nat.mod_eq_of_lt 1 p (by have := hp.1; omega), Nat.mul_one]
+
+theorem real_eq_sim (H : Setup p q g) (x c r : Nat) (hc : c ≤ q) (hr : r < q) :
+    real p q g x c r = sim p q g (g ^ x % p) c ((r + c * x) % q) := by
+  have H' := H
+  obtain ⟨hp, hq, _, _⟩ := H'
+  have hp1 : 1 ≤ p := by have := hp.1; omega
+  have hq1 : 1 ≤ q := by have := hq.1; omega
+  rw [real, sim]
+  have e : g ^ r % p = g ^ ((r + c * x) % q) * (g ^ x % p) ^ (q - c) % p := by
+    rw [← mul_mod_right _ _ _ hp1, pow_mod _ _ hp1, mul_mod_right _ _ _ hp1, ← Nat.pow_mul, ← Nat.pow_add,
+      pow_red H, pow_red H (_ + _), Nat.mod_add_mod _ _ _ hq1]
+    have e2 : r + c * x + x * (q - c) = q * x + r := by
+      rw [Nat.mul_comm c x, Nat.add_assoc, ← Nat.mul_add, show c + (q - c) = q by omega, Nat.mul_comm]; omega
+    rw [e2, Nat.mod_add_mul_left _ _ _ hq1]
+  rw [e]
+
+def mapT (f : Nat → Nat × Nat × Nat) : List Nat → List (Nat × Nat × Nat)
+  | [] => []
+  | r :: l => f r :: mapT f l
+
+theorem mapT_nil (f : Nat → Nat × Nat × Nat) : mapT f [] = [] := by rw [mapT]
+theorem mapT_cons (f : Nat → Nat × Nat × Nat) (r : Nat) (l : List Nat) : mapT f (r :: l) = f r :: mapT f l := by
+  rw [mapT]
+
+theorem perm_mapT (f : Nat → Nat × Nat × Nat) {l1 l2 : List Nat} (h : Perm l1 l2) : Perm (mapT f l1) (mapT f l2) := by
+  induction h with
+  | nil => exact Perm.refl _
+  | cons r _ ih => rw [mapT_cons, mapT_cons]; exact Perm.cons _ ih
+  | swap a b l => rw [mapT_cons, mapT_cons, mapT_cons, mapT_cons]; exact Perm.swap _ _ _
+  | trans _ _ ih1 ih2 => exact Perm.trans ih1 ih2
+
+theorem mapT_img (f g' : Nat → Nat × Nat × Nat) (a q : Nat) (hf : ∀ r, r < q → f r = g' ((a + 1 * r) % q)) :
+    (l : List Nat) → (∀ r, r ∈ l → r < q) → mapT f l = mapT g' (Leecs.CRT.img a 1 q l)
+  | [], _ => by rw [mapT_nil, Leecs.CRT.img_nil, mapT_nil]
+  | r :: l, h => by
+    rw [mapT_cons, Leecs.CRT.img_cons, mapT_cons, hf r (h r (List.mem_cons_self r l)),
+      mapT_img f g' a q hf l (fun u m => h u (List.mem_cons_of_mem r m))]
+
+/-- **Honest-verifier zero knowledge**: for each challenge, the real transcripts
+over all `r < q` are a permutation of the simulated ones over all `s < q`. -/
+theorem hvzk (H : Setup p q g) (x c : Nat) (hc : c ≤ q) :
+    Perm (mapT (real p q g x c) (Leecs.CRT.upto q)) (mapT (sim p q g (g ^ x % p) c) (Leecs.CRT.upto q)) := by
+  have H' := H
+  obtain ⟨_, hq, _, _⟩ := H'
+  have hq1 : 1 ≤ q := by have := hq.1; omega
+  have hmem : ∀ r, r ∈ Leecs.CRT.upto q → r < q := fun r m => (Leecs.CRT.mem_upto r q).mp m
+  rw [mapT_img (real p q g x c) (sim p q g (g ^ x % p) c) (c * x) q
+    (fun r hr => by rw [real_eq_sim H x c r hc hr, Nat.one_mul, Nat.add_comm]) _ hmem]
+  apply perm_mapT
+  have g1 : Nat.gcd 1 q = 1 := by rw [Nat.gcd_comm, Nat.gcd_one_right]
+  exact Leecs.Euler.perm_of_sub _ _ (Leecs.CRT.nodup_img (c * x) 1 q hq1 g1 _ (Leecs.CRT.nodup_upto q) hmem)
+    (Leecs.CRT.nodup_upto q)
+    (fun z mz => by
+      obtain ⟨t, _, e⟩ := Leecs.CRT.mem_img (c * x) 1 q z _ mz
+      rw [e]; exact (Leecs.CRT.mem_upto _ q).mpr (Nat.mod_lt _ q hq1))
+    (by rw [Leecs.CRT.len_img])
+
+end
+
+end Schnorr
+end Leecs

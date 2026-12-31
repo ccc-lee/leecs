@@ -98,6 +98,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.65 | 圖論：貪婪著色（暫存器配置），正確且至多 Δ+1 色 | ✅ |
 | v0.66 | 作業系統：銀行家演算法（死結避免），貪婪安全檢查的健全性與完備性 | ✅ |
 | v0.67 | 編譯器：活躍變數分析與死碼消除（IMP），分析與轉換皆證明正確 | ✅ |
+| v0.68 | 資訊理論：Kraft 不等式（前綴碼） | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -640,6 +641,10 @@ Hamming(7,4)：**`hamming_corrects`**（任一單一位元翻轉或無錯，症�
 
 `Compiler.Live`（依 Nipkow–Klein《Concrete Semantics》）：`L c X = gen c ∪ (X − kill c)`，集合是 `Nat → Bool`。`L_seq`、`L_if1`/`L_if2`、`L_while_body`（gen/kill 形式使迴圈本體不需不動點迭代）；
 **`L_sound`**（在 `L c X` 上一致的兩個狀態，執行 `c` 後在 `X` 上一致）；`bury` 把賦值給之後不活躍變數的指令換成 skip，**`bury_sound`**（死碼消除正確）。
+
+## Kraft 不等式（v0.68 已完成）
+
+`Info.Kraft`：前綴碼（沒有碼字是另一碼字的前綴）。**`kraft`**（碼字長度至多 L 時 `Σ 2^(L-|w|) ≤ 2^L`，即 `Σ 2^-|w| ≤ 1`；依第一個位元分成兩個短一位的前綴碼：`weight_split`、`pf_tl`）、`pf_nil_mem`、`kraft_count`。測試：Huffman 碼取等號。
 
 ## 尚未做的主題（截至 v0.30）
 

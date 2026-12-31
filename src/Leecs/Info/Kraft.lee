@@ -1,0 +1,204 @@
+/-! # Kraft's inequality
+
+A binary code is prefix-free when no codeword is a prefix of another (and no
+word repeats). With every codeword of length at most `L`, a word of length
+`ℓ` covers `2^(L-ℓ)` of the `2^L` words of length `L`, and the covered sets
+are disjoint:
+- **`kraft`**: `Σ 2^(L - |w|) ≤ 2^L`, that is `Σ 2^-|w| ≤ 1`. The proof
+  splits the code by the first bit (`weight_split`, `pf_tl`): a prefix-free
+  code without the empty word is two prefix-free codes one bit shorter;
+- `pf_nil_mem`: a prefix-free code containing the empty word is `[[]]`;
+- `kraft_count`: at most `2^ℓ` codewords of length `ℓ` (a corollary). -/
+import Std.Arith
+import Std.List
+
+namespace Leecs
+namespace Kraft
+
+abbrev Word := List Bool
+
+/-- `u` is a prefix of `v`. -/
+def Prefix (u v : Word) : Prop := ∃ t, v = u ++ t
+
+/-- Pairwise: no word is a prefix of a later one, nor a later one of it. -/
+def PF : List Word → Prop
+  | [] => True
+  | w :: C => (∀ v, v ∈ C → ¬ Prefix w v ∧ ¬ Prefix v w) ∧ PF C
+
+theorem pf_nil : PF [] := by rw [PF]; trivial
+theorem pf_cons (w : Word) (C : List Word) : PF (w :: C) ↔ (∀ v, v ∈ C → ¬ Prefix w v ∧ ¬ Prefix v w) ∧ PF C := by
+  rw [PF]
+
+theorem prefix_nil (v : Word) : Prefix [] v unfolding Prefix := ⟨v, by rw [List.nil_append]⟩
+
+theorem prefix_cons (b : Bool) (u v : Word) (h : Prefix u v) : Prefix (b :: u) (b :: v) unfolding Prefix := by
+  obtain ⟨t, e⟩ := h
+  exact ⟨t, by rw [e, List.cons_append]⟩
+
+/-- The sum of `2^(L - |w|)`. -/
+def weight (L : Nat) : List Word → Nat
+  | [] => 0
+  | w :: C => 2 ^ (L - w.length) + weight L C
+
+theorem weight_nil (L : Nat) : weight L [] = 0 := by rw [weight]
+theorem weight_cons (L : Nat) (w : Word) (C : List Word) : weight L (w :: C) = 2 ^ (L - w.length) + weight L C := by
+  rw [weight]
+
+/-- A prefix-free code containing the empty word has no other word. -/
+theorem pf_nil_mem : (C : List Word) → PF C → [] ∈ C → C = [[]]
+  | [], _, m => by cases m
+  | w :: C, h, m => by
+    have k := (pf_cons w C).mp h
+    cases List.mem_cons.mp m with
+    | inl e =>
+      rw [← e]
+      cases C with
+      | nil => rfl
+      | cons v C' =>
+        rw [← e] at k
+        exact ((k.1 v (List.mem_cons_self v C')).1 (prefix_nil v)).elim
+    | inr k2 => exact ((k.1 [] k2).2 (prefix_nil w)).elim
+
+/-! ## Splitting by the first bit -/
+
+/-- The tails of the words that start with `b`. -/
+def tl (b : Bool) : List Word → List Word
+  | [] => []
+  | [] :: C => tl b C
+  | (c :: w) :: C => if c = b then w :: tl b C else tl b C
+
+theorem tl_nil (b : Bool) : tl b [] = [] unfolding tl := rfl
+theorem tl_cnil (b : Bool) (C : List Word) : tl b ([] :: C) = tl b C unfolding tl := rfl
+theorem tl_ccons (b c : Bool) (w : Word) (C : List Word) :
+    tl b ((c :: w) :: C) = if c = b then w :: tl b C else tl b C unfolding tl := rfl
+
+theorem mem_tl (b : Bool) (w : Word) : (C : List Word) → w ∈ tl b C → (b :: w) ∈ C
+  | [], m => by rw [tl_nil] at m; cases m
+  | [] :: C, m => by rw [tl_cnil] at m; exact List.mem_cons_of_mem _ (mem_tl b w C m)
+  | (c :: u) :: C, m => by
+    rw [tl_ccons] at m
+    by_cases e : c = b
+    · rw [if_pos e] at m
+      cases List.mem_cons.mp m with
+      | inl k => rw [k, ← e]; exact List.mem_cons_self _ _
+      | inr k => exact List.mem_cons_of_mem _ (mem_tl b w C k)
+    · rw [if_neg e] at m
+      exact List.mem_cons_of_mem _ (mem_tl b w C m)
+
+theorem pf_tl (b : Bool) : (C : List Word) → PF C → PF (tl b C)
+  | [], _ => by rw [tl_nil]; exact pf_nil
+  | [] :: C, h => by rw [tl_cnil]; exact pf_tl b C ((pf_cons _ C).mp h).2
+  | (c :: u) :: C, h => by
+    have k := (pf_cons _ C).mp h
+    rw [tl_ccons]
+    by_cases e : c = b
+    · rw [if_pos e]
+      refine (pf_cons u _).mpr ⟨fun v m => ?_, pf_tl b C k.2⟩
+      have mv := mem_tl b v C m
+      rw [← e] at mv
+      have kv := k.1 _ mv
+      exact ⟨fun p => kv.1 (prefix_cons c u v p), fun p => kv.2 (prefix_cons c v u p)⟩
+    · rw [if_neg e]
+      exact pf_tl b C k.2
+
+theorem len_tl (b : Bool) (L : Nat) : (C : List Word) → (∀ w, w ∈ C → w.length ≤ L + 1) →
+    ∀ w, w ∈ tl b C → w.length ≤ L := by
+  intro C h w m
+  have := h _ (mem_tl b w C m)
+  rw [List.length_cons] at this
+  omega
+
+theorem pow_split (L k : Nat) : 2 ^ (L + 1 - (k + 1)) = 2 ^ (L - k) := by
+  have : L + 1 - (k + 1) = L - k := by omega
+  rw [this]
+
+theorem ft_ne : ¬ (false = true) := fun e => Bool.false_ne_true e
+theorem tf_ne : ¬ (true = false) := fun e => Bool.false_ne_true e.symm
+
+/-- Without the empty word, the weight is the sum over the two halves. -/
+theorem weight_split (L : Nat) : (C : List Word) → ¬ [] ∈ C →
+    weight (L + 1) C = weight L (tl false C) + weight L (tl true C)
+  | [], _ => by rw [tl_nil, tl_nil, weight_nil, weight_nil]; omega
+  | [] :: C, h => (h (List.mem_cons_self _ _)).elim
+  | (c :: u) :: C, h => by
+    have ih := weight_split L C (fun m => h (List.mem_cons_of_mem _ m))
+    rw [tl_ccons, tl_ccons, weight_cons, List.length_cons, pow_split, ih]
+    cases c with
+    | false =>
+      rw [if_pos rfl, if_neg ft_ne, weight_cons]
+      omega
+    | true =>
+      rw [if_neg tf_ne, if_pos rfl, weight_cons]
+      omega
+
+/-! ## The inequality -/
+
+def hasNil : List Word → Bool
+  | [] => false
+  | [] :: _ => true
+  | (_ :: _) :: C => hasNil C
+
+theorem hasNil_true : (C : List Word) → hasNil C = true → [] ∈ C
+  | [], h => by rw [hasNil] at h; exact (Bool.false_ne_true h).elim
+  | [] :: _, _ => List.mem_cons_self _ _
+  | (b :: w) :: C, h => by
+    have h' : hasNil C = true := by rw [hasNil] at h; exact h
+    exact List.mem_cons_of_mem _ (hasNil_true C h')
+
+theorem hasNil_false : (C : List Word) → hasNil C = false → ¬ [] ∈ C
+  | [], _, m => by cases m
+  | [] :: _, h, _ => by rw [hasNil] at h; exact Bool.false_ne_true h.symm
+  | (b :: w) :: C, h, m => by
+    have h' : hasNil C = false := by rw [hasNil] at h; exact h
+    cases List.mem_cons.mp m with
+    | inl e => cases e
+    | inr k => exact hasNil_false C h' k
+
+theorem len_zero (w : Word) (h : w.length ≤ 0) : w = [] := by
+  cases w with
+  | nil => rfl
+  | cons b w => rw [List.length_cons] at h; omega
+
+/-- **Kraft's inequality.** -/
+theorem kraft : (L : Nat) → (C : List Word) → PF C → (∀ w, w ∈ C → w.length ≤ L) → weight L C ≤ 2 ^ L
+  | 0, C, h, hl => by
+    cases C with
+    | nil => rw [weight_nil]; omega
+    | cons w C' =>
+      have e := len_zero w (hl w (List.mem_cons_self w C'))
+      have one := pf_nil_mem (w :: C') h (by rw [e]; exact List.mem_cons_self _ _)
+      rw [one, weight_cons, weight_nil, List.length_nil]
+      decide
+  | L + 1, C, h, hl => by
+    cases hn : hasNil C with
+    | true =>
+      rw [pf_nil_mem C h (hasNil_true C hn), weight_cons, weight_nil, List.length_nil]
+      omega
+    | false =>
+      rw [weight_split L C (hasNil_false C hn)]
+      have a := kraft L (tl false C) (pf_tl false C h) (len_tl false L C hl)
+      have b := kraft L (tl true C) (pf_tl true C h) (len_tl true L C hl)
+      rw [Nat.pow_succ_eq]
+      omega
+
+/-- At most `2^L` codewords have length `L` (all of them, if the code has only length-`L` words). -/
+theorem kraft_count (L : Nat) (C : List Word) (h : PF C) (hl : ∀ w, w ∈ C → w.length = L) : C.length ≤ 2 ^ L := by
+  have k := kraft L C h (fun w m => by rw [hl w m]; omega)
+  have e : (D : List Word) → (∀ w, w ∈ D → w.length = L) → weight L D = D.length := by
+    intro D
+    induction D with
+    | nil => intro _; rw [weight_nil, List.length_nil]
+    | cons w D ih =>
+      intro hd
+      rw [weight_cons, List.length_cons, hd w (List.mem_cons_self w D),
+        ih (fun v m => hd v (List.mem_cons_of_mem w m))]
+      have : L - L = 0 := by omega
+      rw [this]
+      have p0 : (2 : Nat) ^ 0 = 1 := by decide
+      rw [p0]
+      omega
+  rw [e C hl] at k
+  exact k
+
+end Kraft
+end Leecs

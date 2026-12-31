@@ -1,0 +1,31 @@
+-- Kraft's inequality: Σ 2^(L-|w|) ≤ 2^L for prefix-free codes.
+import Leecs.Info.Kraft
+import Leecs.Algo.Huffman
+
+open Leecs Leecs.Kraft
+
+def bits (w : Word) : String := String.join (w.map (fun b => if b then "1" else "0"))
+def wd (s : String) : Word := s.toList.map (fun c => c == '1')
+
+def maxLen (C : List Word) : Nat := C.foldl (fun m w => Nat.max m w.length) 0
+
+def report (name : String) (C : List Word) : String :=
+  let L := maxLen C
+  let rel := if weight L C ≤ 2 ^ L then "≤" else ">"
+  s!"{name} {C.map bits}: Σ 2^({L}-|w|) = {weight L C} {rel} 2^{L} = {2 ^ L}"
+
+/-- The CLRS Huffman code for a … f (a full tree: equality). -/
+def huff : List Word :=
+  [0, 1, 2, 3, 4, 5].filterMap (fun a => Huffman.path (Huffman.huffman [(45, 0), (13, 1), (12, 2), (16, 3), (9, 4), (5, 5)]) a)
+
+def lines : List String :=
+  [report "Huffman code" huff,
+   report "prefix-free, not full" [wd "0", wd "10", wd "110"],
+   report "not prefix-free" [wd "0", wd "01", wd "1", wd "10"]]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: Huffman code [0, 101, 100, 111, 1101, 1100]: Σ 2^(4-|w|) = 16 ≤ 2^4 = 16
+-- expect: prefix-free, not full [0, 10, 110]: Σ 2^(3-|w|) = 7 ≤ 2^3 = 8
+-- expect: not prefix-free [0, 01, 1, 10]: Σ 2^(2-|w|) = 6 > 2^2 = 4

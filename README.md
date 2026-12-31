@@ -113,6 +113,7 @@ lee test         # run tests/
 | `Leecs.OS.GC` | garbage collection | mark-sweep: keeps reachable cells, frees all garbage (cycles too) |
 | `Leecs.Algo.BinSearch` | binary search | lower bound found in ⌈log₂(n+1)⌉ rounds, membership test |
 | `Leecs.Database.TwoPL` | two-phase locking | legal 2PL schedules have acyclic precedence graphs |
+| `Leecs.Algo.Majority` | majority vote | Boyer–Moore: a majority element is the final candidate |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

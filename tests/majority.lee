@@ -1,0 +1,23 @@
+-- Boyer–Moore majority vote in one pass; a second pass confirms.
+import Leecs.Algo.Majority
+
+open Leecs Leecs.Majority
+
+def check (l : List Nat) : String :=
+  let c := vote l
+  if l.length < 2 * cnt c l then s!"{c} is the majority ({cnt c l} of {l.length})"
+  else s!"candidate {c} occurs {cnt c l} of {l.length}: no majority"
+
+def lines : List String :=
+  [check [3, 1, 3, 2, 3, 3, 1, 3, 2],
+   check [7, 7, 5, 5, 5, 7, 5],
+   check [1, 2, 3, 1, 2, 3],
+   check ((List.range 1000).map (fun i => if i % 3 == 0 then i else 42))]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: 3 is the majority (5 of 9)
+-- expect: 5 is the majority (4 of 7)
+-- expect: candidate 2 occurs 2 of 6: no majority
+-- expect: 42 is the majority (667 of 1000)

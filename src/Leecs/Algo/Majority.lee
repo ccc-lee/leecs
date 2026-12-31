@@ -1,0 +1,124 @@
+/-! # Boyer–Moore majority vote
+
+One pass and two numbers of memory: keep a candidate and a counter; a
+matching element raises the counter, a different one cancels against it,
+and a zero counter takes the next element as candidate (Boyer, Moore 1981).
+- `vote_inv`: after any prefix, every non-candidate `x` has `2·cnt x + k ≤ len`
+  and the candidate has `2·cnt c ≤ len + k`;
+- **`majority_found`**: an element occurring in more than half the list is
+  the final candidate (a second pass checks whether there is one). -/
+import Std.Arith
+
+namespace Leecs
+namespace Majority
+
+def cnt (x : Nat) : List Nat → Nat
+  | [] => 0
+  | y :: l => (if y = x then 1 else 0) + cnt x l
+
+/-- One step on state `(candidate, counter)`. -/
+def step (s : Nat × Nat) (a : Nat) : Nat × Nat :=
+  if s.2 = 0 then (a, 1) else if a = s.1 then (s.1, s.2 + 1) else (s.1, s.2 - 1)
+
+/-- Read the list from the left. -/
+def run (s : Nat × Nat) : List Nat → Nat × Nat
+  | [] => s
+  | a :: l => run (step s a) l
+
+def vote (l : List Nat) : Nat := (run (0, 0) l).1
+
+theorem run_nil (s : Nat × Nat) : run s [] = s unfolding run := rfl
+theorem run_cons (s : Nat × Nat) (a : Nat) (l : List Nat) : run s (a :: l) = run (step s a) l unfolding run := rfl
+theorem cnt_nil (x : Nat) : cnt x [] = 0 := by rw [cnt]
+theorem cnt_cons (x y : Nat) (l : List Nat) : cnt x (y :: l) = (if y = x then 1 else 0) + cnt x l := by rw [cnt]
+
+theorem step_zero (s : Nat × Nat) (a : Nat) (k : s.2 = 0) : step s a = (a, 1) unfolding step := by
+  show (if s.2 = 0 then (a, 1) else if a = s.1 then (s.1, s.2 + 1) else (s.1, s.2 - 1)) = (a, 1)
+  rw [if_pos k]
+theorem step_same (s : Nat × Nat) (a : Nat) (k : ¬ s.2 = 0) (m : a = s.1) : step s a = (s.1, s.2 + 1) unfolding step := by
+  show (if s.2 = 0 then (a, 1) else if a = s.1 then (s.1, s.2 + 1) else (s.1, s.2 - 1)) = (s.1, s.2 + 1)
+  rw [if_neg k, if_pos m]
+theorem step_diff (s : Nat × Nat) (a : Nat) (k : ¬ s.2 = 0) (m : ¬ a = s.1) : step s a = (s.1, s.2 - 1) unfolding step := by
+  show (if s.2 = 0 then (a, 1) else if a = s.1 then (s.1, s.2 + 1) else (s.1, s.2 - 1)) = (s.1, s.2 - 1)
+  rw [if_neg k, if_neg m]
+theorem len_cons (a : Nat) (l : List Nat) : (a :: l).length = l.length + 1 unfolding List.length := rfl
+theorem len_nil : ([] : List Nat).length = 0 unfolding List.length := rfl
+
+/-- The invariant, for elements seen so far (`seen` with `len` elements). -/
+abbrev Inv (s : Nat × Nat) (c len : Nat → Nat) (n : Nat) : Prop :=
+  ∀ x, (x ≠ s.1 → 2 * c x + s.2 ≤ n) ∧ (x = s.1 → 2 * c x ≤ n + s.2)
+
+theorem step_inv (s : Nat × Nat) (c : Nat → Nat) (n a : Nat) (h : Inv s c c n) :
+    Inv (step s a) (fun x => (if a = x then 1 else 0) + c x) (fun x => (if a = x then 1 else 0) + c x) (n + 1) := by
+  intro x
+  have hx := h x
+  have ha := h a
+  by_cases k : s.2 = 0
+  · rw [step_zero s a k]
+    show (x ≠ a → 2 * ((if a = x then 1 else 0) + c x) + 1 ≤ n + 1) ∧ (x = a → 2 * ((if a = x then 1 else 0) + c x) ≤ n + 1 + 1)
+    by_cases e : a = x
+    · rw [if_pos e]
+      refine ⟨fun d => (d e.symm).elim, fun _ => ?_⟩
+      by_cases f : a = s.1
+      · have := hx.2 (e.symm.trans f); omega
+      · have := hx.1 (fun g => f (e.trans g)); omega
+    · rw [if_neg e]
+      refine ⟨fun _ => ?_, fun d => (e d.symm).elim⟩
+      by_cases f : x = s.1
+      · have := hx.2 f; omega
+      · have := hx.1 f; omega
+  · by_cases m : a = s.1
+    · rw [step_same s a k m]
+      show (x ≠ s.1 → 2 * ((if a = x then 1 else 0) + c x) + (s.2 + 1) ≤ n + 1) ∧
+        (x = s.1 → 2 * ((if a = x then 1 else 0) + c x) ≤ n + 1 + (s.2 + 1))
+      by_cases e : a = x
+      · rw [if_pos e]
+        refine ⟨fun d => (d (e.symm.trans m)).elim, fun f => ?_⟩
+        have := hx.2 f; omega
+      · rw [if_neg e]
+        refine ⟨fun f => ?_, fun f => ?_⟩
+        · have := hx.1 f; omega
+        · have := hx.2 f; omega
+    · rw [step_diff s a k m]
+      show (x ≠ s.1 → 2 * ((if a = x then 1 else 0) + c x) + (s.2 - 1) ≤ n + 1) ∧
+        (x = s.1 → 2 * ((if a = x then 1 else 0) + c x) ≤ n + 1 + (s.2 - 1))
+      by_cases e : a = x
+      · rw [if_pos e]
+        refine ⟨fun f => ?_, fun f => (m (e.trans f)).elim⟩
+        have := hx.1 f; omega
+      · rw [if_neg e]
+        refine ⟨fun f => ?_, fun f => ?_⟩
+        · have := hx.1 f; omega
+        · have := hx.2 f; omega
+
+/-- The invariant holds after reading `l` from a state satisfying it for the prefix `p`. -/
+theorem run_inv : (l : List Nat) → (s : Nat × Nat) → (c : Nat → Nat) → (n : Nat) → Inv s c c n →
+    Inv (run s l) (fun x => c x + cnt x l) (fun x => c x + cnt x l) (n + l.length)
+  | [], s, c, n, h => by
+    rw [run_nil]
+    intro x
+    rw [cnt_nil, Nat.add_zero, len_nil, Nat.add_zero]
+    exact h x
+  | a :: l, s, c, n, h => by
+    rw [run_cons]
+    have ih := run_inv l (step s a) (fun x => (if a = x then 1 else 0) + c x) (n + 1) (step_inv s c n a h)
+    intro x
+    have hx := ih x
+    rw [cnt_cons, len_cons]
+    have e1 : c x + ((if a = x then 1 else 0) + cnt x l) = (if a = x then 1 else 0) + c x + cnt x l := by omega
+    have e2 : n + (l.length + 1) = n + 1 + l.length := by omega
+    rw [e1, e2]
+    exact hx
+
+/-- **A majority element is the final candidate.** -/
+theorem majority_found (l : List Nat) (x : Nat) (h : l.length < 2 * cnt x l) : vote l = x unfolding vote := by
+  have inv := run_inv l (0, 0) (fun _ => 0) 0 (fun y => ⟨fun _ => by show 2 * 0 + 0 ≤ 0; omega, fun _ => by show 2 * 0 ≤ 0 + 0; omega⟩) x
+  rw [Nat.zero_add, Nat.zero_add] at inv
+  show (run (0, 0) l).1 = x
+  by_cases d : (run (0, 0) l).1 = x
+  · exact d
+  · have := inv.1 (fun e => d e.symm)
+    omega
+
+end Majority
+end Leecs

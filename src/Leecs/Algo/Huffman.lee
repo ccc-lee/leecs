@@ -8,8 +8,8 @@ A code tree has symbols at its leaves; a symbol's codeword is the path to it
   whose root is a node, for any message over its symbols);
 - `huffman` builds a tree by repeatedly joining the two lightest trees, and
   **`huffman_leaves`** says it holds exactly the given symbols, so every
-  message over them can be encoded. (Optimality of Huffman's tree is shown by
-  the test on examples, not proved.) -/
+  message over them can be encoded. (Optimality of Huffman's construction is
+  proved in `Algo.HuffmanOpt`.) -/
 import Std.Arith
 import Std.List
 

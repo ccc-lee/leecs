@@ -149,6 +149,7 @@ lee test         # run tests/
 | `Leecs.Compiler.TotalComplete` | Total correctness completeness | total wp; iteration count as variant; derivable ⇔ valid |
 | `Leecs.Algo.CRT` | Chinese remainder theorem | counting existence, uniqueness, ring isomorphism; RSA-CRT |
 | `Leecs.Distributed.LCR` | Ring leader election | Chang–Roberts: max id elected in round n, unique |
+| `Leecs.Algo.HuffmanOpt` | Huffman optimality | Kraft parity, exchange argument, merge step; huffman_optimal |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

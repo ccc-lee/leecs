@@ -1,0 +1,40 @@
+-- Huffman's tree against the brute-force optimum over all trees.
+import Leecs.Algo.HuffmanOpt
+
+open Leecs Leecs.HuffmanOpt
+
+def sortL (l : List Nat) : List Nat := l.foldr ins []
+
+/-- Elements of `l` picked by the bits of `m`, and the rest. -/
+def pick (l : List Nat) (m : Nat) : List Nat × List Nat :=
+  (List.range l.length).foldr (fun i acc =>
+    if (m / 2 ^ i) % 2 == 1 then (l.getD i 0 :: acc.1, acc.2) else (acc.1, l.getD i 0 :: acc.2)) ([], [])
+
+/-- Minimum cost over all full binary trees with leaf weights `l` (split into two nonempty parts). -/
+def opt : Nat → List Nat → Nat
+  | 0, _ => 0
+  | f + 1, l =>
+    if l.length ≤ 1 then 0 else
+    let s := l.foldl (· + ·) 0
+    let cands := (List.range (2 ^ l.length - 2)).map (fun m =>
+      let p := pick l (m + 1)
+      opt f p.1 + opt f p.2 + s)
+    cands.foldl (fun a b => if b < a then b else a) (cands.headD 0)
+
+def lcg (s : Nat) : Nat := (s * 1103515245 + 12345) % 2147483648
+
+def randL (s n : Nat) : List Nat :=
+  ((List.range n).foldl (fun (acc : List Nat × Nat) _ => let s' := lcg acc.2; (acc.1 ++ [s' / 65536 % 20 + 1], s')) ([], s)).1
+
+def lines : List String :=
+  let ex := sortL [45, 13, 12, 16, 9, 5]
+  [s!"CLRS weights {ex}: Huffman cost {icost (huff ex)} = H {H ex.length ex}, brute force {opt 6 ex}",
+   s!"leaf weights kept: {sortL (lw (huff ex))}",
+   s!"40 random lists of 2–6 weights: Huffman = brute-force optimum: {(List.range 40).all (fun s => let l := sortL (randL (s + 3) (s % 5 + 2)); icost (huff l) == opt 6 l)}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: CLRS weights [5, 9, 12, 13, 16, 45]: Huffman cost 224 = H 224, brute force 224
+-- expect: leaf weights kept: [5, 9, 12, 13, 16, 45]
+-- expect: 40 random lists of 2–6 weights: Huffman = brute-force optimum: true

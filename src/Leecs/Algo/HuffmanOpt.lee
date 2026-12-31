@@ -1,0 +1,748 @@
+/-! # Optimality of Huffman coding
+
+A code tree's cost is `Σ wᵢ·dᵢ` over its leaves (weight times depth). The proof
+works on lists of `(weight, depth)` entries, where a full binary tree is
+replaced by Kraft's equality `Σ 2^(D - dᵢ) = 2^D`:
+- `two_deepest`: with at least two entries, at least two of them have the
+  maximum depth (the Kraft sum, scaled to the maximum depth, is even);
+- `swap_down`: moving the lightest weight to a deepest entry never raises the
+  cost (the exchange argument);
+- `reduce`: so the two lightest weights `a ≤ b` can sit at the maximum depth
+  `M`, and merging them into one entry `(a + b, M - 1)` keeps Kraft's equality
+  and lowers the cost by exactly `a + b`;
+- **`lower`**: by induction, Huffman's cost `H` (merge the two lightest, repeat)
+  is at most the cost of every entry list with Kraft's equality.
+For trees (`WT`, leaves carry weights): `icost` (sum over internal nodes of
+their weight) is the cost (`cost_ents`), every tree satisfies Kraft's equality
+(`kraft_ents`), and `huff` (the Huffman construction on a forest) builds a tree
+of cost exactly `H` (`icost_build`), so **`huffman_optimal`**: no tree with the
+same leaf weights is cheaper (Huffman 1952). -/
+import Std.Arith
+import Std.Nat
+import Std.Gcd
+import Std.Ring
+import Std.Perm
+
+namespace Leecs
+namespace HuffmanOpt
+
+open List (Perm)
+
+/-! ## Counting -/
+
+def cnt (x : Nat) : List Nat → Nat
+  | [] => 0
+  | y :: l => (if x = y then 1 else 0) + cnt x l
+
+theorem cnt_nil (x : Nat) : cnt x [] = 0 := by rw [cnt]
+theorem cnt_cons (x y : Nat) (l : List Nat) : cnt x (y :: l) = (if x = y then 1 else 0) + cnt x l := by rw [cnt]
+
+theorem cnt_append (x : Nat) : (A B : List Nat) → cnt x (A ++ B) = cnt x A + cnt x B
+  | [], B => by rw [List.nil_append, cnt_nil]; omega
+  | y :: A, B => by rw [List.cons_append, cnt_cons, cnt_cons, cnt_append x A B]; omega
+
+theorem cnt_pos (x : Nat) : (l : List Nat) → x ∈ l → 1 ≤ cnt x l
+  | [], h => by cases h
+  | y :: l, h => by
+    rw [cnt_cons]
+    cases List.mem_cons.mp h with
+    | inl e => rw [if_pos e]; omega
+    | inr k => have := cnt_pos x l k; omega
+
+theorem mem_of_cnt (x : Nat) : (l : List Nat) → 1 ≤ cnt x l → x ∈ l
+  | [], h => by rw [cnt_nil] at h; omega
+  | y :: l, h => by
+    rw [cnt_cons] at h
+    by_cases e : x = y
+    · rw [e]; exact List.mem_cons_self y l
+    · rw [if_neg e] at h; exact List.mem_cons_of_mem y (mem_of_cnt x l (by omega))
+
+abbrev Same (l1 l2 : List Nat) : Prop := ∀ x, cnt x l1 = cnt x l2
+
+theorem same_cons (y : Nat) {l1 l2 : List Nat} (h : Same l1 l2) : Same (y :: l1) (y :: l2) := by
+  intro x; rw [cnt_cons, cnt_cons, h x]
+
+theorem same_cons_inv (y : Nat) {l1 l2 : List Nat} (h : Same (y :: l1) (y :: l2)) : Same l1 l2 := by
+  intro x; have := h x; rw [cnt_cons, cnt_cons] at this; omega
+
+theorem same_trans {l1 l2 l3 : List Nat} (h1 : Same l1 l2) (h2 : Same l2 l3) : Same l1 l3 := fun x => (h1 x).trans (h2 x)
+theorem same_symm {l1 l2 : List Nat} (h : Same l1 l2) : Same l2 l1 := fun x => (h x).symm
+
+theorem same_mem {l1 l2 : List Nat} (h : Same l1 l2) {x : Nat} (m : x ∈ l1) : x ∈ l2 :=
+  mem_of_cnt x l2 (by rw [← h x]; exact cnt_pos x l1 m)
+
+theorem perm_same {l1 l2 : List Nat} (h : Perm l1 l2) : Same l1 l2 := by
+  induction h with
+  | nil => intro x; rfl
+  | cons y _ ih => exact same_cons y ih
+  | swap y z l => intro x; rw [cnt_cons, cnt_cons, cnt_cons, cnt_cons]; omega
+  | trans _ _ ih1 ih2 => exact same_trans ih1 ih2
+
+theorem split_mem {α : Type} {x : α} : (l : List α) → x ∈ l → ∃ A B, l = A ++ x :: B
+  | [], m => by cases m
+  | y :: l, m => by
+    cases List.mem_cons.mp m with
+    | inl e => rw [e]; exact ⟨[], l, by rw [List.nil_append]⟩
+    | inr k =>
+      obtain ⟨A, B, h⟩ := split_mem l k
+      exact ⟨y :: A, B, by rw [h, List.cons_append]⟩
+
+theorem same_length : (l1 : List Nat) → ∀ (l2 : List Nat), Same l1 l2 → l1.length = l2.length
+  | [], l2, h => by
+    cases l2 with
+    | nil => rfl
+    | cons y l => have := h y; rw [cnt_nil, cnt_cons, if_pos rfl] at this; omega
+  | x :: l1, l2, h => by
+    obtain ⟨A, B, e⟩ := split_mem l2 (mem_of_cnt x l2 (by rw [← h x, cnt_cons, if_pos rfl]; omega))
+    have hm : Same l2 (x :: (A ++ B)) := by rw [e]; exact perm_same (Perm.symm (Perm.middle x A B))
+    have ih := same_length l1 (A ++ B) (same_cons_inv x (same_trans h hm))
+    rw [e, List.length_cons, List.length_append, List.length_cons, ih, List.length_append]
+    omega
+
+/-! ## Sorted lists and insertion -/
+
+inductive Asc : List Nat → Prop where
+  | nil : Asc []
+  | one (a : Nat) : Asc [a]
+  | cons {a b : Nat} {l : List Nat} : a ≤ b → Asc (b :: l) → Asc (a :: b :: l)
+
+theorem asc_tail {a : Nat} {l : List Nat} (h : Asc (a :: l)) : Asc l := by
+  cases h with
+  | one _ => exact Asc.nil
+  | cons _ h2 => exact h2
+
+theorem asc_min : (a : Nat) → (l : List Nat) → Asc (a :: l) → ∀ x, x ∈ l → a ≤ x
+  | a, [], _, x, m => by cases m
+  | a, b :: l, h, x, m => by
+    cases h with
+    | cons hab hb =>
+      cases List.mem_cons.mp m with
+      | inl e => rw [e]; exact hab
+      | inr k => have := asc_min b l hb x k; omega
+
+def ins (x : Nat) : List Nat → List Nat
+  | [] => [x]
+  | y :: l => if x ≤ y then x :: y :: l else y :: ins x l
+
+theorem ins_nil (x : Nat) : ins x [] = [x] := by rw [ins]
+theorem ins_cons (x y : Nat) (l : List Nat) : ins x (y :: l) = if x ≤ y then x :: y :: l else y :: ins x l := by rw [ins]
+
+theorem cnt_ins (z x : Nat) : (l : List Nat) → cnt z (ins x l) = cnt z (x :: l)
+  | [] => by rw [ins_nil]
+  | y :: l => by
+    rw [ins_cons]
+    by_cases c : x ≤ y
+    · rw [if_pos c]
+    · rw [if_neg c, cnt_cons, cnt_ins z x l, cnt_cons, cnt_cons, cnt_cons]; omega
+
+theorem asc_ins (x : Nat) : (l : List Nat) → Asc l → Asc (ins x l)
+  | [], _ => by rw [ins_nil]; exact Asc.one x
+  | y :: l, h => by
+    rw [ins_cons]
+    by_cases c : x ≤ y
+    · rw [if_pos c]; exact Asc.cons c h
+    · rw [if_neg c]
+      have ih := asc_ins x l (asc_tail h)
+      cases l with
+      | nil => rw [ins_nil]; exact Asc.cons (by omega) (Asc.one x)
+      | cons z l' =>
+        have hyz : y ≤ z := by cases h with | cons a _ => exact a
+        rw [ins_cons] at ih ⊢
+        by_cases c2 : x ≤ z
+        · rw [if_pos c2] at ih ⊢; exact Asc.cons (by omega) ih
+        · rw [if_neg c2] at ih ⊢; exact Asc.cons hyz ih
+
+theorem length_ins (x : Nat) : (l : List Nat) → (ins x l).length = l.length + 1
+  | [] => by rw [ins_nil, List.length_cons, List.length_nil]
+  | y :: l => by
+    rw [ins_cons]
+    by_cases c : x ≤ y
+    · rw [if_pos c, List.length_cons, List.length_cons]
+    · rw [if_neg c, List.length_cons, length_ins x l, List.length_cons]
+
+/-- Huffman's cost of a sorted list of weights (with fuel). -/
+def H : Nat → List Nat → Nat
+  | 0, _ => 0
+  | _ + 1, [] => 0
+  | _ + 1, [_] => 0
+  | k + 1, a :: b :: r => a + b + H k (ins (a + b) r)
+
+theorem H_zero (l : List Nat) : H 0 l = 0 unfolding H := by cases l <;> rfl
+theorem H_one (k a : Nat) : H (k + 1) [a] = 0 unfolding H := rfl
+theorem H_two (k a b : Nat) (r : List Nat) : H (k + 1) (a :: b :: r) = a + b + H k (ins (a + b) r) unfolding H := rfl
+
+/-! ## Entries `(weight, depth)` -/
+
+abbrev E := Nat × Nat
+
+def wts : List E → List Nat
+  | [] => []
+  | e :: l => e.1 :: wts l
+
+def deps : List E → List Nat
+  | [] => []
+  | e :: l => e.2 :: deps l
+
+def costE : List E → Nat
+  | [] => 0
+  | e :: l => e.1 * e.2 + costE l
+
+theorem wts_nil : wts [] = [] := by rw [wts]
+theorem wts_cons (e : E) (l : List E) : wts (e :: l) = e.1 :: wts l := by rw [wts]
+theorem wts_mk (a d : Nat) (l : List E) : wts ((a, d) :: l) = a :: wts l := by rw [wts]
+theorem deps_nil : deps [] = [] := by rw [deps]
+theorem deps_cons (e : E) (l : List E) : deps (e :: l) = e.2 :: deps l := by rw [deps]
+theorem deps_mk (a d : Nat) (l : List E) : deps ((a, d) :: l) = d :: deps l := by rw [deps]
+theorem costE_nil : costE [] = 0 := by rw [costE]
+theorem costE_cons (e : E) (l : List E) : costE (e :: l) = e.1 * e.2 + costE l := by rw [costE]
+theorem costE_mk (a d : Nat) (l : List E) : costE ((a, d) :: l) = a * d + costE l := by rw [costE]
+
+theorem wts_append : (A B : List E) → wts (A ++ B) = wts A ++ wts B
+  | [], B => by rw [List.nil_append, wts_nil, List.nil_append]
+  | e :: A, B => by rw [List.cons_append, wts_cons, wts_cons, wts_append A B, List.cons_append]
+
+theorem deps_append : (A B : List E) → deps (A ++ B) = deps A ++ deps B
+  | [], B => by rw [List.nil_append, deps_nil, List.nil_append]
+  | e :: A, B => by rw [List.cons_append, deps_cons, deps_cons, deps_append A B, List.cons_append]
+
+theorem costE_append : (A B : List E) → costE (A ++ B) = costE A + costE B
+  | [], B => by rw [List.nil_append, costE_nil]; omega
+  | e :: A, B => by rw [List.cons_append, costE_cons, costE_cons, costE_append A B]; omega
+
+theorem length_wts : (l : List E) → (wts l).length = l.length
+  | [] => by rw [wts_nil, List.length_nil, List.length_nil]
+  | e :: l => by rw [wts_cons, List.length_cons, List.length_cons, length_wts l]
+
+theorem length_deps : (l : List E) → (deps l).length = l.length
+  | [] => by rw [deps_nil, List.length_nil, List.length_nil]
+  | e :: l => by rw [deps_cons, List.length_cons, List.length_cons, length_deps l]
+
+theorem perm_wts {L L' : List E} (h : Perm L L') : Perm (wts L) (wts L') := by
+  induction h with
+  | nil => exact Perm.refl _
+  | cons e _ ih => rw [wts_cons, wts_cons]; exact Perm.cons _ ih
+  | swap e f l => rw [wts_cons, wts_cons, wts_cons, wts_cons]; exact Perm.swap _ _ _
+  | trans _ _ ih1 ih2 => exact Perm.trans ih1 ih2
+
+theorem perm_deps {L L' : List E} (h : Perm L L') : Perm (deps L) (deps L') := by
+  induction h with
+  | nil => exact Perm.refl _
+  | cons e _ ih => rw [deps_cons, deps_cons]; exact Perm.cons _ ih
+  | swap e f l => rw [deps_cons, deps_cons, deps_cons, deps_cons]; exact Perm.swap _ _ _
+  | trans _ _ ih1 ih2 => exact Perm.trans ih1 ih2
+
+theorem perm_costE {L L' : List E} (h : Perm L L') : costE L = costE L' := by
+  induction h with
+  | nil => rfl
+  | cons e _ ih => rw [costE_cons, costE_cons, ih]
+  | swap e f l => rw [costE_cons, costE_cons, costE_cons, costE_cons]; omega
+  | trans _ _ ih1 ih2 => rw [ih1, ih2]
+
+theorem mem_wts (a : Nat) : (L : List E) → a ∈ wts L → ∃ d, (a, d) ∈ L
+  | [], h => by rw [wts_nil] at h; cases h
+  | (w, d) :: L, h => by
+    rw [wts_mk] at h
+    cases List.mem_cons.mp h with
+    | inl e => rw [e]; exact ⟨d, List.mem_cons_self _ _⟩
+    | inr k => obtain ⟨d', m⟩ := mem_wts a L k; exact ⟨d', List.mem_cons_of_mem _ m⟩
+
+theorem mem_deps (M : Nat) : (L : List E) → M ∈ deps L → ∃ x, (x, M) ∈ L
+  | [], h => by rw [deps_nil] at h; cases h
+  | (w, d) :: L, h => by
+    rw [deps_mk] at h
+    cases List.mem_cons.mp h with
+    | inl e => rw [e]; exact ⟨w, List.mem_cons_self _ _⟩
+    | inr k => obtain ⟨x, m⟩ := mem_deps M L k; exact ⟨x, List.mem_cons_of_mem _ m⟩
+
+theorem wts_of_mem (x d : Nat) : (L : List E) → (x, d) ∈ L → x ∈ wts L ∧ d ∈ deps L
+  | [], h => by cases h
+  | (w, d') :: L, h => by
+    rw [wts_mk, deps_mk]
+    cases List.mem_cons.mp h with
+    | inl e => cases e; exact ⟨List.mem_cons_self _ _, List.mem_cons_self _ _⟩
+    | inr k =>
+      obtain ⟨h1, h2⟩ := wts_of_mem x d L k
+      exact ⟨List.mem_cons_of_mem _ h1, List.mem_cons_of_mem _ h2⟩
+
+/-! ## Sums over depths -/
+
+def sumN (f : Nat → Nat) : List Nat → Nat
+  | [] => 0
+  | d :: l => f d + sumN f l
+
+theorem sumN_nil (f : Nat → Nat) : sumN f [] = 0 := by rw [sumN]
+theorem sumN_cons (f : Nat → Nat) (d : Nat) (l : List Nat) : sumN f (d :: l) = f d + sumN f l := by rw [sumN]
+
+theorem perm_sumN (f : Nat → Nat) {l1 l2 : List Nat} (h : Perm l1 l2) : sumN f l1 = sumN f l2 := by
+  induction h with
+  | nil => rfl
+  | cons d _ ih => rw [sumN_cons, sumN_cons, ih]
+  | swap d e l => rw [sumN_cons, sumN_cons, sumN_cons, sumN_cons]; omega
+  | trans _ _ ih1 ih2 => rw [ih1, ih2]
+
+def kr (D d : Nat) : Nat := 2 ^ (D - d)
+def isM (M d : Nat) : Nat := if d = M then 1 else 0
+def hlf (M d : Nat) : Nat := if d = M then 0 else 2 ^ (M - d - 1)
+
+theorem kr_eq (D d : Nat) : kr D d = 2 ^ (D - d) := by rw [kr]
+theorem isM_eq (M d : Nat) : isM M d = if d = M then 1 else 0 := by rw [isM]
+theorem hlf_eq (M d : Nat) : hlf M d = if d = M then 0 else 2 ^ (M - d - 1) := by rw [hlf]
+
+theorem kr_scale (M D : Nat) (hMD : M ≤ D) : (l : List Nat) → (∀ d, d ∈ l → d ≤ M) →
+    sumN (kr D) l = 2 ^ (D - M) * sumN (kr M) l
+  | [], _ => by rw [sumN_nil, sumN_nil, Nat.mul_zero]
+  | d :: l, h => by
+    rw [sumN_cons, sumN_cons, kr_scale M D hMD l (fun x m => h x (List.mem_cons_of_mem d m)), Nat.mul_add,
+      kr_eq, kr_eq, ← Nat.pow_add]
+    have hd := h d (List.mem_cons_self d l)
+    rw [show D - M + (M - d) = D - d by omega]
+
+theorem kr_zero : (l : List Nat) → (∀ d, d ∈ l → d ≤ 0) → sumN (kr 0) l = l.length
+  | [], _ => by rw [sumN_nil, List.length_nil]
+  | d :: l, h => by
+    rw [sumN_cons, kr_zero l (fun x m => h x (List.mem_cons_of_mem d m)), kr_eq, List.length_cons,
+      show 0 - d = 0 by omega, Nat.pow_zero_eq]
+    omega
+
+theorem kr_parity (M : Nat) : (l : List Nat) → (∀ d, d ∈ l → d ≤ M) →
+    sumN (kr M) l = sumN (isM M) l + 2 * sumN (hlf M) l
+  | [], _ => by rw [sumN_nil, sumN_nil, sumN_nil]; omega
+  | d :: l, h => by
+    rw [sumN_cons, sumN_cons, sumN_cons, kr_parity M l (fun x m => h x (List.mem_cons_of_mem d m)),
+      kr_eq, isM_eq, hlf_eq]
+    have hd := h d (List.mem_cons_self d l)
+    by_cases e : d = M
+    · rw [if_pos e, if_pos e, e, Nat.sub_self, Nat.pow_zero_eq]; omega
+    · rw [if_neg e, if_neg e, show M - d = (M - d - 1) + 1 by omega, Nat.pow_succ_eq]; omega
+
+theorem isM_pos (M : Nat) : (l : List Nat) → M ∈ l → 1 ≤ sumN (isM M) l
+  | [], h => by cases h
+  | d :: l, h => by
+    rw [sumN_cons, isM_eq]
+    cases List.mem_cons.mp h with
+    | inl e => rw [if_pos e.symm]; omega
+    | inr k => have := isM_pos M l k; omega
+
+theorem mem_of_isM (M : Nat) : (l : List Nat) → 1 ≤ sumN (isM M) l → M ∈ l
+  | [], h => by rw [sumN_nil] at h; omega
+  | d :: l, h => by
+    rw [sumN_cons, isM_eq] at h
+    by_cases e : d = M
+    · rw [e]; exact List.mem_cons_self M l
+    · rw [if_neg e] at h; exact List.mem_cons_of_mem d (mem_of_isM M l (by omega))
+
+def maxL : List Nat → Nat
+  | [] => 0
+  | d :: l => if d ≤ maxL l then maxL l else d
+
+theorem maxL_nil : maxL [] = 0 := by rw [maxL]
+theorem maxL_cons (d : Nat) (l : List Nat) : maxL (d :: l) = if d ≤ maxL l then maxL l else d := by rw [maxL]
+
+theorem le_maxL : (l : List Nat) → ∀ x, x ∈ l → x ≤ maxL l
+  | [], x, h => by cases h
+  | d :: l, x, h => by
+    rw [maxL_cons]
+    have ih := le_maxL l x
+    by_cases c : d ≤ maxL l
+    · rw [if_pos c]
+      cases List.mem_cons.mp h with
+      | inl e => rw [e]; exact c
+      | inr k => exact ih k
+    · rw [if_neg c]
+      cases List.mem_cons.mp h with
+      | inl e => rw [e]; exact Nat.le_refl d
+      | inr k => have := ih k; omega
+
+theorem maxL_mem : (l : List Nat) → l ≠ [] → maxL l ∈ l
+  | [], h => (h rfl).elim
+  | d :: l, _ => by
+    rw [maxL_cons]
+    by_cases c : d ≤ maxL l
+    · rw [if_pos c]
+      cases l with
+      | nil => rw [maxL_nil] at c ⊢; rw [show d = 0 by omega]; exact List.mem_cons_self 0 []
+      | cons e l' => exact List.mem_cons_of_mem d (maxL_mem (e :: l') (fun x => by cases x))
+    · rw [if_neg c]; exact List.mem_cons_self d l
+
+/-! ## The exchange argument -/
+
+theorem exch (w x d M : Nat) (h1 : w ≤ x) (h2 : d ≤ M) : w * M + x * d ≤ w * d + x * M := by
+  obtain ⟨p, hp⟩ : ∃ p, x = w + p := ⟨x - w, by omega⟩
+  obtain ⟨q, hq⟩ : ∃ q, M = d + q := ⟨M - d, by omega⟩
+  rw [hp, hq]
+  have : w * d + (w + p) * (d + q) = w * (d + q) + (w + p) * d + p * q := by ring
+  omega
+
+/-- Moving the lightest weight to a deepest entry never raises the cost. -/
+theorem swap_down (w d M : Nat) (L1 : List E) (hmin : ∀ x, x ∈ wts L1 → w ≤ x) (hd : d ≤ M)
+    (hm : d = M ∨ M ∈ deps L1) :
+    ∃ L1', wts L1' = wts L1 ∧ Perm (deps ((w, M) :: L1')) (deps ((w, d) :: L1)) ∧
+      costE ((w, M) :: L1') ≤ costE ((w, d) :: L1) := by
+  by_cases e : d = M
+  · rw [e]; exact ⟨L1, rfl, Perm.refl _, Nat.le_refl _⟩
+  · have hM : M ∈ deps L1 := hm.resolve_left e
+    obtain ⟨x, hx⟩ := mem_deps M L1 hM
+    obtain ⟨A, B, eL⟩ := split_mem L1 hx
+    have wx := (wts_of_mem x M L1 hx).1
+    refine ⟨A ++ (x, d) :: B, ?_, ?_, ?_⟩
+    · rw [eL, wts_append, wts_append, wts_mk, wts_mk]
+    · rw [eL, deps_mk, deps_mk, deps_append, deps_append, deps_mk, deps_mk]
+      exact Perm.trans (Perm.cons M (Perm.symm (Perm.middle d (deps A) (deps B))))
+        (Perm.trans (Perm.swap d M _) (Perm.cons d (Perm.middle M (deps A) (deps B))))
+    · rw [eL, costE_mk, costE_mk, costE_append, costE_append, costE_mk, costE_mk]
+      have := exch w x d M (hmin x wx) hd
+      omega
+
+/-- Put the two lightest weights at the maximum depth. -/
+theorem reduce (L : List E) (a b M : Nat) (R : List Nat) (hS : Asc (a :: b :: R)) (hw : Same (wts L) (a :: b :: R))
+    (hb : ∀ d, d ∈ deps L → d ≤ M) (h2 : 2 ≤ sumN (isM M) (deps L)) :
+    ∃ L2, Same (wts L2) R ∧ Perm (M :: M :: deps L2) (deps L) ∧ costE ((a, M) :: (b, M) :: L2) ≤ costE L := by
+  -- the entry of `a`
+  have ma : a ∈ wts L := same_mem (same_symm hw) (List.mem_cons_self a _)
+  obtain ⟨da, hda⟩ := mem_wts a L ma
+  obtain ⟨A, B, eL⟩ := split_mem L hda
+  have P1 : Perm L ((a, da) :: (A ++ B)) := by rw [eL]; exact Perm.symm (Perm.middle (a, da) A B)
+  have w1 : Same (wts (A ++ B)) (b :: R) := by
+    have s := same_trans (perm_same (Perm.symm (perm_wts P1))) hw
+    rw [wts_mk] at s
+    exact same_cons_inv a s
+  have hmin1 : ∀ x, x ∈ wts (A ++ B) → a ≤ x := fun x m => asc_min a (b :: R) hS x (same_mem w1 m)
+  have D1 : Perm (deps L) (da :: deps (A ++ B)) := by have := perm_deps P1; rw [deps_mk] at this; exact this
+  have hda' : da ≤ M := hb da ((Perm.symm D1).mem (List.mem_cons_self da _))
+  have c1 : 2 ≤ sumN (isM M) (da :: deps (A ++ B)) := by rw [← perm_sumN (isM M) D1]; exact h2
+  have hm1 : da = M ∨ M ∈ deps (A ++ B) := by
+    by_cases e : da = M
+    · exact Or.inl e
+    · rw [sumN_cons, isM_eq, if_neg e] at c1
+      exact Or.inr (mem_of_isM M _ (by omega))
+  obtain ⟨L1', wL1, dL1, cL1⟩ := swap_down a da M (A ++ B) hmin1 hda' hm1
+  rw [deps_mk, deps_mk] at dL1
+  -- the entry of `b`
+  have w1' : Same (wts L1') (b :: R) := by rw [wL1]; exact w1
+  have mb : b ∈ wts L1' := same_mem (same_symm w1') (List.mem_cons_self b R)
+  obtain ⟨db, hdb⟩ := mem_wts b L1' mb
+  obtain ⟨C, F, eL1⟩ := split_mem L1' hdb
+  have P2 : Perm L1' ((b, db) :: (C ++ F)) := by rw [eL1]; exact Perm.symm (Perm.middle (b, db) C F)
+  have w2 : Same (wts (C ++ F)) R := by
+    have s := same_trans (perm_same (Perm.symm (perm_wts P2))) w1'
+    rw [wts_mk] at s
+    exact same_cons_inv b s
+  have hmin2 : ∀ x, x ∈ wts (C ++ F) → b ≤ x := fun x m => asc_min b R (asc_tail hS) x (same_mem w2 m)
+  have D2 : Perm (deps L1') (db :: deps (C ++ F)) := by have := perm_deps P2; rw [deps_mk] at this; exact this
+  have chain : Perm (M :: deps L1') (deps L) := Perm.trans dL1 (Perm.symm D1)
+  have hdb' : db ≤ M :=
+    hb db (chain.mem (List.mem_cons_of_mem M ((Perm.symm D2).mem (List.mem_cons_self db _))))
+  have c2 : 2 ≤ sumN (isM M) (M :: deps L1') := by rw [perm_sumN (isM M) chain]; exact h2
+  rw [sumN_cons, isM_eq, if_pos rfl, perm_sumN (isM M) D2] at c2
+  have hm2 : db = M ∨ M ∈ deps (C ++ F) := by
+    by_cases e : db = M
+    · exact Or.inl e
+    · rw [sumN_cons, isM_eq, if_neg e] at c2
+      exact Or.inr (mem_of_isM M _ (by omega))
+  obtain ⟨L2', wL2, dL2, cL2⟩ := swap_down b db M (C ++ F) hmin2 hdb' hm2
+  rw [deps_mk, deps_mk] at dL2
+  refine ⟨L2', by rw [wL2]; exact w2, ?_, ?_⟩
+  · exact Perm.trans (Perm.cons M dL2) (Perm.trans (Perm.cons M (Perm.symm D2)) chain)
+  · have e1 : costE L = costE ((a, da) :: (A ++ B)) := perm_costE P1
+    have e2 : costE L1' = costE ((b, db) :: (C ++ F)) := perm_costE P2
+    rw [costE_mk] at cL1 ⊢
+    rw [e1]
+    omega
+
+/-! ## The lower bound -/
+
+theorem lower : (k : Nat) → ∀ (L : List E) (S : List Nat) (D : Nat), L.length ≤ k + 1 → 1 ≤ L.length → Asc S →
+    Same (wts L) S → (∀ d, d ∈ deps L → d ≤ D) → sumN (kr D) (deps L) = 2 ^ D → H k S ≤ costE L
+  | 0, L, S, D, _, _, _, _, _, _ => by rw [H_zero]; omega
+  | k + 1, L, S, D, hl, h1, hS, hw, hb, hK => by
+    have lS : S.length = L.length := by rw [← same_length _ _ hw, length_wts]
+    match S, hS, hw, lS with
+    | [], _, _, lS => rw [List.length_nil] at lS; omega
+    | [w], _, _, _ => rw [H_one]; omega
+    | a :: b :: R, hS, hw, lS =>
+      rw [H_two]
+      rw [List.length_cons, List.length_cons] at lS
+      have dne : deps L ≠ [] := by
+        intro e; have := length_deps L; rw [e, List.length_nil] at this; omega
+      have hbM : ∀ d, d ∈ deps L → d ≤ maxL (deps L) := le_maxL (deps L)
+      have mM := maxL_mem (deps L) dne
+      have hMD : maxL (deps L) ≤ D := hb _ mM
+      have hKM : sumN (kr (maxL (deps L))) (deps L) = 2 ^ maxL (deps L) := by
+        have sc := kr_scale _ D hMD (deps L) hbM
+        rw [hK, show D = (D - maxL (deps L)) + maxL (deps L) by omega, Nat.pow_add,
+          show D - maxL (deps L) + maxL (deps L) - maxL (deps L) = D - maxL (deps L) by omega] at sc
+        have pp := Nat.pos_pow (show 0 < 2 by omega) (D - maxL (deps L))
+        rw [Nat.mul_comm (2 ^ (D - maxL (deps L))), Nat.mul_comm (2 ^ (D - maxL (deps L)))] at sc
+        exact (Nat.eq_of_mul_eq_mul pp sc).symm
+      generalize hMg : maxL (deps L) = M at hbM mM hKM hMD
+      have hM1 : 1 ≤ M := by
+        by_cases z : M = 0
+        · rw [z] at hbM hKM
+          rw [kr_zero (deps L) hbM, length_deps, Nat.pow_zero_eq] at hKM
+          omega
+        · omega
+      have h2 : 2 ≤ sumN (isM M) (deps L) := by
+        have par := kr_parity M (deps L) hbM
+        have pos := isM_pos M (deps L) mM
+        rw [hKM] at par
+        have p2 : 2 ^ (M - 1 + 1) = 2 ^ (M - 1) * 2 := Nat.pow_succ_eq 2 (M - 1)
+        rw [show M - 1 + 1 = M by omega] at p2
+        omega
+      obtain ⟨L2, w2, d2, c2⟩ := reduce L a b M R hS hw hbM h2
+      have lR : L2.length = R.length := by rw [← length_wts L2]; exact same_length _ _ w2
+      have bL2 : ∀ d, d ∈ deps L2 → d ≤ M :=
+        fun d m => hbM d (d2.mem (List.mem_cons_of_mem M (List.mem_cons_of_mem M m)))
+      have kL2 : 2 + sumN (kr M) (deps L2) = 2 ^ M := by
+        have := perm_sumN (kr M) d2
+        rw [sumN_cons, sumN_cons, kr_eq, Nat.sub_self, Nat.pow_zero_eq, hKM] at this
+        omega
+      have ih := lower k ((a + b, M - 1) :: L2) (ins (a + b) R) M
+        (by rw [List.length_cons]; omega) (by rw [List.length_cons]; omega)
+        (asc_ins (a + b) R (asc_tail (asc_tail hS)))
+        (by rw [wts_mk]; intro x; rw [cnt_ins, cnt_cons, cnt_cons, w2 x])
+        (by
+          rw [deps_mk]
+          intro d m
+          cases List.mem_cons.mp m with
+          | inl e => omega
+          | inr k => exact bL2 d k)
+        (by rw [deps_mk, sumN_cons, kr_eq, show M - (M - 1) = 1 by omega]; exact kL2)
+      rw [costE_mk] at ih
+      rw [costE_mk, costE_mk] at c2
+      obtain ⟨m, hm⟩ : ∃ m, M = m + 1 := ⟨M - 1, by omega⟩
+      rw [hm, show m + 1 - 1 = m by omega] at ih
+      rw [hm] at c2
+      have : (a + b) * m + a + b = a * (m + 1) + b * (m + 1) := by ring
+      omega
+
+/-! ## Trees -/
+
+inductive WT where
+  | leaf (w : Nat)
+  | node (l r : WT)
+
+open WT
+
+def wt : WT → Nat
+  | leaf w => w
+  | node l r => wt l + wt r
+
+/-- Sum over internal nodes of their weight: the cost `Σ wᵢ·dᵢ` (`cost_ents`). -/
+def icost : WT → Nat
+  | leaf _ => 0
+  | node l r => icost l + icost r + wt l + wt r
+
+def lw : WT → List Nat
+  | leaf w => [w]
+  | node l r => lw l ++ lw r
+
+def ht : WT → Nat
+  | leaf _ => 0
+  | node l r => (if ht l ≤ ht r then ht r else ht l) + 1
+
+/-- The leaves as `(weight, depth)` entries, below depth `d`. -/
+def ents (d : Nat) : WT → List E
+  | leaf w => [(w, d)]
+  | node l r => ents (d + 1) l ++ ents (d + 1) r
+
+theorem wt_leaf (w : Nat) : wt (leaf w) = w unfolding wt := rfl
+theorem wt_node (l r : WT) : wt (node l r) = wt l + wt r unfolding wt := rfl
+theorem icost_leaf (w : Nat) : icost (leaf w) = 0 := by rw [icost]
+theorem icost_node (l r : WT) : icost (node l r) = icost l + icost r + wt l + wt r := by rw [icost]
+theorem lw_leaf (w : Nat) : lw (leaf w) = [w] := by rw [lw]
+theorem lw_node (l r : WT) : lw (node l r) = lw l ++ lw r := by rw [lw]
+theorem ht_node (l r : WT) : ht (node l r) = (if ht l ≤ ht r then ht r else ht l) + 1 := by rw [ht]
+theorem ents_leaf (d w : Nat) : ents d (leaf w) = [(w, d)] := by rw [ents]
+theorem ents_node (d : Nat) (l r : WT) : ents d (node l r) = ents (d + 1) l ++ ents (d + 1) r := by rw [ents]
+
+theorem ht_l (l r : WT) : ht l + 1 ≤ ht (node l r) := by
+  rw [ht_node]; by_cases c : ht l ≤ ht r
+  · rw [if_pos c]; omega
+  · rw [if_neg c]; omega
+theorem ht_r (l r : WT) : ht r + 1 ≤ ht (node l r) := by
+  rw [ht_node]; by_cases c : ht l ≤ ht r
+  · rw [if_pos c]; omega
+  · rw [if_neg c]; omega
+
+theorem wts_ents : (t : WT) → (d : Nat) → wts (ents d t) = lw t
+  | leaf w, d => by rw [ents_leaf, wts_mk, wts_nil, lw_leaf]
+  | node l r, d => by rw [ents_node, wts_append, wts_ents l, wts_ents r, lw_node]
+
+/-- **`icost` is the weighted depth.** -/
+theorem cost_ents : (t : WT) → (d : Nat) → costE (ents d t) = d * wt t + icost t
+  | leaf w, d => by rw [ents_leaf, costE_mk, costE_nil, icost_leaf, wt_leaf]; ring
+  | node l r, d => by
+    rw [ents_node, costE_append, cost_ents l, cost_ents r, icost_node, wt_node]; ring
+
+theorem ents_bound : (t : WT) → (d : Nat) → ∀ x, x ∈ deps (ents d t) → x ≤ d + ht t
+  | leaf w, d, x, m => by
+    rw [ents_leaf, deps_mk, deps_nil] at m
+    cases List.mem_cons.mp m with
+    | inl e => rw [e]; omega
+    | inr k => cases k
+  | node l r, d, x, m => by
+    rw [ents_node, deps_append] at m
+    have h1 := ht_l l r
+    have h2 := ht_r l r
+    cases List.mem_append.mp m with
+    | inl k => have := ents_bound l (d + 1) x k; omega
+    | inr k => have := ents_bound r (d + 1) x k; omega
+
+theorem sumN_append (f : Nat → Nat) : (A B : List Nat) → sumN f (A ++ B) = sumN f A + sumN f B
+  | [], B => by rw [List.nil_append, sumN_nil]; omega
+  | d :: A, B => by rw [List.cons_append, sumN_cons, sumN_cons, sumN_append f A B]; omega
+
+/-- **Kraft's equality** for a full binary tree. -/
+theorem kraft_ents (D : Nat) : (t : WT) → (d : Nat) → d + ht t ≤ D → sumN (kr D) (deps (ents d t)) = 2 ^ (D - d)
+  | leaf w, d, _ => by rw [ents_leaf, deps_mk, deps_nil, sumN_cons, sumN_nil, kr_eq]; omega
+  | node l r, d, h => by
+    have h1 := ht_l l r
+    have h2 := ht_r l r
+    rw [ents_node, deps_append, sumN_append, kraft_ents D l (d + 1) (by omega), kraft_ents D r (d + 1) (by omega)]
+    have p := Nat.pow_succ_eq 2 (D - (d + 1))
+    rw [show D - (d + 1) + 1 = D - d by omega] at p
+    omega
+
+theorem length_ents : (t : WT) → (d : Nat) → 1 ≤ (ents d t).length
+  | leaf w, d => by rw [ents_leaf, List.length_cons]; omega
+  | node l r, d => by
+    rw [ents_node, List.length_append]; have := length_ents l (d + 1); omega
+
+/-- Every tree with weights `S` costs at least Huffman's `H`. -/
+theorem tree_lower (t : WT) (S : List Nat) (k : Nat) (hS : Asc S) (hw : Same (lw t) S) (hk : S.length ≤ k + 1) :
+    H k S ≤ icost t := by
+  have hlen : (ents 0 t).length = S.length := by rw [← length_wts, wts_ents]; exact same_length _ _ hw
+  have := lower k (ents 0 t) S (ht t) (by omega) (length_ents t 0) hS (by rw [wts_ents]; exact hw)
+    (fun x m => by have := ents_bound t 0 x m; omega)
+    (by rw [kraft_ents (ht t) t 0 (by omega), Nat.sub_zero])
+  rw [cost_ents, Nat.zero_mul, Nat.zero_add] at this
+  exact this
+
+/-! ## Huffman's construction -/
+
+def insT (x : WT) : List WT → List WT
+  | [] => [x]
+  | y :: f => if wt x ≤ wt y then x :: y :: f else y :: insT x f
+
+def roots : List WT → List Nat
+  | [] => []
+  | t :: f => wt t :: roots f
+
+def sumIc : List WT → Nat
+  | [] => 0
+  | t :: f => icost t + sumIc f
+
+def lwF : List WT → List Nat
+  | [] => []
+  | t :: f => lw t ++ lwF f
+
+theorem insT_nil (x : WT) : insT x [] = [x] := by rw [insT]
+theorem insT_cons (x y : WT) (f : List WT) : insT x (y :: f) = if wt x ≤ wt y then x :: y :: f else y :: insT x f := by
+  rw [insT]
+theorem roots_nil : roots [] = [] := by rw [roots]
+theorem roots_cons (t : WT) (f : List WT) : roots (t :: f) = wt t :: roots f := by rw [roots]
+theorem sumIc_nil : sumIc [] = 0 := by rw [sumIc]
+theorem sumIc_cons (t : WT) (f : List WT) : sumIc (t :: f) = icost t + sumIc f := by rw [sumIc]
+theorem lwF_nil : lwF [] = [] := by rw [lwF]
+theorem lwF_cons (t : WT) (f : List WT) : lwF (t :: f) = lw t ++ lwF f := by rw [lwF]
+
+theorem roots_insT (x : WT) : (f : List WT) → roots (insT x f) = ins (wt x) (roots f)
+  | [] => by rw [insT_nil, roots_cons, roots_nil, ins_nil]
+  | y :: f => by
+    rw [insT_cons, roots_cons, ins_cons]
+    by_cases c : wt x ≤ wt y
+    · rw [if_pos c, if_pos c, roots_cons, roots_cons]
+    · rw [if_neg c, if_neg c, roots_cons, roots_insT x f]
+
+theorem sumIc_insT (x : WT) : (f : List WT) → sumIc (insT x f) = icost x + sumIc f
+  | [] => by rw [insT_nil, sumIc_cons, sumIc_nil]
+  | y :: f => by
+    rw [insT_cons]
+    by_cases c : wt x ≤ wt y
+    · rw [if_pos c, sumIc_cons, sumIc_cons]
+    · rw [if_neg c, sumIc_cons, sumIc_insT x f, sumIc_cons]; omega
+
+theorem lwF_insT (x : WT) : (f : List WT) → Same (lwF (insT x f)) (lw x ++ lwF f)
+  | [] => by rw [insT_nil]; intro z; rw [lwF_cons]
+  | y :: f => by
+    rw [insT_cons]
+    by_cases c : wt x ≤ wt y
+    · rw [if_pos c]; intro z; rw [lwF_cons]
+    · rw [if_neg c]
+      intro z
+      have ih := lwF_insT x f z
+      rw [lwF_cons, lwF_cons, cnt_append, ih, cnt_append, cnt_append, cnt_append]
+      omega
+
+theorem length_insT (x : WT) : (f : List WT) → (insT x f).length = f.length + 1
+  | [] => by rw [insT_nil, List.length_cons, List.length_nil]
+  | y :: f => by
+    rw [insT_cons]
+    by_cases c : wt x ≤ wt y
+    · rw [if_pos c, List.length_cons, List.length_cons]
+    · rw [if_neg c, List.length_cons, length_insT x f, List.length_cons]
+
+/-- Join the two lightest trees until one is left (fuel `k`). -/
+def build : Nat → List WT → WT
+  | _, [] => leaf 0
+  | _, [t] => t
+  | 0, t :: _ :: _ => t
+  | k + 1, t :: u :: f => build k (insT (node t u) f)
+
+theorem build_one (k : Nat) (t : WT) : build k [t] = t unfolding build := by cases k <;> rfl
+theorem build_step (k : Nat) (t u : WT) (f : List WT) : build (k + 1) (t :: u :: f) = build k (insT (node t u) f)
+  unfolding build := rfl
+
+theorem build_spec : (k : Nat) → ∀ (f : List WT), 1 ≤ f.length → f.length ≤ k + 1 →
+    icost (build k f) = sumIc f + H k (roots f) ∧ Same (lw (build k f)) (lwF f)
+  | k, [], h, _ => by rw [List.length_nil] at h; omega
+  | k, [t], _, _ => by
+    rw [build_one, sumIc_cons, sumIc_nil, roots_cons, roots_nil, lwF_cons, lwF_nil, List.append_nil]
+    cases k with
+    | zero => rw [H_zero]; exact ⟨rfl, fun z => rfl⟩
+    | succ k => rw [H_one]; exact ⟨rfl, fun z => rfl⟩
+  | 0, t :: u :: f, _, hl => by rw [List.length_cons, List.length_cons] at hl; omega
+  | k + 1, t :: u :: f, _, hl => by
+    rw [build_step]
+    rw [List.length_cons, List.length_cons] at hl
+    obtain ⟨ih1, ih2⟩ := build_spec k (insT (node t u) f) (by rw [length_insT]; omega) (by rw [length_insT]; omega)
+    rw [sumIc_insT, roots_insT, icost_node, wt_node] at ih1
+    rw [roots_cons, roots_cons, H_two, sumIc_cons, sumIc_cons]
+    refine ⟨by rw [ih1]; omega, fun z => ?_⟩
+    rw [ih2 z, lwF_insT (node t u) f z, cnt_append, lw_node, cnt_append, lwF_cons, lwF_cons, cnt_append, cnt_append]
+    omega
+
+def leafs : List Nat → List WT
+  | [] => []
+  | w :: l => leaf w :: leafs l
+
+theorem leafs_nil : leafs [] = [] := by rw [leafs]
+theorem leafs_cons (w : Nat) (l : List Nat) : leafs (w :: l) = leaf w :: leafs l := by rw [leafs]
+
+theorem leafs_facts : (S : List Nat) →
+    roots (leafs S) = S ∧ sumIc (leafs S) = 0 ∧ lwF (leafs S) = S ∧ (leafs S).length = S.length
+  | [] => by rw [leafs_nil, roots_nil, sumIc_nil, lwF_nil]; exact ⟨rfl, rfl, rfl, by rw [List.length_nil, List.length_nil]⟩
+  | w :: l => by
+    obtain ⟨a, b, c, d⟩ := leafs_facts l
+    rw [leafs_cons, roots_cons, sumIc_cons, lwF_cons, a, b, c, icost_leaf, wt_leaf, lw_leaf, List.length_cons, d,
+      List.length_cons]
+    exact ⟨by rfl, by omega, by rw [List.cons_append, List.nil_append], by omega⟩
+
+/-- Huffman's tree for a sorted list of weights. -/
+def huff (S : List Nat) : WT := build S.length (leafs S)
+
+/-- **Huffman's tree is optimal**: it has the given leaf weights, its cost is
+`H`, and no tree with the same leaf weights costs less. -/
+theorem huffman_optimal (S : List Nat) (hS : Asc S) (hne : 1 ≤ S.length) :
+    Same (lw (huff S)) S ∧ icost (huff S) = H S.length S ∧ ∀ t, Same (lw t) S → icost (huff S) ≤ icost t
+    unfolding huff := by
+  obtain ⟨r, s, l, n⟩ := leafs_facts S
+  obtain ⟨h1, h2⟩ := build_spec S.length (leafs S) (by rw [n]; exact hne) (by rw [n]; omega)
+  rw [r, s, Nat.zero_add] at h1
+  rw [l] at h2
+  refine ⟨h2, h1, fun t ht => ?_⟩
+  rw [h1]
+  exact tree_lower t S S.length hS ht (by omega)
+
+end HuffmanOpt
+end Leecs

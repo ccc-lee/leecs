@@ -1,0 +1,270 @@
+/-! # Greedy graph coloring
+
+Vertices are colored one after another; each gets the least color not used by
+its already-colored neighbors (the idea behind register allocation by graph
+coloring: colors are registers, edges are interferences).
+- `mex_not_mem`, `mex_le`: the least missing number of a list `l` is not in
+  `l` and is at most `|l|` (pigeonhole, `cover`);
+- **`greedy_proper`**: on a symmetric graph without loops, adjacent colored
+  vertices get different colors;
+- **`greedy_bound`**: a vertex of degree `d` gets a color `≤ d`, so at most
+  `Δ + 1` colors are used;
+- `greedy_colored`: every listed vertex is colored. -/
+import Std.Arith
+import Std.List
+import Leecs.Complexity.VertexCover
+
+namespace Leecs
+namespace Coloring
+
+open Leecs.VertexCover (rm rm_length mem_rm)
+
+/-! ## The least missing number -/
+
+def upto : Nat → List Nat
+  | 0 => [0]
+  | n + 1 => upto n ++ [n + 1]
+
+theorem mem_upto : (n k : Nat) → k ≤ n → k ∈ upto n
+  | 0, k, h => by rw [upto]; have : k = 0 := by omega
+                  rw [this]; exact List.mem_cons_self 0 []
+  | n + 1, k, h => by
+    rw [upto]
+    by_cases e : k = n + 1
+    · rw [e]; exact List.mem_append_right _ (List.mem_cons_self _ _)
+    · exact List.mem_append_left _ (mem_upto n k (by omega))
+
+theorem le_of_upto : (n k : Nat) → k ∈ upto n → k ≤ n
+  | 0, k, m => by
+    rw [upto] at m
+    cases List.mem_cons.mp m with
+    | inl e => omega
+    | inr k2 => cases k2
+  | n + 1, k, m => by
+    rw [upto] at m
+    cases List.mem_append.mp m with
+    | inl k2 => have := le_of_upto n k k2; omega
+    | inr k2 =>
+      cases List.mem_cons.mp k2 with
+      | inl e => omega
+      | inr k3 => cases k3
+
+/-- A list containing `0, …, n` has more than `n` entries. -/
+theorem cover : (n : Nat) → (l : List Nat) → (∀ k, k ≤ n → k ∈ l) → n + 1 ≤ l.length
+  | 0, l, h => by
+    have m := h 0 (Nat.le_refl 0)
+    cases l with
+    | nil => cases m
+    | cons x l => rw [List.length_cons]; omega
+  | n + 1, l, h => by
+    have m := h (n + 1) (Nat.le_refl _)
+    have ih := cover n (rm (n + 1) l) (fun k hk => mem_rm (n + 1) k (by omega) l (h k (by omega)))
+    have := rm_length (n + 1) l m
+    omega
+
+def memB (k : Nat) : List Nat → Bool
+  | [] => false
+  | x :: l => if x = k then true else memB k l
+
+theorem memB_iff (k : Nat) : (l : List Nat) → (memB k l = true ↔ k ∈ l)
+  | [] => by
+    rw [memB]
+    exact ⟨fun h => (Bool.false_ne_true h).elim, fun m => by cases m⟩
+  | x :: l => by
+    rw [memB]
+    by_cases e : x = k
+    · rw [if_pos e]
+      exact ⟨fun _ => by rw [e]; exact List.mem_cons_self k l, fun _ => rfl⟩
+    · rw [if_neg e]
+      refine ⟨fun h => List.mem_cons_of_mem x ((memB_iff k l).mp h), fun m => ?_⟩
+      cases List.mem_cons.mp m with
+      | inl e2 => exact (e e2.symm).elim
+      | inr k2 => exact (memB_iff k l).mpr k2
+
+def firstNot (l : List Nat) : List Nat → Option Nat
+  | [] => none
+  | k :: ks => if memB k l = true then firstNot l ks else some k
+
+theorem firstNot_some (l : List Nat) : (ks : List Nat) → (k : Nat) → firstNot l ks = some k → k ∈ ks ∧ ¬ k ∈ l
+  | [], k, h => by rw [firstNot] at h; cases h
+  | x :: ks, k, h => by
+    rw [firstNot] at h
+    by_cases m : memB x l = true
+    · rw [if_pos m] at h
+      have r := firstNot_some l ks k h
+      exact ⟨List.mem_cons_of_mem x r.1, r.2⟩
+    · rw [if_neg m] at h
+      cases h
+      exact ⟨List.mem_cons_self _ _, fun mm => m ((memB_iff x l).mpr mm)⟩
+
+theorem firstNot_none (l : List Nat) : (ks : List Nat) → firstNot l ks = none → ∀ k, k ∈ ks → k ∈ l
+  | [], _, k, m => by cases m
+  | x :: ks, h, k, m => by
+    rw [firstNot] at h
+    by_cases mx : memB x l = true
+    · rw [if_pos mx] at h
+      cases List.mem_cons.mp m with
+      | inl e => rw [e]; exact (memB_iff x l).mp mx
+      | inr k2 => exact firstNot_none l ks h k k2
+    · rw [if_neg mx] at h; cases h
+
+def getO : Option Nat → Nat
+  | some k => k
+  | none => 0
+
+/-- The least number not in `l`. -/
+def mex (l : List Nat) : Nat := getO (firstNot l (upto l.length))
+
+theorem mex_spec (l : List Nat) : ¬ mex l ∈ l ∧ mex l ≤ l.length unfolding mex := by
+  show ¬ getO (firstNot l (upto l.length)) ∈ l ∧ getO (firstNot l (upto l.length)) ≤ l.length
+  cases h : firstNot l (upto l.length) with
+  | none =>
+    have all := firstNot_none l _ h
+    have := cover l.length l (fun k hk => all k (mem_upto _ k hk))
+    omega
+  | some k =>
+    have r := firstNot_some l _ k h
+    rw [getO]
+    exact ⟨r.2, le_of_upto _ k r.1⟩
+
+/-! ## Colorings -/
+
+abbrev Col := List (Nat × Nat)
+
+def getC : Col → Nat → Option Nat
+  | [], _ => none
+  | p :: c, v => if p.1 = v then some p.2 else getC c v
+
+theorem getC_cons (w k : Nat) (c : Col) (v : Nat) : getC ((w, k) :: c) v = if w = v then some k else getC c v := by
+  rw [getC]
+
+def consOpt : Option Nat → List Nat → List Nat
+  | some k, l => k :: l
+  | none, l => l
+
+/-- Colors of the colored vertices among `vs`. -/
+def used (c : Col) : List Nat → List Nat
+  | [] => []
+  | v :: vs => consOpt (getC c v) (used c vs)
+
+theorem used_len (c : Col) : (vs : List Nat) → (used c vs).length ≤ vs.length
+  | [] => by rw [used, List.length_nil]; omega
+  | v :: vs => by
+    rw [used, List.length_cons]
+    have := used_len c vs
+    cases getC c v with
+    | none => rw [consOpt]; omega
+    | some k => rw [consOpt, List.length_cons]; omega
+
+theorem mem_used (c : Col) (u k : Nat) : (vs : List Nat) → u ∈ vs → getC c u = some k → k ∈ used c vs
+  | [], m, _ => by cases m
+  | v :: vs, m, h => by
+    rw [used]
+    cases List.mem_cons.mp m with
+    | inl e => rw [← e, h, consOpt]; exact List.mem_cons_self _ _
+    | inr m2 =>
+      have ih := mem_used c u k vs m2 h
+      cases getC c v with
+      | none => rw [consOpt]; exact ih
+      | some j => rw [consOpt]; exact List.mem_cons_of_mem _ ih
+
+variable (adj : Nat → List Nat)
+
+def greedy : Col → List Nat → Col
+  | c, [] => c
+  | c, w :: ws => greedy ((w, mex (used c (adj w))) :: c) ws
+
+theorem greedy_nil (c : Col) : greedy adj c [] = c := by rw [greedy]
+theorem greedy_cons (c : Col) (w : Nat) (ws : List Nat) :
+    greedy adj c (w :: ws) = greedy adj ((w, mex (used c (adj w))) :: c) ws := by rw [greedy]
+
+abbrev Proper (c : Col) : Prop :=
+  ∀ u v a b, v ∈ adj u → getC c u = some a → getC c v = some b → a ≠ b
+abbrev Bounded (c : Col) : Prop := ∀ v a, getC c v = some a → a ≤ (adj v).length
+
+abbrev Sym : Prop := ∀ u v, v ∈ adj u → u ∈ adj v
+abbrev Loopless : Prop := ∀ v, ¬ v ∈ adj v
+
+theorem some_inj {a b : Nat} (h : some a = some b) : a = b := by cases h; rfl
+
+theorem step_proper (sym : Sym adj) (loop : Loopless adj) (c : Col) (w : Nat) (hp : Proper adj c) :
+    Proper adj ((w, mex (used c (adj w))) :: c) := by
+  have ms := mex_spec (used c (adj w))
+  intro u v a b e ha hb
+  rw [getC_cons] at ha hb
+  by_cases uw : w = u
+  · rw [if_pos uw] at ha
+    by_cases vw : w = v
+    · rw [← uw, ← vw] at e; exact (loop w e).elim
+    · rw [if_neg vw] at hb
+      have k := some_inj ha
+      rw [← k]
+      intro x
+      rw [x] at ms
+      rw [← uw] at e
+      exact ms.1 (mem_used c v b (adj w) e hb)
+  · rw [if_neg uw] at ha
+    by_cases vw : w = v
+    · rw [if_pos vw] at hb
+      have k := some_inj hb
+      rw [← k]
+      intro x
+      rw [← x] at ms
+      rw [← vw] at e
+      exact ms.1 (mem_used c u a (adj w) (sym u w e) ha)
+    · rw [if_neg vw] at hb
+      exact hp u v a b e ha hb
+
+theorem step_bounded (c : Col) (w : Nat) (hb : Bounded adj c) : Bounded adj ((w, mex (used c (adj w))) :: c) := by
+  intro v a h
+  rw [getC_cons] at h
+  by_cases vw : w = v
+  · rw [if_pos vw] at h
+    rw [← some_inj h, ← vw]
+    have := (mex_spec (used c (adj w))).2
+    have := used_len c (adj w)
+    omega
+  · rw [if_neg vw] at h
+    exact hb v a h
+
+theorem greedy_inv (sym : Sym adj) (loop : Loopless adj) : (ws : List Nat) → (c : Col) → Proper adj c → Bounded adj c →
+    Proper adj (greedy adj c ws) ∧ Bounded adj (greedy adj c ws)
+  | [], c, hp, hb => by rw [greedy_nil]; exact ⟨hp, hb⟩
+  | w :: ws, c, hp, hb => by
+    rw [greedy_cons]
+    exact greedy_inv adj sym loop ws _ (step_proper adj sym loop c w hp) (step_bounded adj c w hb)
+
+theorem getC_some_keep (c : Col) (w v k : Nat) (h : ∃ a, getC c v = some a) : ∃ a, getC ((w, k) :: c) v = some a := by
+  rw [getC_cons]
+  by_cases e : w = v
+  · rw [if_pos e]; exact ⟨k, rfl⟩
+  · rw [if_neg e]; exact h
+
+theorem greedy_keep : (ws : List Nat) → (c : Col) → (v : Nat) → (∃ a, getC c v = some a) → ∃ a, getC (greedy adj c ws) v = some a
+  | [], c, v, h => by rw [greedy_nil]; exact h
+  | w :: ws, c, v, h => by rw [greedy_cons]; exact greedy_keep ws _ v (getC_some_keep c w v _ h)
+
+theorem greedy_colored : (ws : List Nat) → (c : Col) → ∀ v, v ∈ ws → ∃ a, getC (greedy adj c ws) v = some a
+  | [], c, v, m => by cases m
+  | w :: ws, c, v, m => by
+    rw [greedy_cons]
+    cases List.mem_cons.mp m with
+    | inl e =>
+      refine greedy_keep adj ws _ v ⟨mex (used c (adj w)), ?_⟩
+      rw [getC_cons, if_pos e.symm]
+    | inr k => exact greedy_colored ws _ v k
+
+def color (vs : List Nat) : Col := greedy adj [] vs
+
+/-- **Greedy coloring is proper.** -/
+theorem greedy_proper (sym : Sym adj) (loop : Loopless adj) (vs : List Nat) : Proper adj (color adj vs) unfolding color :=
+  (greedy_inv adj sym loop vs [] (fun u v a b _ ha _ => by rw [getC] at ha; cases ha)
+    (fun v a h => by rw [getC] at h; cases h)).1
+
+/-- **A vertex of degree `d` gets a color `≤ d`.** -/
+theorem greedy_bound (sym : Sym adj) (loop : Loopless adj) (vs : List Nat) : Bounded adj (color adj vs) unfolding color :=
+  (greedy_inv adj sym loop vs [] (fun u v a b _ ha _ => by rw [getC] at ha; cases ha)
+    (fun v a h => by rw [getC] at h; cases h)).2
+
+end Coloring
+end Leecs

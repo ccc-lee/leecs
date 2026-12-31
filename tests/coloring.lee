@@ -1,0 +1,39 @@
+-- Greedy coloring: register allocation and the effect of vertex order.
+import Leecs.Algo.Coloring
+
+open Leecs Leecs.Coloring
+
+def adjOf (E : List (Nat × Nat)) (v : Nat) : List Nat :=
+  (E.filter (fun e => e.1 == v)).map Prod.snd ++ (E.filter (fun e => e.2 == v)).map Prod.fst
+
+def colors (c : Col) (vs : List Nat) : List Nat := vs.map (fun v => match getC c v with
+  | some k => k
+  | none => 99)
+
+def maxC (l : List Nat) : Nat := l.foldl Nat.max 0
+
+def properB (E : List (Nat × Nat)) (c : Col) : Bool := E.all (fun e => getC c e.1 != getC c e.2)
+
+/-- Interference of variables a=0 … f=5 in a small program. -/
+def interf : List (Nat × Nat) := [(0,1), (0,2), (1,2), (1,3), (2,3), (3,4), (4,5), (2,5)]
+
+/-- Crown graph on 4+4 vertices: uᵢ ~ vⱼ for i ≠ j (bipartite). -/
+def crown : List (Nat × Nat) :=
+  ((List.range 4).map (fun i => (List.range 4).filterMap (fun j => if i == j then none else some (i, j + 4)))).foldl (· ++ ·) []
+
+def report (name : String) (E : List (Nat × Nat)) (vs : List Nat) : String :=
+  let c := color (adjOf E) vs
+  let cs := colors c vs
+  s!"{name}: order {vs} → colors {cs}, {maxC cs + 1} colors, proper {properB E c}"
+
+def lines : List String :=
+  [report "interference" interf [0, 1, 2, 3, 4, 5],
+   report "crown, sides first" crown [0, 1, 2, 3, 4, 5, 6, 7],
+   report "crown, interleaved" crown [0, 4, 1, 5, 2, 6, 3, 7]]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: interference: order [0, 1, 2, 3, 4, 5] → colors [0, 1, 2, 0, 1, 0], 3 colors, proper true
+-- expect: crown, sides first: order [0, 1, 2, 3, 4, 5, 6, 7] → colors [0, 0, 0, 0, 1, 1, 1, 1], 2 colors, proper true
+-- expect: crown, interleaved: order [0, 4, 1, 5, 2, 6, 3, 7] → colors [0, 0, 1, 1, 2, 2, 3, 3], 4 colors, proper true

@@ -84,6 +84,7 @@ lee test         # 執行 tests/
 | `Leecs.Algo.Amortized` | 攤銷分析 | 位勢函數：二進位計數器 2k 次翻轉、批次佇列 2m 成本 |
 | `Leecs.Database.Serial` | 衝突可序列化 | 優先圖的拓撲序給出衝突等價的序列排程 |
 | `Leecs.Algo.Interval` | 區間排程 | 最早結束優先為最優（貪婪領先） |
+| `Leecs.Algo.Coloring` | 貪婪著色 | 正確且至多 Δ+1 色（暫存器配置） |
 | `Leecs.Grammar.CFG` | 上下文無關文法、推導樹語意 | `S → aSb \| ε` 恰好產生 aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | 無限制文法、喬姆斯基層級、BFS 產生器 | 算出的改寫都是推導步；產生的字都在語言中 |
 | `Leecs.Grammar.Examples` | aⁿbᵐ、aⁿbⁿ、回文、括號、aⁿbⁿcⁿ、a^(2^k) | 短字上文法 = 辨識器（測試） |

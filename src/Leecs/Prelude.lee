@@ -1,43 +1,12 @@
 /-! # Small additions to Lee's core used across leecs
 
-`DecidableEq Char`: Lee's core has none (doc/lee-requests.md #1). A `Char`
-is a structure around its code point, so equality reduces to `Nat` equality.
+Decidable equality of `Char` and pairs is in Lee's core (≥ 2.14); for lists
+it comes from `Std.DecEq`, imported here (doc/lee-requests.md #1–#3).
 List helpers: `dedup` (`mem_dedup`), `any_iff`, `all_iff`, `optList` (`mem_optList`). -/
 import Std.ListLemmas
+import Std.DecEq
 
 namespace Leecs
-
-theorem Char.ext' : (a b : Char) → a.val = b.val → a = b
-  | ⟨x⟩, ⟨y⟩, h => by
-    cases h
-    rfl
-
-instance Char.decEq' : DecidableEq Char := fun a b =>
-  if h : a.val = b.val then isTrue (Char.ext' a b h) else isFalse (fun e => h (by rw [e]))
-
-/-- Decidable equality of lists (Lee's core has none: doc/lee-requests.md #2). -/
-def listDecEq {α : Type} [DecidableEq α] : (a b : List α) → Decidable (a = b)
-  | [], [] => isTrue rfl
-  | [], y :: ys => isFalse (fun h => List.cons_ne_nil y ys h.symm)
-  | x :: xs, [] => isFalse (fun h => List.cons_ne_nil x xs h)
-  | x :: xs, y :: ys =>
-    if hx : x = y then
-      match listDecEq xs ys with
-      | isTrue h => isTrue (by rw [hx, h])
-      | isFalse h => isFalse (fun e => h (by cases e; rfl))
-    else isFalse (fun e => hx (by cases e; rfl))
-
-instance List.decEq' {α : Type} [DecidableEq α] : DecidableEq (List α) := listDecEq
-
-/-- Decidable equality of pairs (doc/lee-requests.md #3). -/
-def prodDecEq {α β : Type} [DecidableEq α] [DecidableEq β] : (a b : α × β) → Decidable (a = b)
-  | (a1, b1), (a2, b2) =>
-    if h1 : a1 = a2 then
-      if h2 : b1 = b2 then isTrue (by rw [h1, h2])
-      else isFalse (fun e => h2 (by cases e; rfl))
-    else isFalse (fun e => h1 (by cases e; rfl))
-
-instance Prod.decEq' {α β : Type} [DecidableEq α] [DecidableEq β] : DecidableEq (α × β) := prodDecEq
 
 /-- Add `x` unless it is already there. -/
 def insertNew {Q : Type} [DecidableEq Q] (x : Q) (l : List Q) : List Q := if x ∈ l then l else x :: l

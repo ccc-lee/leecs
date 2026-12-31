@@ -1,6 +1,6 @@
 # leecs — notes for agents
 
-Computer science library in Lee (`lee` ≥ 2.12 on PATH). Read `/Users/Shared/ccc/2027/lee/skills/lee/SKILL.md`
+Computer science library in Lee (`lee` ≥ 2.14 on PATH). Read `/Users/Shared/ccc/2027/lee/skills/lee/SKILL.md`
 before writing `.lee` files: Lee looks like Lean 4 but is not Lean. Never edit the Lee repo; file needs in
 `doc/lee-requests.md`. Plan: `doc/roadmap.md` (Traditional Chinese).
 
@@ -28,19 +28,18 @@ before writing `.lee` files: Lee looks like Lean 4 but is not Lean. Never edit t
 - Each version: bump `lee.toml`, tests green, commit, `git push origin main` (user's instruction).
 - `cases h with | seq hu hv` on an inductive predicate: `@c a b …` naming of implicit fields works with
   `induction`, not with `cases`; pass `_` for the inaccessible words instead.
-- Lee has no `DecidableEq Char`: `import Leecs.Prelude` (lee-requests #1).
+- `DecidableEq` for `Char`, pairs, `Option` is in Lee's core (≥ 2.14); for `List` it needs `import Std.DecEq`
+  (`Leecs.Prelude` imports it).
 - `open Leecs Regex` opens the root `Regex`, not `Leecs.Regex`: write `open Leecs Leecs.Regex`.
 - A def whose arms use nested patterns (`Sym.t c :: u`) or that sits under `variable [DecidableEq …]`
   may not get usable equations: `rw [f]` unfolds to `brecOn`. State `theorem f_case … unfolding f := rfl`
   and rewrite with it.
 - `Option.map` is opaque in proofs; write a small def by arms (`consOpt`) instead.
-- No `DecidableEq (List α)` in Lee: `Leecs.Prelude` provides it (lee-requests #2).
 - A long `main` `do` block once failed with "failed to synthesize instance Monad IO" (no small repro
   found); building a `List String` and printing it in a `for` loop avoided it.
 - tests/grammar.lee takes ~45 s on the VM (BFS over sentential forms); keep bounds small.
 - Never write `f (g k) ++ h (g k)` in a recursive step: the VM evaluates `g k` twice (2ᵏ blow-up). Put
   one round in a helper (`grow F`) and recurse as `grow (configs k)`.
-- Lee has no `DecidableEq (α × β)`: `Leecs.Prelude` provides it (lee-requests #3).
 - `match` is a keyword: it cannot name a constructor.
 - `open SAT` inside `namespace Leecs.X` does not find `Leecs.SAT`: write `open Leecs.SAT`.
 - `rw [if_neg (fun e => Bool.false_ne_true e)]` may fail to elaborate: use a named `ff_ne : ¬ (false = true)`.
@@ -68,3 +67,9 @@ before writing `.lee` files: Lee looks like Lean 4 but is not Lean. Never edit t
 - `rw [lemma] at h` / `show` inside a structurally recursive theorem can fail with metavariable-context errors ("expected `?m … _below …`"); move the case into a separate non-recursive lemma (e.g. `sel_le`) and call it.
 - `if decide p = b …`: prove facts with an `↔` and `ite_iff` (rewrites through any `Decidable` instance) instead of `rw [dec_of h]`, whose instance may not match.
 - Use `set -o pipefail` when chaining `lee check | tail` with `&& git commit`: otherwise a failing check still commits.
+- A closed Bool fact about opaque defs (`inv init = true`, `decode (encode …) = …`): `decide` works where `rfl` fails.
+  Over a finite state type, prove `∀ s, P s = true` by `cases` on every field `<;> decide`; BFS over a list
+  inside `decide` is too slow for the kernel.
+- Wrapper Bool defs used with a lemma about their body (`stepOK s := !inv s || …`) must be `abbrev`.
+- A list computed with `++` needs `unfolding … List.append := rfl`.
+- Before adding a module, `ls src/Leecs/` including the top level: `Leecs.BST`, `Stack`, `Queue` live there.

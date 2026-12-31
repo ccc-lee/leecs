@@ -80,6 +80,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.47 | SAT ≤ 3-SAT：以新變數切分子句，可滿足性等價 | ✅ |
 | v0.48 | 分散式系統：Lamport 邏輯時鐘的時鐘條件 | ✅ |
 | v0.49 | 分散式系統：Peterson 互斥演算法，互斥與無死結 | ✅ |
+| v0.50 | 改用 Lee 2.14+ 內建 `DecidableEq`（Char、序對、`Std.DecEq` 的 List），移除 Prelude 的 workaround | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |

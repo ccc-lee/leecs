@@ -5,9 +5,9 @@ repository，先以 workaround 處理，Lee 改好後再移除。每項：需求
 
 | # | 需求 | 目前的 workaround | 狀態 |
 |---|---|---|---|
-| 1 | core 加上 `DecidableEq Char`（以及 `UInt8`…`UInt64`）。正規表示式、自動機、文法的字母表最自然是 `Char`，`deriv`、子集構造都要比較符號；目前 `'a' = 'b'` 沒有 `Decidable` instance | `src/Leecs/Prelude.lee` 的 `Leecs.Char.decEq'`：比較 `val`（`Nat.decEq`），再用結構外延 `Char.ext'` | Lee 排入 v2.14（測試中） |
-| 2 | core 加上 `DecidableEq (List α)`（給 `[DecidableEq α]`），以及 `deriving DecidableEq` 對含 `List` 欄位的型別可用。文法的句型是 `List Sym`，BFS 去重、比較都需要 | `src/Leecs/Prelude.lee` 的 `Leecs.listDecEq` 與 instance `List.decEq'` | Lee 排入 v2.14（instance `List.decEq`） |
-| 3 | core 加上 `DecidableEq (α × β)`（以及 `Option α`、`Sum`）。PDA 的組態是 `Q × List σ × List Γ`，BFS 去重需要 | `src/Leecs/Prelude.lee` 的 `prodDecEq` 與 instance `Prod.decEq'` | 待送出 |
+| 1 | core 加上 `DecidableEq Char`（以及 `UInt8`…`UInt64`）。正規表示式、自動機、文法的字母表最自然是 `Char`，`deriv`、子集構造都要比較符號；目前 `'a' = 'b'` 沒有 `Decidable` instance | `src/Leecs/Prelude.lee` 的 `Leecs.Char.decEq'`：比較 `val`（`Nat.decEq`），再用結構外延 `Char.ext'` | ✅ Lee 2.14 core 已有；leecs v0.50 移除 workaround |
+| 2 | core 加上 `DecidableEq (List α)`（給 `[DecidableEq α]`），以及 `deriving DecidableEq` 對含 `List` 欄位的型別可用。文法的句型是 `List Sym`，BFS 去重、比較都需要 | `src/Leecs/Prelude.lee` 的 `Leecs.listDecEq` 與 instance `List.decEq'` | ✅ Lee 2.14 `import Std.DecEq`（opt-in）；leecs v0.50 移除 workaround，Prelude 匯入 `Std.DecEq` |
+| 3 | core 加上 `DecidableEq (α × β)`（以及 `Option α`、`Sum`）。PDA 的組態是 `Q × List σ × List Γ`，BFS 去重需要 | `src/Leecs/Prelude.lee` 的 `prodDecEq` 與 instance `Prod.decEq'` | ✅ Lee 2.14 core 已有（含 `Option`、`Sum`）；leecs v0.50 移除 workaround |
 
 ## 最小重現
 

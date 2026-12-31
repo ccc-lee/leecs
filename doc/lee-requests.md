@@ -47,8 +47,9 @@ theorem t (a b : Nat) (h : Step a b) (i : a + 1 = 1) : b = 1 := by
   cases h with
   | inc hp =>
     rw [hp] at *
-    exact i
 ```
 
 lee 2.49.0：`thread '<unnamed>' panicked at crates/lee-elab/src/meta.rs:203:18: not a local`。
 （leecs 的 `OS.Semaphore` 改成逐一列出假設 `simp only [...] at i1 i2 i3` 避開。）
+
+✅ Lee 2.53.0 已修：不再 panic；如同 Lean，`rw [hp] at *` 不改寫 `hp` 本身，目標也一併改寫並以 `rfl` 關閉，所以重現檔拿掉了原本的 `exact i`。

@@ -5,4 +5,3 @@ theorem t (a b : Nat) (h : Step a b) (i : a + 1 = 1) : b = 1 := by
   cases h with
   | inc hp =>
     rw [hp] at *
-    exact i

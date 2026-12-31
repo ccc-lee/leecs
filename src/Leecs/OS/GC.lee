@@ -1,0 +1,144 @@
+/-! # Garbage collection: mark and sweep
+
+A heap has, for each cell, an allocation bit, a value and a list of
+pointers. The mutator reaches cells by following pointers from its roots.
+Marking grows the set of roots by BFS rounds (`GraphSearch.grow`) until it
+is closed under pointers; sweeping frees every allocated cell that was not
+marked (McCarthy 1960).
+- `mark_spec`: when marking stops, the marked set is exactly the set of
+  cells reachable from the roots;
+- **`gc_keeps`**: a reachable cell stays allocated with the same value and
+  pointers (the mutator cannot tell a collection happened);
+- **`gc_frees`**: every unreachable cell is freed, cycles included (the test
+  shows reference counting keeping a garbage cycle);
+- `gc_wf`: a heap without dangling pointers has none after collection. -/
+import Std.Arith
+import Leecs.Algo.GraphSearch
+
+namespace Leecs
+namespace GC
+
+open Leecs.GraphSearch (Walk Reach grow mem_grow closed closed_mem closed_complete)
+open Leecs.Logic (memN memN_iff)
+
+structure Heap where
+  live : Nat → Bool
+  val : Nat → Nat
+  ptrs : Nat → List Nat
+
+/-- `t` can be reached from one of the roots. -/
+def RootReach (adj : Nat → List Nat) (roots : List Nat) (t : Nat) : Prop := ∃ r, r ∈ roots ∧ Reach adj r t
+
+/-! ## Marking -/
+
+def mark (adj : Nat → List Nat) : Nat → List Nat → Option (List Nat)
+  | 0, _ => none
+  | f + 1, S => if closed adj S = true then some S else mark adj f (grow adj S)
+
+theorem mark_succ (adj : Nat → List Nat) (f : Nat) (S : List Nat) :
+    mark adj (f + 1) S = if closed adj S = true then some S else mark adj f (grow adj S) := by rw [mark]
+
+theorem grow_reach (adj : Nat → List Nat) (roots S : List Nat) (h : ∀ t, t ∈ S → RootReach adj roots t) :
+    ∀ t, t ∈ grow adj S → RootReach adj roots t unfolding RootReach Reach := by
+  intro t m
+  cases (mem_grow adj S t).mp m with
+  | inl k => exact h t k
+  | inr k =>
+    obtain ⟨u, hu, e⟩ := k
+    obtain ⟨r, hr, j, w⟩ := h u hu
+    exact ⟨r, hr, j + 1, Walk.step w e⟩
+
+theorem mark_spec (adj : Nat → List Nat) (roots : List Nat) : (f : Nat) → (S M : List Nat) → mark adj f S = some M →
+    (∀ t, t ∈ S → RootReach adj roots t) → (∀ r, r ∈ roots → r ∈ S) → ∀ t, (t ∈ M ↔ RootReach adj roots t)
+    unfolding RootReach Reach
+  | 0, S, M, h, _, _, t => by rw [mark] at h; cases h
+  | f + 1, S, M, h, hs, hr, t => by
+    rw [mark_succ] at h
+    by_cases c : closed adj S = true
+    · rw [if_pos c] at h
+      cases h
+      constructor
+      · exact hs t
+      · intro ⟨r, m, ⟨k, w⟩⟩
+        exact closed_complete adj c (hr r m) w
+    · rw [if_neg c] at h
+      exact mark_spec adj roots f (grow adj S) M h (grow_reach adj roots S hs)
+        (fun r m => (mem_grow adj S r).mpr (Or.inl (hr r m))) t
+
+/-! ## Sweeping -/
+
+def sweep (H : Heap) (M : List Nat) : Heap := ⟨fun i => H.live i && memN i M, H.val, H.ptrs⟩
+
+def collectWith (H : Heap) : Option (List Nat) → Option Heap
+  | none => none
+  | some M => some (sweep H M)
+
+/-- Mark from the roots (at most `f` rounds), then sweep. -/
+def gc (H : Heap) (roots : List Nat) (f : Nat) : Option Heap := collectWith H (mark H.ptrs f roots)
+
+theorem gc_some (H : Heap) (roots : List Nat) (f : Nat) (H' : Heap) (h : gc H roots f = some H') :
+    ∃ M, mark H.ptrs f roots = some M ∧ H' = sweep H M unfolding gc := by
+  have h' : collectWith H (mark H.ptrs f roots) = some H' := h
+  cases e : mark H.ptrs f roots with
+  | none => rw [e, collectWith] at h'; cases h'
+  | some M =>
+    rw [e, collectWith] at h'
+    cases h'
+    exact ⟨M, rfl, rfl⟩
+
+theorem gc_marked (H : Heap) (roots : List Nat) (f : Nat) (H' : Heap) (h : gc H roots f = some H') :
+    ∃ M, H' = sweep H M ∧ ∀ t, (t ∈ M ↔ RootReach H.ptrs roots t) := by
+  obtain ⟨M, e, hH⟩ := gc_some H roots f H' h
+  have base : ∀ t, t ∈ roots → RootReach H.ptrs roots t := fun t m => by
+    unfold RootReach Reach
+    exact ⟨t, m, 0, Walk.nil⟩
+  exact ⟨M, hH, mark_spec H.ptrs roots f roots M e base (fun r m => m)⟩
+
+theorem and_true' (b : Bool) : (b && true) = b := by cases b <;> rfl
+theorem and_false' (b : Bool) : (b && false) = false := by cases b <;> rfl
+
+theorem memN_false (t : Nat) (M : List Nat) (h : ¬ t ∈ M) : memN t M = false := by
+  cases e : memN t M with
+  | false => rfl
+  | true => exact (h ((memN_iff t M).mp e)).elim
+
+/-- **Reachable cells are untouched.** -/
+theorem gc_keeps (H : Heap) (roots : List Nat) (f : Nat) (H' : Heap) (h : gc H roots f = some H') (t : Nat)
+    (r : RootReach H.ptrs roots t) : H'.live t = H.live t ∧ H'.val t = H.val t ∧ H'.ptrs t = H.ptrs t
+    unfolding sweep := by
+  obtain ⟨M, e, hM⟩ := gc_marked H roots f H' h
+  rw [e]
+  refine ⟨?_, rfl, rfl⟩
+  show (H.live t && memN t M) = H.live t
+  rw [(memN_iff t M).mpr ((hM t).mpr r), and_true']
+
+/-- **Unreachable cells are freed.** -/
+theorem gc_frees (H : Heap) (roots : List Nat) (f : Nat) (H' : Heap) (h : gc H roots f = some H') (t : Nat)
+    (r : ¬ RootReach H.ptrs roots t) : H'.live t = false unfolding sweep := by
+  obtain ⟨M, e, hM⟩ := gc_marked H roots f H' h
+  rw [e]
+  show (H.live t && memN t M) = false
+  rw [memN_false t M (fun m => r ((hM t).mp m)), and_false']
+
+/-- No allocated cell points to a free one. -/
+def WF (H : Heap) : Prop := ∀ u v, H.live u = true → v ∈ H.ptrs u → H.live v = true
+
+theorem and_tt {a b : Bool} (h : (a && b) = true) : a = true ∧ b = true := by
+  cases a <;> cases b <;> first | exact ⟨rfl, rfl⟩ | exact (Bool.false_ne_true h).elim
+
+/-- **Collection creates no dangling pointers.** -/
+theorem gc_wf (H : Heap) (roots : List Nat) (f : Nat) (H' : Heap) (h : gc H roots f = some H') (w : WF H) :
+    WF H' unfolding WF sweep RootReach Reach := by
+  obtain ⟨M, e, hM⟩ := gc_marked H roots f H' h
+  rw [e]
+  intro u v hu hv
+  have hu' : (H.live u && memN u M) = true := hu
+  have hv' : v ∈ H.ptrs u := hv
+  have p := and_tt hu'
+  show (H.live v && memN v M) = true
+  obtain ⟨r, m, k, wk⟩ := (hM u).mp ((memN_iff u M).mp p.2)
+  have rv : RootReach H.ptrs roots v := ⟨r, m, k + 1, Walk.step wk hv'⟩
+  rw [w u v p.1 hv', (memN_iff v M).mpr ((hM v).mpr rv)]
+
+end GC
+end Leecs

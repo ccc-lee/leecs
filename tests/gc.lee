@@ -1,0 +1,38 @@
+-- Mark and sweep on a small heap with a garbage cycle; reference counting keeps the cycle.
+import Leecs.OS.GC
+
+open Leecs Leecs.GC
+
+-- cells 0..7; root 0; 0→1→2, 2→0 (reachable cycle), 3→4→5→3 (garbage cycle), 6 garbage, 7 free
+def ptrs : Nat → List Nat
+  | 0 => [1]
+  | 1 => [2]
+  | 2 => [0]
+  | 3 => [4]
+  | 4 => [5]
+  | 5 => [3]
+  | 6 => [1]
+  | _ => []
+
+def heap : Heap := ⟨fun i => decide (i < 7), fun i => 10 * i, ptrs⟩
+
+def liveCells (H : Heap) : List Nat := (List.range 8).filter H.live
+
+def refCount (i : Nat) : Nat := ((List.range 8).filter (fun u => heap.live u && (ptrs u).contains i)).length
+
+def after : List Nat :=
+  match gc heap [0] 10 with
+  | some H => liveCells H
+  | none => []
+
+def lines : List String :=
+  [s!"allocated before: {liveCells heap}",
+   s!"allocated after collecting from root 0: {after}",
+   s!"reference counts: {(List.range 7).map refCount} (cells 3, 4, 5 are garbage but each still has count 1)"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: allocated before: [0, 1, 2, 3, 4, 5, 6]
+-- expect: allocated after collecting from root 0: [0, 1, 2]
+-- expect: reference counts: [1, 2, 1, 1, 1, 1, 0] (cells 3, 4, 5 are garbage but each still has count 1)

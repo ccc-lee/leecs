@@ -165,6 +165,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.132 | 密碼學：Shamir 秘密分享與 Lagrange 插值 | ✅ |
 | v0.133 | 密碼學：Schnorr 識別協定（零知識證明） | ✅ |
 | v0.134 | 剖析：LR 移入—歸約剖析與 SLR(1) 表 | ✅ |
+| v0.135 | 編碼：Reed–Solomon 碼與 Singleton 界 | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -991,6 +992,10 @@ Bloom 過濾器（m 個位元，每個雜湊函數設一位）：**`bloom_no_fal
 ## LR 剖析（v0.134 已完成）
 
 `Parsing.LR`：移入—歸約剖析器的堆疊放 (狀態, 符號) 對，每格另帶（幽靈）它推導出的那段輸入。依動作表（shift / reduce A → α / accept）與 goto 表：移入下一個終端符號，或彈出右手邊 α（檢查彈出的符號正是 α）再推入 A 與 goto 狀態，直到接受。`popK_spec`（彈出保持各段順序）；**`lr_sound`**（不論表格為何，只要每個 reduce 項是文法規則，堆疊每格都推導出它那段、各段連起來就是已讀的輸入，所以接受的字串屬於語言，**`slr_sound`**）。SLR(1) 建構（Knuth 1965、DeRemer 1971）：LR(0) 項目 A → α•β、`closure` 與 `gotoI`、以搜尋建出項目集正規族，終端符號上 shift、FOLLOW(A)（取自 `Parsing.LL1`）上 reduce A → α、含擴增項目 S' → S• 的狀態在輸入結束時 accept。完備性要看文法是否為 SLR(1)；測試：左遞迴的運算式文法（不是 LL(1)）12 個狀態、無衝突，長度 ≤ 5 的全部 3906 個字串與遞迴下降辨識器結果相同；歧義文法 E → E + E | i 有移入—歸約衝突。
+
+## Reed–Solomon 碼與 Singleton 界（v0.135 已完成）
+
+`Coding.ReedSolomon`。**Singleton 界**（Singleton 1964）：長度 n、數字 0…q−1、任兩字距離 ≥ d ≥ 1 的碼，兩個碼字不能有相同的前 n−d+1 位，所以把前綴當成小於 q^(n−d+1) 的數是單射，**`singleton`**：碼字至多 q^(n−d+1) 個。**Reed–Solomon 碼**（Reed & Solomon 1960）：模質數 q，至多 k 個係數的訊息是多項式，碼字是它在 n 個模 q 兩兩相異的點上的值（`enc`）。`rootsL`（係數至多 |L| 個、在 L 上都為 0 的多項式處處為 0，用 `Crypto.Shamir` 的綜合除法）；**`rs_distance`**（不同訊息的碼字至少有 n−k+1 處不同，達到 Singleton 界，是 MDS 碼）；`hd_triangle`（模 q 的 Hamming 距離滿足三角不等式）；**`rs_unique_decoding`**（2t + k ≤ n 時，與兩個碼字都差不超過 t 的收到字來自同一訊息，可更正 t 個錯）；**`rs_erasures`**（任 k 個正確符號以 Lagrange 插值還原訊息）。測試：Z/5 上 n=4、k=2 的 25 個碼字最小距離 3、恰達 Singleton 界；Z/7 上 n=6、k=2 隨機 60 次兩錯更正成功；Z/13 上的抹除還原與距離。
 
 ## 尚未做的主題（截至 v0.30）
 

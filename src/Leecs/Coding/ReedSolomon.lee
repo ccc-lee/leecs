@@ -1,0 +1,428 @@
+/-! # Reed–Solomon codes and the Singleton bound
+
+**Singleton bound** (Singleton 1964). A code is a list of distinct words of
+length `n` over the digits `0 … q-1`, any two at Hamming distance ≥ `d ≥ 1`.
+Two codewords cannot share their first `n - d + 1` digits, so reading the
+prefix as a number below `q^(n-d+1)` is injective: **`singleton`**, the code has
+at most `q^(n-d+1)` words.
+
+**Reed–Solomon codes** (Reed & Solomon 1960). Over the integers modulo a prime
+`q`, a message of at most `k` coefficients is a polynomial; its codeword is the
+list of its values at `n` points pairwise distinct modulo `q` (`enc`).
+- `rootsL`: a polynomial with at most `|L|` coefficients vanishing at the
+  points `L` vanishes everywhere (from `Crypto.Shamir`'s synthetic division);
+- **`rs_distance`**: codewords of different messages differ in at least
+  `n - k + 1` positions, which meets the Singleton bound (an MDS code);
+- `hd_triangle`: Hamming distance modulo `q` satisfies the triangle inequality;
+- **`rs_unique_decoding`**: with `2t + k ≤ n`, a received word within `t` errors
+  of two codewords comes from the same message, so `t` errors are correctable;
+- **`rs_erasures`**: any `k` correct symbols give the message back by
+  Lagrange interpolation (`Shamir.interp`). -/
+import Std.Arith
+import Std.Nat
+import Std.Int
+import Std.Dvd
+import Std.Ring
+import Std.List
+import Std.Classical
+import Leecs.Algo.Euler
+import Leecs.Algo.CRT
+import Leecs.Algo.LowerBound
+import Leecs.Algo.StableMatching
+import Leecs.Crypto.Shamir
+import Leecs.Crypto.Schnorr
+
+namespace Leecs
+namespace ReedSolomon
+
+open Leecs.Fermat (Prime)
+open Leecs.LowerBound (Nodup nodup_nil nodup_cons)
+open Leecs.Shamir (eval eval_nil eval_cons quot quot_spec quot_len prime_mul padd eval_padd len_padd pscale
+  eval_pscale len_pscale interp interp_agree Distinct zd_natAbs)
+
+/-! ## The Singleton bound -/
+
+def diffN (a b : Nat) : Nat := if a = b then 0 else 1
+
+/-- Hamming distance between digit lists. -/
+def dist : List Nat → List Nat → Nat
+  | a :: l, b :: m => diffN a b + dist l m
+  | _, _ => 0
+
+theorem dist_cons (a b : Nat) (l m : List Nat) : dist (a :: l) (b :: m) = diffN a b + dist l m := by rw [dist]
+theorem dist_nil (m : List Nat) : dist [] m = 0 := by rw [dist]
+
+def pre : Nat → List Nat → List Nat
+  | 0, _ => []
+  | _ + 1, [] => []
+  | k + 1, a :: l => a :: pre k l
+
+def suf : Nat → List Nat → List Nat
+  | 0, l => l
+  | _ + 1, [] => []
+  | k + 1, _ :: l => suf k l
+
+theorem pre_zero (l : List Nat) : pre 0 l = [] unfolding pre := by cases l <;> rfl
+theorem pre_cons (k a : Nat) (l : List Nat) : pre (k + 1) (a :: l) = a :: pre k l unfolding pre := rfl
+theorem suf_zero (l : List Nat) : suf 0 l = l unfolding suf := by cases l <;> rfl
+theorem suf_cons (k a : Nat) (l : List Nat) : suf (k + 1) (a :: l) = suf k l unfolding suf := rfl
+
+theorem dist_split : (k : Nat) → (l m : List Nat) → l.length = m.length → k ≤ l.length →
+    dist l m = dist (pre k l) (pre k m) + dist (suf k l) (suf k m)
+  | 0, l, m, _, _ => by rw [pre_zero, pre_zero, suf_zero, suf_zero, dist_nil]; omega
+  | k + 1, [], m, _, h => by rw [List.length_nil] at h; omega
+  | k + 1, a :: l, [], e, _ => by rw [List.length_cons, List.length_nil] at e; omega
+  | k + 1, a :: l, b :: m, e, h => by
+    rw [List.length_cons, List.length_cons] at e
+    rw [List.length_cons] at h
+    rw [pre_cons, pre_cons, suf_cons, suf_cons, dist_cons, dist_cons, dist_split k l m (by omega) (by omega)]
+    omega
+
+theorem dist_le : (l m : List Nat) → dist l m ≤ l.length
+  | [], m => by rw [dist_nil]; omega
+  | a :: l, [] => by rw [dist]; omega
+  | a :: l, b :: m => by
+    rw [dist_cons, List.length_cons]
+    have := dist_le l m
+    have : diffN a b ≤ 1 := by rw [diffN]; by_cases e : a = b <;> simp [e]
+    omega
+
+theorem len_suf : (k : Nat) → (l : List Nat) → k ≤ l.length → (suf k l).length = l.length - k
+  | 0, l, _ => by rw [suf_zero]; omega
+  | k + 1, [], h => by rw [List.length_nil] at h; omega
+  | k + 1, a :: l, h => by
+    rw [List.length_cons] at h ⊢
+    rw [suf_cons, len_suf k l (by omega)]; omega
+
+theorem len_pre : (k : Nat) → (l : List Nat) → k ≤ l.length → (pre k l).length = k
+  | 0, l, _ => by rw [pre_zero, List.length_nil]
+  | k + 1, [], h => by rw [List.length_nil] at h; omega
+  | k + 1, a :: l, h => by
+    rw [List.length_cons] at h
+    rw [pre_cons, List.length_cons, len_pre k l (by omega)]
+
+theorem dist_zero_eq : (l m : List Nat) → l.length = m.length → dist l m = 0 → l = m
+  | [], [], _, _ => rfl
+  | [], b :: m, e, _ => by rw [List.length_nil, List.length_cons] at e; omega
+  | a :: l, [], e, _ => by rw [List.length_nil, List.length_cons] at e; omega
+  | a :: l, b :: m, e, h => by
+    rw [dist_cons] at h
+    rw [List.length_cons, List.length_cons] at e
+    have ab : a = b := by
+      by_cases c : a = b
+      · exact c
+      · rw [diffN, if_neg c] at h; omega
+    rw [ab, dist_zero_eq l m (by omega) (by omega)]
+
+theorem pre_suf : (k : Nat) → (l : List Nat) → pre k l ++ suf k l = l
+  | 0, l => by rw [pre_zero, suf_zero, List.nil_append]
+  | k + 1, [] => by rw [pre, suf, List.nil_append]
+  | k + 1, a :: l => by rw [pre_cons, suf_cons, List.cons_append, pre_suf k l]
+
+/-- A digit list read in base `q`, least significant first. -/
+def num (q : Nat) : List Nat → Nat
+  | [] => 0
+  | a :: l => a + q * num q l
+
+theorem num_nil (q : Nat) : num q [] = 0 := by rw [num]
+theorem num_cons (q a : Nat) (l : List Nat) : num q (a :: l) = a + q * num q l := by rw [num]
+
+abbrev Digits (q : Nat) (l : List Nat) : Prop := ∀ a, a ∈ l → a < q
+
+theorem num_lt (q : Nat) (hq : 1 ≤ q) : (l : List Nat) → Digits q l → num q l < q ^ l.length
+  | [], _ => by rw [num_nil, List.length_nil, Nat.pow_zero]; omega
+  | a :: l, h => by
+    rw [num_cons, List.length_cons, Nat.pow_succ_eq]
+    have ha := h a (List.mem_cons_self a l)
+    have ih := num_lt q hq l (fun b m => h b (List.mem_cons_of_mem a m))
+    have : q * num q l + q ≤ q * q ^ l.length := by
+      rw [show q * num q l + q = q * (num q l + 1) by rw [Nat.mul_add, Nat.mul_one]]
+      exact Nat.mul_le_mul_left q (by omega)
+    rw [Nat.mul_comm (q ^ l.length) q]; omega
+
+theorem num_inj (q : Nat) (hq : 1 ≤ q) : (l m : List Nat) → l.length = m.length → Digits q l → Digits q m →
+    num q l = num q m → l = m
+  | [], [], _, _, _, _ => rfl
+  | [], b :: m, e, _, _, _ => by rw [List.length_nil, List.length_cons] at e; omega
+  | a :: l, [], e, _, _, _ => by rw [List.length_nil, List.length_cons] at e; omega
+  | a :: l, b :: m, e, hl, hm, h => by
+    rw [num_cons, num_cons] at h
+    rw [List.length_cons, List.length_cons] at e
+    have ha := hl a (List.mem_cons_self a l)
+    have hb := hm b (List.mem_cons_self b m)
+    have m1 : (a + q * num q l) % q = a := by
+      rw [Nat.add_comm, Nat.mod_add_mul_left _ _ _ hq, Nat.mod_eq_of_lt _ _ ha]
+    have m2 : (b + q * num q m) % q = b := by
+      rw [Nat.add_comm, Nat.mod_add_mul_left _ _ _ hq, Nat.mod_eq_of_lt _ _ hb]
+    have ab : a = b := by rw [← m1, ← m2, h]
+    rw [ab] at h
+    have e2 : q * num q l = q * num q m := by omega
+    have e3 : num q l = num q m := Nat.eq_of_mul_eq_mul hq (by rw [Nat.mul_comm, e2, Nat.mul_comm])
+    rw [ab, num_inj q hq l m (by omega) (fun c mc => hl c (List.mem_cons_of_mem a mc))
+      (fun c mc => hm c (List.mem_cons_of_mem b mc)) e3]
+
+theorem digits_pre (q : Nat) : (k : Nat) → (l : List Nat) → Digits q l → Digits q (pre k l)
+  | 0, l, _ => by rw [pre_zero]; intro a m; cases m
+  | k + 1, [], _ => by rw [pre]; intro a m; cases m
+  | k + 1, b :: l, h => by
+    rw [pre_cons]
+    intro a m
+    cases List.mem_cons.mp m with
+    | inl e => rw [e]; exact h b (List.mem_cons_self b l)
+    | inr e => exact digits_pre q k l (fun c mc => h c (List.mem_cons_of_mem b mc)) a e
+
+def codes (q k : Nat) : List (List Nat) → List Nat
+  | [] => []
+  | w :: C => num q (pre k w) :: codes q k C
+
+theorem mem_codes (q k x : Nat) : (C : List (List Nat)) → x ∈ codes q k C → ∃ w, w ∈ C ∧ num q (pre k w) = x
+  | [], m => by rw [codes] at m; cases m
+  | w :: C, m => by
+    rw [codes] at m
+    cases List.mem_cons.mp m with
+    | inl e => exact ⟨w, List.mem_cons_self w C, e.symm⟩
+    | inr e =>
+      obtain ⟨v, hv, ev⟩ := mem_codes q k x C e
+      exact ⟨v, List.mem_cons_of_mem w hv, ev⟩
+
+theorem len_codes (q k : Nat) : (C : List (List Nat)) → (codes q k C).length = C.length
+  | [] => by rw [codes, List.length_nil, List.length_nil]
+  | w :: C => by rw [codes, List.length_cons, List.length_cons, len_codes q k C]
+
+abbrev Code (q n d : Nat) (C : List (List Nat)) : Prop :=
+  Nodup C ∧ (∀ w, w ∈ C → w.length = n ∧ Digits q w) ∧ (∀ w v, w ∈ C → v ∈ C → w ≠ v → d ≤ dist w v)
+
+theorem nodup_codes (q n d : Nat) (hq : 1 ≤ q) (hd : 1 ≤ d) (hdn : d ≤ n) :
+    (C : List (List Nat)) → Code q n d C → Nodup (codes q (n - d + 1) C)
+  | [], _ => by rw [codes]; exact nodup_nil
+  | w :: C, ⟨nd, hw, hdist⟩ => by
+    rw [codes]
+    have ndc := (nodup_cons w C).mp nd
+    refine (nodup_cons _ _).mpr ⟨fun m => ?_, nodup_codes q n d hq hd hdn C ⟨ndc.2,
+      fun v hv => hw v (List.mem_cons_of_mem w hv),
+      fun v u hv hu ne => hdist v u (List.mem_cons_of_mem w hv) (List.mem_cons_of_mem w hu) ne⟩⟩
+    obtain ⟨v, hv, ev⟩ := mem_codes q _ _ C m
+    have hwn := hw w (List.mem_cons_self w C)
+    have hvn := hw v (List.mem_cons_of_mem w hv)
+    have pe : pre (n - d + 1) v = pre (n - d + 1) w :=
+      num_inj q hq _ _ (by rw [len_pre _ _ (by omega), len_pre _ _ (by omega)])
+        (digits_pre q _ v hvn.2) (digits_pre q _ w hwn.2) ev
+    have ne : w ≠ v := fun e => ndc.1 (by rw [e]; exact hv)
+    have big := hdist w v (List.mem_cons_self w C) (List.mem_cons_of_mem w hv) ne
+    rw [dist_split (n - d + 1) w v (by omega) (by omega), pe] at big
+    have z : dist (pre (n - d + 1) w) (pre (n - d + 1) w) = 0 := by
+      have := dist_le (pre (n - d + 1) w) (pre (n - d + 1) w)
+      exact dist_self _
+    rw [z] at big
+    have := dist_le (suf (n - d + 1) w) (suf (n - d + 1) v)
+    rw [len_suf _ _ (by omega)] at this
+    omega
+where
+  dist_self : (l : List Nat) → dist l l = 0
+    | [] => by rw [dist_nil]
+    | a :: l => by rw [dist_cons, dist_self l, diffN, if_pos rfl]; omega
+
+/-- **The Singleton bound**: a code of length `n` and minimum distance `d` over
+`q` digits has at most `q^(n-d+1)` words. -/
+theorem singleton (q n d : Nat) (C : List (List Nat)) (hq : 1 ≤ q) (hd : 1 ≤ d) (hdn : d ≤ n) (hC : Code q n d C) :
+    C.length ≤ q ^ (n - d + 1) := by
+  have p := Leecs.StableMatching.pigeon (codes q (n - d + 1) C) (Leecs.CRT.upto (q ^ (n - d + 1)))
+    (nodup_codes q n d hq hd hdn C hC)
+    (fun x m => by
+      obtain ⟨w, hw, e⟩ := mem_codes q _ x C m
+      have hwn := hC.2.1 w hw
+      rw [← e]
+      apply (Leecs.CRT.mem_upto _ _).mpr
+      have := num_lt q hq _ (digits_pre q (n - d + 1) w hwn.2)
+      rw [len_pre _ _ (by omega)] at this
+      exact this)
+  rw [len_codes, Leecs.CRT.len_upto] at p
+  exact p
+
+/-! ## Reed–Solomon codes -/
+
+/-- `q ∣ a` as a test. -/
+def zdv (q : Nat) (a : Int) : Bool := Int.natAbs a % q == 0
+
+theorem zdv_iff (q : Nat) (hq : 0 < q) (a : Int) : zdv q a = true ↔ (q : Int) ∣ a := by
+  rw [zdv]
+  constructor
+  · intro h; exact (zd_natAbs q hq a).mpr (Leecs.Euler.dvd_of_mod_zero q _ (Nat.eq_of_beq_eq_true _ _ h))
+  · intro h
+    have := Leecs.Schnorr.mod_zero_of_dvd q _ hq ((zd_natAbs q hq a).mp h)
+    rw [this]; rfl
+
+/-- Points pairwise distinct modulo `q`. -/
+def PD (q : Nat) : List Int → Prop
+  | [] => True
+  | x :: L => (∀ y, y ∈ L → ¬ (q : Int) ∣ (y - x)) ∧ PD q L
+
+theorem pd_cons (q : Nat) (x : Int) (L : List Int) : PD q (x :: L) ↔ (∀ y, y ∈ L → ¬ (q : Int) ∣ (y - x)) ∧ PD q L := by
+  rw [PD]
+
+/-- **Root bound** on a list of points. -/
+theorem rootsL (q : Nat) (hp : Prime q) : (L : List Int) → ∀ (p : List Int), p.length ≤ L.length → PD q L →
+    (∀ x, x ∈ L → (q : Int) ∣ eval p x) → ∀ y, (q : Int) ∣ eval p y
+  | [], p, hl, _, _, y => by
+    cases p with
+    | nil => rw [eval_nil]; exact Int.dvd_zero _
+    | cons a p => rw [List.length_cons, List.length_nil] at hl; omega
+  | x :: L, p, hl, hd, hr, y => by
+    rw [List.length_cons] at hl
+    have hd' := (pd_cons q x L).mp hd
+    have hk := hr x (List.mem_cons_self x L)
+    have ih := rootsL q hp L (quot p x) (quot_len x p L.length hl) hd'.2
+      (fun z hz => by
+        have e := quot_spec z x p
+        have hz' := hr z (List.mem_cons_of_mem x hz)
+        have m : (q : Int) ∣ (z - x) * eval (quot p x) z := by
+          have := Int.dvd_sub hz' hk
+          rw [e] at this
+          have s : (z - x) * eval (quot p x) z + eval p x - eval p x = (z - x) * eval (quot p x) z := by ring
+          rw [s] at this; exact this
+        cases prime_mul q hp _ _ m with
+        | inl h => exact (hd'.1 z hz h).elim
+        | inr h => exact h)
+    rw [quot_spec y x p]
+    exact Int.dvd_add (Int.dvd_mul_of_dvd_right (ih y) _) hk
+
+/-- The codeword: values of the message polynomial at the points. -/
+def enc (m : List Int) : List Int → List Int
+  | [] => []
+  | x :: L => eval m x :: enc m L
+
+theorem enc_nil (m : List Int) : enc m [] = [] := by rw [enc]
+theorem enc_cons (m : List Int) (x : Int) (L : List Int) : enc m (x :: L) = eval m x :: enc m L := by rw [enc]
+
+def miss : Bool → Nat
+  | true => 0
+  | false => 1
+
+theorem miss_t : miss true = 0 unfolding miss := rfl
+theorem miss_f : miss false = 1 unfolding miss := rfl
+
+/-- Hamming distance modulo `q`. -/
+def hd (q : Nat) : List Int → List Int → Nat
+  | a :: c, b :: c' => miss (zdv q (a - b)) + hd q c c'
+  | _, _ => 0
+
+theorem hd_cons (q : Nat) (a b : Int) (c c' : List Int) : hd q (a :: c) (b :: c') = miss (zdv q (a - b)) + hd q c c' := by
+  rw [hd]
+theorem hd_nil (q : Nat) (c : List Int) : hd q [] c = 0 := by rw [hd]
+
+/-- The points where two messages agree modulo `q`. -/
+def agree (q : Nat) (m m' : List Int) : List Int → List Int
+  | [] => []
+  | x :: L => keep (zdv q (eval m x - eval m' x)) x (agree q m m' L)
+where
+  keep : Bool → Int → List Int → List Int
+    | true, x, l => x :: l
+    | false, _, l => l
+
+theorem agree_nil (q : Nat) (m m' : List Int) : agree q m m' [] = [] := by rw [agree]
+theorem agree_cons (q : Nat) (m m' : List Int) (x : Int) (L : List Int) :
+    agree q m m' (x :: L) = agree.keep (zdv q (eval m x - eval m' x)) x (agree q m m' L) := by rw [agree]
+theorem keep_t (x : Int) (l : List Int) : agree.keep true x l = x :: l := by rw [agree.keep]
+theorem keep_f (x : Int) (l : List Int) : agree.keep false x l = l := by rw [agree.keep]
+
+theorem agree_spec (q : Nat) (hq : 0 < q) (m m' : List Int) : (L : List Int) →
+    hd q (enc m L) (enc m' L) + (agree q m m' L).length = L.length ∧
+    (∀ x, x ∈ agree q m m' L → x ∈ L ∧ (q : Int) ∣ (eval m x - eval m' x)) ∧ (PD q L → PD q (agree q m m' L))
+  | [] => by
+    rw [enc_nil, enc_nil, hd_nil, agree_nil, List.length_nil]
+    exact ⟨rfl, fun x h => by cases h, fun _ => by rw [PD]; trivial⟩
+  | x :: L => by
+    obtain ⟨i1, i2, i3⟩ := agree_spec q hq m m' L
+    rw [enc_cons, enc_cons, hd_cons, agree_cons, List.length_cons]
+    cases z : zdv q (eval m x - eval m' x) with
+    | true =>
+      rw [keep_t, miss_t, List.length_cons]
+      refine ⟨by omega, fun y my => ?_, fun pd => ?_⟩
+      · cases List.mem_cons.mp my with
+        | inl e => rw [e]; exact ⟨List.mem_cons_self x L, (zdv_iff q hq _).mp z⟩
+        | inr e => exact ⟨List.mem_cons_of_mem x (i2 y e).1, (i2 y e).2⟩
+      · have pd' := (pd_cons q x L).mp pd
+        exact (pd_cons q x _).mpr ⟨fun y my => pd'.1 y (i2 y my).1, i3 pd'.2⟩
+    | false =>
+      rw [keep_f, miss_f]
+      refine ⟨by omega, fun y my => ⟨List.mem_cons_of_mem x (i2 y my).1, (i2 y my).2⟩, fun pd => i3 ((pd_cons q x L).mp pd).2⟩
+
+theorem len_enc (m : List Int) : (L : List Int) → (enc m L).length = L.length
+  | [] => by rw [enc_nil]
+  | x :: L => by rw [enc_cons, List.length_cons, List.length_cons, len_enc m L]
+
+/-- **Minimum distance of Reed–Solomon codes**: codewords of messages that
+differ as polynomial functions modulo `q` differ in at least `n - k + 1` positions. -/
+theorem rs_distance (q : Nat) (hp : Prime q) (k : Nat) (L : List Int) (hpd : PD q L) (m m' : List Int)
+    (hm : m.length ≤ k) (hm' : m'.length ≤ k) (ne : ∃ y, ¬ (q : Int) ∣ (eval m y - eval m' y)) :
+    L.length + 1 ≤ hd q (enc m L) (enc m' L) + k := by
+  have hq : 0 < q := by have := hp.1; omega
+  obtain ⟨s1, s2, s3⟩ := agree_spec q hq m m' L
+  obtain ⟨y, hy⟩ := ne
+  by_cases c : k ≤ (agree q m m' L).length
+  · exfalso
+    apply hy
+    let d := padd m (pscale (-1) m')
+    have hdl : d.length ≤ (agree q m m' L).length := len_padd _ _ _ (by omega) (by rw [len_pscale]; omega)
+    have ev : ∀ z, eval d z = eval m z - eval m' z := fun z => by
+      show eval (padd m (pscale (-1) m')) z = _
+      rw [eval_padd, eval_pscale]; ring
+    have all := rootsL q hp (agree q m m' L) d hdl (s3 hpd) (fun x mx => by rw [ev]; exact (s2 x mx).2) y
+    rw [ev] at all
+    exact all
+  · omega
+
+theorem dvd_sub_trans (q : Int) (a b c : Int) (h1 : q ∣ a - b) (h2 : q ∣ b - c) : q ∣ a - c := by
+  have := Int.dvd_add h1 h2
+  have e : a - b + (b - c) = a - c := by ring
+  rw [e] at this; exact this
+
+theorem hd_triangle (q : Nat) (hq : 0 < q) : (a b c : List Int) → a.length = b.length → b.length = c.length →
+    hd q a c ≤ hd q a b + hd q b c
+  | [], b, c, _, _ => by rw [hd_nil]; omega
+  | x :: a, [], c, e, _ => by rw [List.length_cons, List.length_nil] at e; omega
+  | x :: a, y :: b, [], _, e => by rw [List.length_cons, List.length_nil] at e; omega
+  | x :: a, y :: b, z :: c, e1, e2 => by
+    rw [List.length_cons, List.length_cons] at e1
+    rw [List.length_cons, List.length_cons] at e2
+    rw [hd_cons, hd_cons, hd_cons]
+    have ih := hd_triangle q hq a b c (by omega) (by omega)
+    cases u : zdv q (x - y) with
+    | false =>
+      have m1 : miss (zdv q (x - z)) ≤ 1 := by cases zdv q (x - z) <;> simp [miss_t, miss_f]
+      rw [miss_f]; omega
+    | true =>
+      cases v : zdv q (y - z) with
+      | false =>
+        have m1 : miss (zdv q (x - z)) ≤ 1 := by cases zdv q (x - z) <;> simp [miss_t, miss_f]
+        rw [miss_f]; omega
+      | true =>
+        have w : zdv q (x - z) = true := (zdv_iff q hq _).mpr
+          (dvd_sub_trans _ x y z ((zdv_iff q hq _).mp u) ((zdv_iff q hq _).mp v))
+        rw [w, miss_t]; omega
+
+/-- **Unique decoding**: if `2t + k ≤ n`, a word within `t` errors of the
+codewords of two messages comes from one message (modulo `q`, as functions). -/
+theorem rs_unique_decoding (q : Nat) (hp : Prime q) (k t : Nat) (L : List Int) (hpd : PD q L) (hn : 2 * t + k ≤ L.length)
+    (m m' r : List Int) (hm : m.length ≤ k) (hm' : m'.length ≤ k) (hr : r.length = L.length)
+    (h1 : hd q (enc m L) r ≤ t) (h2 : hd q r (enc m' L) ≤ t) : ∀ y, (q : Int) ∣ (eval m y - eval m' y) := by
+  have hq : 0 < q := by have := hp.1; omega
+  intro y
+  cases Classical.em ((q : Int) ∣ (eval m y - eval m' y)) with
+  | inl h => exact h
+  | inr ny =>
+    exfalso
+    have d := rs_distance q hp k L hpd m m' hm hm' ⟨y, ny⟩
+    have tr := hd_triangle q hq (enc m L) r (enc m' L) (by rw [len_enc, hr]) (by rw [len_enc, hr])
+    omega
+
+/-- **Erasure decoding**: the message is recovered from any `k` symbols at
+points distinct modulo `q`, by interpolation. -/
+theorem rs_erasures (q : Nat) (hp : Prime q) (k : Nat) (xs : Nat → Int) (hd : Distinct q xs k) (m : List Int)
+    (hm : m.length ≤ k) : ∀ y, (q : Int) ∣ eval m y - eval (interp q xs (fun i => eval m (xs i)) k) y :=
+  interp_agree q hp xs (fun i => eval m (xs i)) k hd m hm (fun i _ => by
+    have e : eval m (xs i) - eval m (xs i) = 0 := by ring
+    rw [e]; exact Int.dvd_zero _)
+
+end ReedSolomon
+end Leecs

@@ -154,6 +154,7 @@ lee test         # 執行 tests/
 | `Leecs.Crypto.Shamir` | Shamir 秘密分享 | 根的個數、Lagrange 插值、還原、保密性 |
 | `Leecs.Crypto.Schnorr` | Schnorr 識別協定 | 完整性、特殊可靠性（萃取器）、誠實驗證者零知識 |
 | `Leecs.Parsing.LR` | LR 剖析 | 任意表格的移入—歸約可靠性；SLR(1) 建構（項目、closure、goto、FOLLOW） |
+| `Leecs.Coding.ReedSolomon` | Reed–Solomon 碼 | Singleton 界；RS 距離 n−k+1（MDS）、t 錯唯一解碼、抹除解碼 |
 | `Leecs.Grammar.CFG` | 上下文無關文法、推導樹語意 | `S → aSb \| ε` 恰好產生 aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | 無限制文法、喬姆斯基層級、BFS 產生器 | 算出的改寫都是推導步；產生的字都在語言中 |
 | `Leecs.Grammar.Examples` | aⁿbᵐ、aⁿbⁿ、回文、括號、aⁿbⁿcⁿ、a^(2^k) | 短字上文法 = 辨識器（測試） |

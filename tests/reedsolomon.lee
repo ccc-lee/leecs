@@ -1,0 +1,44 @@
+-- Reed–Solomon codes over Z/q and the Singleton bound.
+import Leecs.Coding.ReedSolomon
+
+open Leecs Leecs.ReedSolomon
+
+def md (q : Nat) (a : Int) : Nat := Int.natAbs (((a % (q : Int)) + q) % q)
+
+/-- Codeword as digits `0 … q-1`. -/
+def word (q : Nat) (m : List Int) (L : List Int) : List Nat := (enc m L).map (md q)
+
+def msgs : Nat → Nat → List (List Int)
+  | _, 0 => [[]]
+  | q, k + 1 => (msgs q k).flatMap (fun m => (List.range q).map (fun a => (a : Int) :: m))
+
+def pts (n : Nat) : List Int := (List.range n).map (fun i => (i : Int))
+
+def minDist (C : List (List Nat)) : Nat :=
+  C.foldl (fun acc w => C.foldl (fun a v => if w == v then a else (let d := dist w v; if d < a then d else a)) acc) 1000
+
+def lcg (s : Nat) : Nat := (s * 1103515245 + 12345) % 2147483648
+
+/-- Flip two positions of a word (add 1 and 3 mod q). -/
+def corrupt (q i j : Nat) (w : List Nat) : List Nat :=
+  (List.range w.length).map (fun t => let a := w.getD t 0; if t == i then (a + 1) % q else if t == j then (a + 3) % q else a)
+
+def nearest (C : List (List Int × List Nat)) (r : List Nat) : List Int :=
+  (C.foldl (fun (acc : List Int × Nat) e => let d := dist e.2 r; if d < acc.2 then (e.1, d) else acc) ([], 1000)).1
+
+def report (C5 : List (List Nat)) (C7 : List (List Int × List Nat)) : List String :=
+  [s!"RS over Z/5, n = 4, k = 2: {C5.length} codewords, minimum distance {minDist C5} = n - k + 1, Singleton bound 5^(4-3+1) = {5 ^ 2} (met: MDS)",
+   s!"RS over Z/7, n = 6, k = 2: {C7.length} codewords; 2 errors corrected in 60 random trials: {(List.range 60).all (fun s => let e := C7.getD (lcg (s + 1) % C7.length) ([], []); let i := lcg (s + 7) % 6; let j := (i + 1 + lcg (s + 3) % 5) % 6; nearest C7 (corrupt 7 i j e.2) == e.1)}",
+   s!"RS over Z/13, n = 12, k = 4: erasures, message 3 + 5x + 7x^2 + 11x^3 from points 2, 5, 8, 11: {(List.range 6).map (fun y => md 13 (Shamir.eval (Shamir.interp 13 (fun i => (3 * i + 2 : Int)) (fun i => Shamir.eval [3, 5, 7, 11] (3 * i + 2 : Int)) 4) (y : Int)))} vs {(List.range 6).map (fun y => md 13 (Shamir.eval [3, 5, 7, 11] (y : Int)))}",
+   s!"RS over Z/13, n = 12, k = 4: distance of 40 random pairs of messages ≥ 9: {(List.range 40).all (fun s => let m := (List.range 4).map (fun i => ((lcg (s * 8 + i) % 13 : Nat) : Int)); let m' := (List.range 4).map (fun i => ((lcg (s * 8 + i + 4) % 13 : Nat) : Int)); m == m' || 9 ≤ dist (word 13 m (pts 12)) (word 13 m' (pts 12)))}"]
+
+def lines : List String :=
+  report ((msgs 5 2).map (fun m => word 5 m (pts 4))) ((msgs 7 2).map (fun m => (m, word 7 m (pts 6))))
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: RS over Z/5, n = 4, k = 2: 25 codewords, minimum distance 3 = n - k + 1, Singleton bound 5^(4-3+1) = 25 (met: MDS)
+-- expect: RS over Z/7, n = 6, k = 2: 49 codewords; 2 errors corrected in 60 random trials: true
+-- expect: RS over Z/13, n = 12, k = 4: erasures, message 3 + 5x + 7x^2 + 11x^3 from points 2, 5, 8, 11: [3, 0, 12, 1, 7, 5] vs [3, 0, 12, 1, 7, 5]
+-- expect: RS over Z/13, n = 12, k = 4: distance of 40 random pairs of messages ≥ 9: true

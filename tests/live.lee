@@ -1,0 +1,66 @@
+-- Liveness and dead-code elimination on IMP.
+import Leecs.Compiler.Live
+
+open Leecs Leecs.Hoare Leecs.Live
+
+def showA : AE → String
+  | .num n => toString n
+  | .var x => s!"x{x}"
+  | .add a b => s!"({showA a} + {showA b})"
+  | .sub a b => s!"({showA a} - {showA b})"
+  | .mul a b => s!"({showA a} * {showA b})"
+
+def showB : BE → String
+  | .tt => "true"
+  | .ff => "false"
+  | .neg b => s!"¬{showB b}"
+  | .conj a b => s!"({showB a} ∧ {showB b})"
+  | .le a b => s!"{showA a} ≤ {showA b}"
+  | .lt a b => s!"{showA a} < {showA b}"
+
+def showC : Com → String
+  | .skip => "skip"
+  | .assign x a => s!"x{x} := {showA a}"
+  | .seq c d => s!"{showC c}; {showC d}"
+  | .ifte b c d => s!"if {showB b} then ({showC c}) else ({showC d})"
+  | .while b c => s!"while {showB b} do ({showC c})"
+
+/-- x2 := 1; x3 := x0 * x0; x1 := 0; x2 := 0;
+    while x2 < x0 do (x1 := x1 + x2; x4 := x1 * 2; x2 := x2 + 1)   — the sum 0 + … + (x0 - 1) -/
+def prog : Com :=
+  .seq (.assign 2 (.num 1))
+   (.seq (.assign 3 (.mul (.var 0) (.var 0)))
+    (.seq (.assign 1 (.num 0))
+     (.seq (.assign 2 (.num 0))
+      (.while (.lt (.var 2) (.var 0))
+        (.seq (.assign 1 (.add (.var 1) (.var 2)))
+         (.seq (.assign 4 (.mul (.var 1) (.num 2)))
+          (.assign 2 (.add (.var 2) (.num 1)))))))))
+
+/-- Only `x1` is live at the end. -/
+def out : VS := fun y => y == 1
+
+def liveSet (X : VS) : List String := ((List.range 5).filter (fun y => X y)).map (fun y => s!"x{y}")
+
+def start : St := fun y => if y == 0 then 6 else 0
+
+def show5 (o : Option St) : String :=
+  match o with
+  | some s => s!"x1 = {s 1}"
+  | none => "out of fuel"
+
+def lines : List String :=
+  [s!"program: {showC prog}",
+   s!"live at entry: {liveSet (L prog out)}",
+   s!"after dead-code elimination: {showC (bury prog out)}",
+   s!"run before: {show5 (run 200 prog start)}",
+   s!"run after:  {show5 (run 200 (bury prog out) start)}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: program: x2 := 1; x3 := (x0 * x0); x1 := 0; x2 := 0; while x2 < x0 do (x1 := (x1 + x2); x4 := (x1 * 2); x2 := (x2 + 1))
+-- expect: live at entry: [x0]
+-- expect: after dead-code elimination: skip; skip; x1 := 0; x2 := 0; while x2 < x0 do (x1 := (x1 + x2); skip; x2 := (x2 + 1))
+-- expect: run before: x1 = 15
+-- expect: run after:  x1 = 15

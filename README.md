@@ -86,6 +86,7 @@ lee test         # run tests/
 | `Leecs.Algo.Interval` | interval scheduling | earliest finish first is optimal (greedy stays ahead) |
 | `Leecs.Algo.Coloring` | greedy coloring | proper and at most Δ+1 colors (register allocation) |
 | `Leecs.OS.Banker` | Banker's algorithm | the greedy safety check is sound and complete (deadlock avoidance) |
+| `Leecs.Compiler.Live` | liveness and dead-code elimination | the backward analysis is sound and removing dead assignments preserves live results |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

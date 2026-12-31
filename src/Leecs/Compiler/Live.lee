@@ -1,0 +1,331 @@
+/-! # Liveness analysis and dead-code elimination
+
+Live variables for IMP (`Compiler.Hoare`), after Nipkow and Klein's *Concrete
+Semantics*: `L c X` is the set of variables live before `c` when `X` is live
+after it. It has gen/kill form `L c X = gen c ∪ (X − kill c)`; sets are
+`Nat → Bool`.
+- `L_seq`, `L_if1`/`L_if2`, `L_while_body`: the inclusions that make `L` a
+  sound backward analysis (the body of a loop needs no fixpoint iteration
+  because of the gen/kill form);
+- **`L_sound`**: two states that agree on `L c X` end, after running `c`,
+  in states that agree on `X`;
+- `bury c X` replaces assignments to variables dead afterwards by `skip`;
+  **`bury_sound`**: the buried program, run from a state agreeing on
+  `L c X`, ends in a state agreeing on `X` with the original run. -/
+import Std.Arith
+import Leecs.Compiler.Hoare
+
+namespace Leecs
+namespace Live
+
+open Leecs.Hoare
+
+abbrev VS := Nat → Bool
+
+abbrev emp : VS := fun _ => false
+abbrev uni (A B : VS) : VS := fun y => A y || B y
+abbrev minus (A B : VS) : VS := fun y => A y && !B y
+abbrev inter (A B : VS) : VS := fun y => A y && B y
+abbrev single (x : Nat) : VS := fun y => decide (y = x)
+
+def vA : AE → VS
+  | .num _ => emp
+  | .var x => single x
+  | .add a b => uni (vA a) (vA b)
+  | .sub a b => uni (vA a) (vA b)
+  | .mul a b => uni (vA a) (vA b)
+
+def vB : BE → VS
+  | .tt => emp
+  | .ff => emp
+  | .neg b => vB b
+  | .conj a b => uni (vB a) (vB b)
+  | .le a b => uni (vA a) (vA b)
+  | .lt a b => uni (vA a) (vA b)
+
+def kill : Com → VS
+  | .skip => emp
+  | .assign x _ => single x
+  | .seq c d => uni (kill c) (kill d)
+  | .ifte _ c d => inter (kill c) (kill d)
+  | .while _ _ => emp
+
+def gen : Com → VS
+  | .skip => emp
+  | .assign _ a => vA a
+  | .seq c d => uni (gen c) (minus (gen d) (kill c))
+  | .ifte b c d => uni (vB b) (uni (gen c) (gen d))
+  | .while b c => uni (vB b) (gen c)
+
+def L (c : Com) (X : VS) : VS := uni (gen c) (minus X (kill c))
+
+abbrev Sub (A B : VS) : Prop := ∀ y, A y = true → B y = true
+
+/-- Two states agree on a set of variables. -/
+abbrev Agree (s t : St) (X : VS) : Prop := ∀ y, X y = true → s y = t y
+
+theorem agree_sub {s t : St} {A B : VS} (h : Sub A B) (a : Agree s t B) : Agree s t A := fun y m => a y (h y m)
+
+/-! ## Expressions depend only on their variables -/
+
+theorem dec_true {p : Prop} [d : Decidable p] (h : p) : decide p = true := by
+  cases d with
+  | isTrue _ => rfl
+  | isFalse n => exact (n h).elim
+
+theorem or_l {a b : Bool} (h : a = true) : (a || b) = true := by rw [h]
+theorem or_r {a b : Bool} (h : b = true) : (a || b) = true := by cases a <;> rw [h] <;> rfl
+
+theorem aval_agree (s t : St) : (a : AE) → Agree s t (vA a) → aval s a = aval t a
+  | .num n, _ => by rw [aval, aval]
+  | .var x, h => by rw [aval, aval]; exact h x (by rw [vA]; show decide (x = x) = true; exact dec_true rfl)
+  | .add a b, h => by
+    rw [aval, aval, aval_agree s t a (fun y m => h y (by rw [vA]; exact or_l m)),
+      aval_agree s t b (fun y m => h y (by rw [vA]; exact or_r m))]
+  | .sub a b, h => by
+    rw [aval, aval, aval_agree s t a (fun y m => h y (by rw [vA]; exact or_l m)),
+      aval_agree s t b (fun y m => h y (by rw [vA]; exact or_r m))]
+  | .mul a b, h => by
+    rw [aval, aval, aval_agree s t a (fun y m => h y (by rw [vA]; exact or_l m)),
+      aval_agree s t b (fun y m => h y (by rw [vA]; exact or_r m))]
+
+theorem bval_agree (s t : St) : (b : BE) → Agree s t (vB b) → bval s b = bval t b
+  | .tt, _ => by rw [bval, bval]
+  | .ff, _ => by rw [bval, bval]
+  | .neg b, h => by rw [bval, bval, bval_agree s t b (fun y m => h y (by rw [vB]; exact m))]
+  | .conj a b, h => by
+    rw [bval, bval, bval_agree s t a (fun y m => h y (by rw [vB]; exact or_l m)),
+      bval_agree s t b (fun y m => h y (by rw [vB]; exact or_r m))]
+  | .le a b, h => by
+    rw [bval, bval, aval_agree s t a (fun y m => h y (by rw [vB]; exact or_l m)),
+      aval_agree s t b (fun y m => h y (by rw [vB]; exact or_r m))]
+  | .lt a b, h => by
+    rw [bval, bval, aval_agree s t a (fun y m => h y (by rw [vB]; exact or_l m)),
+      aval_agree s t b (fun y m => h y (by rw [vB]; exact or_r m))]
+
+/-! ## The inclusions -/
+
+theorem L_seq (c d : Com) (X : VS) : Sub (L c (L d X)) (L (.seq c d) X) unfolding L := by
+  intro y h
+  have h' : (gen c y || ((gen d y || (X y && !kill d y)) && !kill c y)) = true := h
+  show (gen (.seq c d) y || (X y && !kill (.seq c d) y)) = true
+  rw [gen, kill]
+  show ((gen c y || (gen d y && !kill c y)) || (X y && !(kill c y || kill d y))) = true
+  revert h'
+  generalize gen c y = g1
+  generalize gen d y = g2
+  generalize kill c y = k1
+  generalize kill d y = k2
+  generalize X y = x
+  cases g1 <;> cases g2 <;> cases k1 <;> cases k2 <;> cases x <;> intro hh <;> first | rfl | exact (Bool.false_ne_true hh).elim
+
+theorem L_if1 (b : BE) (c d : Com) (X : VS) : Sub (L c X) (L (.ifte b c d) X) unfolding L := by
+  intro y h
+  have h' : (gen c y || (X y && !kill c y)) = true := h
+  show (gen (.ifte b c d) y || (X y && !kill (.ifte b c d) y)) = true
+  rw [gen, kill]
+  show ((vB b y || (gen c y || gen d y)) || (X y && !(kill c y && kill d y))) = true
+  revert h'
+  generalize vB b y = v
+  generalize gen c y = g1
+  generalize gen d y = g2
+  generalize kill c y = k1
+  generalize kill d y = k2
+  generalize X y = x
+  cases v <;> cases g1 <;> cases g2 <;> cases k1 <;> cases k2 <;> cases x <;> intro hh <;> first | rfl | exact (Bool.false_ne_true hh).elim
+
+theorem L_if2 (b : BE) (c d : Com) (X : VS) : Sub (L d X) (L (.ifte b c d) X) unfolding L := by
+  intro y h
+  have h' : (gen d y || (X y && !kill d y)) = true := h
+  show (gen (.ifte b c d) y || (X y && !kill (.ifte b c d) y)) = true
+  rw [gen, kill]
+  show ((vB b y || (gen c y || gen d y)) || (X y && !(kill c y && kill d y))) = true
+  revert h'
+  generalize vB b y = v
+  generalize gen c y = g1
+  generalize gen d y = g2
+  generalize kill c y = k1
+  generalize kill d y = k2
+  generalize X y = x
+  cases v <;> cases g1 <;> cases g2 <;> cases k1 <;> cases k2 <;> cases x <;> intro hh <;> first | rfl | exact (Bool.false_ne_true hh).elim
+
+theorem L_ifb (b : BE) (c d : Com) (X : VS) : Sub (vB b) (L (.ifte b c d) X) unfolding L := by
+  intro y h
+  show (gen (.ifte b c d) y || (X y && !kill (.ifte b c d) y)) = true
+  rw [gen]
+  exact or_l (or_l h)
+
+theorem L_while_eq (b : BE) (c : Com) (X : VS) (y : Nat) :
+    L (.while b c) X y = ((vB b y || gen c y) || (X y && !false)) unfolding L := by
+  show (gen (.while b c) y || (X y && !kill (.while b c) y)) = _
+  rw [gen, kill]
+
+/-- The loop body needs no fixpoint: `L c (L w X) ⊆ L w X`. -/
+theorem L_while_body (b : BE) (c : Com) (X : VS) : Sub (L c (L (.while b c) X)) (L (.while b c) X) unfolding L := by
+  intro y h
+  have h' : (gen c y || (L (.while b c) X y && !kill c y)) = true := h
+  rw [L_while_eq] at h' ⊢
+  revert h'
+  generalize vB b y = v
+  generalize gen c y = g
+  generalize kill c y = k
+  generalize X y = x
+  cases v <;> cases g <;> cases k <;> cases x <;> intro hh <;> first | rfl | exact (Bool.false_ne_true hh).elim
+
+theorem L_while_X (b : BE) (c : Com) (X : VS) : Sub X (L (.while b c) X) := by
+  intro y h
+  rw [L_while_eq, h]
+  exact or_r rfl
+
+theorem L_while_b (b : BE) (c : Com) (X : VS) : Sub (vB b) (L (.while b c) X) := by
+  intro y h
+  rw [L_while_eq, h]
+
+theorem L_assign_a (x : Nat) (a : AE) (X : VS) : Sub (vA a) (L (.assign x a) X) unfolding L := by
+  intro y h
+  show (gen (.assign x a) y || _) = true
+  rw [gen]
+  exact or_l h
+
+theorem L_assign_X (x : Nat) (a : AE) (X : VS) (y : Nat) (hy : ¬ y = x) (h : X y = true) :
+    L (.assign x a) X y = true unfolding L := by
+  show (gen (.assign x a) y || (X y && !kill (.assign x a) y)) = true
+  rw [kill, h]
+  show (gen (.assign x a) y || (true && !decide (y = x))) = true
+  have : decide (y = x) = false := by
+    cases hd : decide (y = x) with
+    | false => rfl
+    | true => exact (hy (of_decide_eq_true hd)).elim
+  rw [this]
+  exact or_r rfl
+
+theorem L_skip (X : VS) : Sub X (L .skip X) unfolding L := by
+  intro y m
+  show (gen .skip y || (X y && !kill .skip y)) = true
+  rw [gen, kill, m]
+
+/-! ## Soundness of the analysis -/
+
+theorem L_sound (c : Com) (s s' : St) (h : Exec c s s') : ∀ (X : VS) (t : St), Agree s t (L c X) →
+    ∃ t', Exec c t t' ∧ Agree s' t' X := by
+  induction h with
+  | skip s =>
+    intro X t a
+    exact ⟨t, Exec.skip t, fun y m => a y (L_skip X y m)⟩
+  | assign x e s =>
+    intro X t a
+    have ev : aval s e = aval t e := aval_agree s t e (agree_sub (L_assign_a x e X) a)
+    refine ⟨upd t x (aval t e), Exec.assign x e t, fun y m => ?_⟩
+    by_cases yx : y = x
+    · rw [yx, upd_same, upd_same, ev]
+    · rw [upd_other s x _ y yx, upd_other t x _ y yx]
+      exact a y (L_assign_X x e X y yx m)
+  | seq h1 h2 ih1 ih2 =>
+    intro X t a
+    obtain ⟨t1, e1, a1⟩ := ih1 _ t (agree_sub (L_seq _ _ X) a)
+    obtain ⟨t2, e2, a2⟩ := ih2 X t1 a1
+    exact ⟨t2, Exec.seq e1 e2, a2⟩
+  | ifT hb h1 ih =>
+    intro X t a
+    obtain ⟨t1, e1, a1⟩ := ih X t (agree_sub (L_if1 _ _ _ X) a)
+    have bt := bval_agree _ t _ (agree_sub (L_ifb _ _ _ X) a)
+    rw [hb] at bt
+    exact ⟨t1, Exec.ifT bt.symm e1, a1⟩
+  | ifF hb h1 ih =>
+    intro X t a
+    obtain ⟨t1, e1, a1⟩ := ih X t (agree_sub (L_if2 _ _ _ X) a)
+    have bt := bval_agree _ t _ (agree_sub (L_ifb _ _ _ X) a)
+    rw [hb] at bt
+    exact ⟨t1, Exec.ifF bt.symm e1, a1⟩
+  | whileF hb =>
+    intro X t a
+    have bt := bval_agree _ t _ (agree_sub (L_while_b _ _ X) a)
+    rw [hb] at bt
+    exact ⟨t, Exec.whileF bt.symm, agree_sub (L_while_X _ _ X) a⟩
+  | whileT hb h1 h2 ih1 ih2 =>
+    intro X t a
+    have bt := bval_agree _ t _ (agree_sub (L_while_b _ _ X) a)
+    rw [hb] at bt
+    obtain ⟨t1, e1, a1⟩ := ih1 _ t (agree_sub (L_while_body _ _ X) a)
+    obtain ⟨t2, e2, a2⟩ := ih2 X t1 a1
+    exact ⟨t2, Exec.whileT bt.symm e1 e2, a2⟩
+
+/-! ## Dead-code elimination -/
+
+def bury : Com → VS → Com
+  | .skip, _ => .skip
+  | .assign x a, X => if X x = true then .assign x a else .skip
+  | .seq c d, X => .seq (bury c (L d X)) (bury d X)
+  | .ifte b c d, X => .ifte b (bury c X) (bury d X)
+  | .while b c, X => .while b (bury c (L (.while b c) X))
+
+theorem bury_skip (X : VS) : bury .skip X = .skip := by rw [bury]
+theorem bury_live (x : Nat) (a : AE) (X : VS) (h : X x = true) : bury (.assign x a) X = .assign x a := by
+  rw [bury, if_pos h]
+theorem bury_dead (x : Nat) (a : AE) (X : VS) (h : ¬ X x = true) : bury (.assign x a) X = .skip := by
+  rw [bury, if_neg h]
+theorem bury_seq (c d : Com) (X : VS) : bury (.seq c d) X = .seq (bury c (L d X)) (bury d X) := by rw [bury]
+theorem bury_if (b : BE) (c d : Com) (X : VS) : bury (.ifte b c d) X = .ifte b (bury c X) (bury d X) := by rw [bury]
+theorem bury_while (b : BE) (c : Com) (X : VS) :
+    bury (.while b c) X = .while b (bury c (L (.while b c) X)) := by rw [bury]
+
+/-- **Dead-code elimination is correct.** -/
+theorem bury_sound (c : Com) (s s' : St) (h : Exec c s s') : ∀ (X : VS) (t : St), Agree s t (L c X) →
+    ∃ t', Exec (bury c X) t t' ∧ Agree s' t' X := by
+  induction h with
+  | skip s =>
+    intro X t a
+    rw [bury_skip]
+    exact ⟨t, Exec.skip t, fun y m => a y (L_skip X y m)⟩
+  | assign x e s =>
+    intro X t a
+    by_cases lx : X x = true
+    · rw [bury_live x e X lx]
+      have ev : aval s e = aval t e := aval_agree s t e (agree_sub (L_assign_a x e X) a)
+      refine ⟨upd t x (aval t e), Exec.assign x e t, fun y m => ?_⟩
+      by_cases yx : y = x
+      · rw [yx, upd_same, upd_same, ev]
+      · rw [upd_other s x _ y yx, upd_other t x _ y yx]
+        exact a y (L_assign_X x e X y yx m)
+    · rw [bury_dead x e X lx]
+      refine ⟨t, Exec.skip t, fun y m => ?_⟩
+      have yx : ¬ y = x := fun e2 => by rw [e2] at m; exact lx m
+      rw [upd_other s x _ y yx]
+      exact a y (L_assign_X x e X y yx m)
+  | seq h1 h2 ih1 ih2 =>
+    intro X t a
+    rw [bury_seq]
+    obtain ⟨t1, e1, a1⟩ := ih1 _ t (agree_sub (L_seq _ _ X) a)
+    obtain ⟨t2, e2, a2⟩ := ih2 X t1 a1
+    exact ⟨t2, Exec.seq e1 e2, a2⟩
+  | ifT hb h1 ih =>
+    intro X t a
+    rw [bury_if]
+    obtain ⟨t1, e1, a1⟩ := ih X t (agree_sub (L_if1 _ _ _ X) a)
+    have bt := bval_agree _ t _ (agree_sub (L_ifb _ _ _ X) a)
+    rw [hb] at bt
+    exact ⟨t1, Exec.ifT bt.symm e1, a1⟩
+  | ifF hb h1 ih =>
+    intro X t a
+    rw [bury_if]
+    obtain ⟨t1, e1, a1⟩ := ih X t (agree_sub (L_if2 _ _ _ X) a)
+    have bt := bval_agree _ t _ (agree_sub (L_ifb _ _ _ X) a)
+    rw [hb] at bt
+    exact ⟨t1, Exec.ifF bt.symm e1, a1⟩
+  | whileF hb =>
+    intro X t a
+    rw [bury_while]
+    have bt := bval_agree _ t _ (agree_sub (L_while_b _ _ X) a)
+    rw [hb] at bt
+    exact ⟨t, Exec.whileF bt.symm, agree_sub (L_while_X _ _ X) a⟩
+  | whileT hb h1 h2 ih1 ih2 =>
+    intro X t a
+    have bt := bval_agree _ t _ (agree_sub (L_while_b _ _ X) a)
+    rw [hb] at bt
+    obtain ⟨t1, e1, a1⟩ := ih1 _ t (agree_sub (L_while_body _ _ X) a)
+    obtain ⟨t2, e2, a2⟩ := ih2 X t1 a1
+    rw [bury_while] at e2 ⊢
+    exact ⟨t2, Exec.whileT bt.symm e1 e2, a2⟩
+
+end Live
+end Leecs

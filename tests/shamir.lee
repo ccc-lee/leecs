@@ -1,0 +1,36 @@
+-- Shamir secret sharing modulo 257: reconstruction from any 3 of 5 shares, and secrecy of 2 shares.
+import Leecs.Crypto.Shamir
+
+open Leecs Leecs.Shamir
+
+def q : Nat := 257
+
+def md (v : Int) : Int := ((v % (q : Int)) + (q : Int)) % (q : Int)
+
+def f : List Int := [123, 45, 67]   -- secret 123, threshold 3
+
+def share (x : Int) : Int := md (eval f x)
+
+def pick (l : List Int) : Nat → Int := fun i => l.getD i 0
+
+/-- All 3-element subsets of the share indices 1 … 5. -/
+def triples : List (List Int) :=
+  [1, 2, 3, 4, 5].foldr (fun a acc => acc ++ ([1, 2, 3, 4, 5].foldr (fun b acc2 =>
+    acc2 ++ ([1, 2, 3, 4, 5].filter (fun c => a < b && b < c)).map (fun c => [a, b, c])) [])) []
+
+def recon (xsL : List Int) : Int :=
+  md (eval (interp q (pick xsL) (fun i => share (pick xsL i)) xsL.length) 0)
+
+def lines : List String :=
+  [s!"shares x = 1..5: {[1, 2, 3, 4, 5].map share}",
+   s!"secret from each of the {triples.length} triples: {triples.map recon}",
+   s!"two shares are not enough: interpolating (1, 2) alone gives {md (eval (interp q (pick [1, 2]) (fun i => share (pick [1, 2] i)) 2) 0)}",
+   s!"secrecy: shares at x = 1, 2 fit every candidate secret s' < 257: {(List.range 257).all (fun s => let g := interp q (shift 0 (pick [1, 2])) (shift (s : Int) (fun i => share (pick [1, 2] i))) 3; md (eval g 0) == (s : Int) && md (eval g 1) == share 1 && md (eval g 2) == share 2)}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: shares x = 1..5: [235, 224, 90, 90, 224]
+-- expect: secret from each of the 10 triples: [123, 123, 123, 123, 123, 123, 123, 123, 123, 123]
+-- expect: two shares are not enough: interpolating (1, 2) alone gives 246
+-- expect: secrecy: shares at x = 1, 2 fit every candidate secret s' < 257: true

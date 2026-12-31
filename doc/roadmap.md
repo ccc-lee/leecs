@@ -162,6 +162,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.129 | 分散式：環上的領袖選舉（LeLann、Chang–Roberts） | ✅ |
 | v0.130 | 演算法：Huffman 編碼的最佳性 | ✅ |
 | v0.131 | 驗證：分離邏輯與框架規則 | ✅ |
+| v0.132 | 密碼學：Shamir 秘密分享與 Lagrange 插值 | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -976,6 +977,10 @@ Bloom 過濾器（m 個位元，每個雜湊函數設一位）：**`bloom_no_fal
 ## 分離邏輯與框架規則（v0.131 已完成）
 
 `Verify.SepLogic`：有堆積的語言（變數、部分映射的堆積、賦值、載入 x := [a]、儲存 [a] := b、配置、釋放、循序、條件、while），存取未配置的格子會出錯（err）。**`frame_prop`**（框架性質，Yang–O'Hearn：從 h₀ 不出錯時，從較大的 h₀ ⊎ h₁ 的每次執行都是從 h₀ 的執行，h₁ 原封不動）；`safety_mono`（安全性單調）；三元組是避免錯誤的部分正確性，P ∗ Q 把堆積分成不相交的兩部分；**`frame_rule`**（{P} c {Q} 推出 {P ∗ R} c {Q ∗ R}，只要 c 不賦值 R 讀的變數；O'Hearn、Reynolds、Yang 2001）；儲存、釋放、配置的小公理（`store_rule`、`free_rule`、`alloc_rule`）、`seq_rule`、`conseq`，以及 `store_framed`。測試：原地反轉串列，在加上框架的堆積上框架不變；缺格子或重複釋放會出錯。
+
+## Shamir 秘密分享與 Lagrange 插值（v0.132 已完成）
+
+`Crypto.Shamir`：多項式是整數係數串列（低次在前），在質數 q 下讀取。`prime_mul`（整數上的歐幾里得引理）；`inv_spec`（不被 q 整除的數有模 q 反元素，由擴展歐幾里得算法求得）；`quot_spec`（綜合除法 p(x) = (x − r)·s(x) + p(r)）；**`roots`**（至多 k 個係數、在 k 個模 q 相異的點為零的多項式處處模 q 為零）；`interp`（Lagrange 插值：通過各點 `interp_at`，至多 k 個係數）；**`interp_agree`**（通過這些點的多項式處處與它模 q 相同）；Shamir（1979）：秘密 s 藏在 f(0)，第 i 份是 (xᵢ, f(xᵢ))。**`shamir_reconstruct`**（任 k 份可還原 s）；**`shamir_secrecy`**（k − 1 份與每個候選秘密都相容，且各由唯一的模 q 多項式對應）。測試：模 257，5 份中任 3 份都還原出 123；2 份與全部 257 個候選秘密相容。
 
 ## 尚未做的主題（截至 v0.30）
 

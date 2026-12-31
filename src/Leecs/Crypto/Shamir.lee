@@ -1,0 +1,436 @@
+/-! # Shamir secret sharing and Lagrange interpolation
+
+Polynomials are lists of integer coefficients (lowest first), read modulo a
+prime `q`; `q ∣ a` says `a ≡ 0 (mod q)`.
+- `prime_mul`: Euclid's lemma over `Int`; `inv_spec`: a number not divisible by
+  `q` has an inverse modulo `q` (`winv`, from the extended Euclidean algorithm);
+- `quot_spec`: synthetic division, `p(x) = (x - r)·s(x) + p(r)`;
+- **`roots`**: a polynomial with at most `k` coefficients that vanishes at `k`
+  points distinct modulo `q` vanishes everywhere modulo `q`;
+- `interp` (Lagrange): through `k` points with distinct abscissae it passes
+  (`interp_at`) and has at most `k` coefficients, and **`interp_agree`**: every
+  such polynomial through the points agrees with it everywhere;
+- Shamir (1979): a secret `s` is hidden as `f(0)` for `f = s + a₁x + … + a_{k-1}x^{k-1}`,
+  share `i` is `(xᵢ, f(xᵢ))`. **`shamir_reconstruct`**: any `k` shares give
+  `s` back as `interp(0)`; **`shamir_secrecy`**: `k - 1` shares fit every
+  candidate secret, each by exactly one polynomial modulo `q`. -/
+import Std.Arith
+import Std.Nat
+import Std.Gcd
+import Std.Int
+import Std.Dvd
+import Std.Ring
+import Std.List
+import Leecs.Algo.NumTheory
+import Leecs.Algo.Fermat
+
+namespace Leecs
+namespace Shamir
+
+open Leecs.NumTheory (egcd egcd_bezout egcd_gcd)
+open Leecs.Fermat (Prime)
+
+/-! ## Arithmetic modulo a prime -/
+
+theorem zd_natAbs (q : Nat) (hq : 0 < q) (a : Int) : (q : Int) ∣ a ↔ Nat.dvd q (Int.natAbs a) := by
+  constructor
+  · intro h
+    obtain ⟨c, e⟩ := Int.dvd_def.mp h
+    rw [e, Int.natAbs_mul, Int.natAbs_natCast]
+    exact Nat.dvd_mul_right q _
+  · intro h
+    have e := Int.divNat_mul hq h
+    exact Int.dvd_intro _ (e.symm.trans (Int.mul_comm' _ _))
+
+theorem coprime_of (q m : Nat) (hp : Prime q) (h : ¬ Nat.dvd q m) : Nat.gcd m q = 1 := by
+  cases hp.2 _ (Nat.gcd_dvd_right m q) with
+  | inl e => exact e
+  | inr e => have := Nat.gcd_dvd_left m q; rw [e] at this; exact (h this).elim
+
+/-- **Euclid's lemma.** -/
+theorem prime_mul (q : Nat) (hp : Prime q) (a b : Int) (h : (q : Int) ∣ a * b) : (q : Int) ∣ a ∨ (q : Int) ∣ b := by
+  have hq : 0 < q := by have := hp.1; omega
+  rw [zd_natAbs q hq, Int.natAbs_mul] at h
+  by_cases hm : Nat.dvd q (Int.natAbs a)
+  · exact Or.inl ((zd_natAbs q hq a).mpr hm)
+  · exact Or.inr ((zd_natAbs q hq b).mpr (Nat.dvd_of_dvd_mul_coprime (coprime_of q _ hp hm) h))
+
+def sgn : Int → Int
+  | .ofNat _ => 1
+  | .negSucc _ => -1
+
+theorem ns_eq (n : Nat) : Int.negSucc n = -(((n + 1 : Nat) : Int)) unfolding Int.neg Int.subNatNat Int.posPart Int.negPart := rfl
+theorem na_ns (n : Nat) : Int.natAbs (Int.negSucc n) = n + 1 := by rw [ns_eq, Int.natAbs_neg, Int.natAbs_natCast]
+
+theorem sgn_mul (D : Int) : D * sgn D = (Int.natAbs D : Int) := by
+  cases D with
+  | ofNat n =>
+    have e1 : Int.natAbs (Int.ofNat n) = n := Int.natAbs_natCast n
+    have e2 : sgn (Int.ofNat n) = 1 := by rw [sgn]
+    have e3 : Int.ofNat n = (n : Int) := rfl
+    rw [e1, e2, e3]; ring
+  | negSucc n =>
+    have e2 : sgn (Int.negSucc n) = -1 := by rw [sgn]
+    rw [e2, na_ns, ns_eq]; ring
+
+/-- An inverse modulo `q`. -/
+def winv (q : Nat) (D : Int) : Int := (egcd (Int.natAbs D) q).x * sgn D
+
+theorem inv_spec (q : Nat) (hp : Prime q) (D : Int) (hD : ¬ (q : Int) ∣ D) : (q : Int) ∣ winv q D * D - 1 := by
+  have hq : 0 < q := by have := hp.1; omega
+  have hm : ¬ Nat.dvd q (Int.natAbs D) := fun k => hD ((zd_natAbs q hq D).mpr k)
+  have cop := coprime_of q _ hp hm
+  have bez := egcd_bezout (Int.natAbs D) q
+  rw [egcd_gcd, cop] at bez
+  have sm := sgn_mul D
+  rw [winv]
+  refine Int.dvd_intro (-(egcd (Int.natAbs D) q).y) ?_
+  have : (egcd (Int.natAbs D) q).x * sgn D * D = (egcd (Int.natAbs D) q).x * (Int.natAbs D : Int) := by
+    rw [← sm]; ring
+  rw [this]
+  have one : ((1 : Nat) : Int) = 1 := rfl
+  rw [one] at bez
+  linarith
+
+theorem not_dvd_one (q : Nat) (hp : Prime q) : ¬ (q : Int) ∣ 1 := by
+  intro h
+  have hq : 0 < q := by have := hp.1; omega
+  rw [zd_natAbs q hq] at h
+  have e : Int.natAbs 1 = 1 := Int.natAbs_natCast 1
+  rw [e] at h
+  have := Nat.le_of_dvd (by omega) h
+  have := hp.1
+  omega
+
+/-! ## Polynomials -/
+
+def eval : List Int → Int → Int
+  | [], _ => 0
+  | a :: p, x => a + x * eval p x
+
+theorem eval_nil (x : Int) : eval [] x = 0 := by rw [eval]
+theorem eval_cons (a : Int) (p : List Int) (x : Int) : eval (a :: p) x = a + x * eval p x := by rw [eval]
+
+/-- Synthetic division by `x - r`. -/
+def quot : List Int → Int → List Int
+  | [], _ => []
+  | [_], _ => []
+  | _ :: b :: p, r => eval (b :: p) r :: quot (b :: p) r
+
+theorem quot_nil (r : Int) : quot [] r = [] unfolding quot := rfl
+theorem quot_one (a r : Int) : quot [a] r = [] unfolding quot := rfl
+theorem quot_two (a b : Int) (p : List Int) (r : Int) : quot (a :: b :: p) r = eval (b :: p) r :: quot (b :: p) r
+  unfolding quot := rfl
+
+theorem quot_spec (x r : Int) : (p : List Int) → eval p x = (x - r) * eval (quot p r) x + eval p r
+  | [] => by rw [quot_nil, eval_nil, eval_nil]; ring
+  | a :: p => by
+    have ih := quot_spec x r p
+    cases p with
+    | nil => rw [quot_one, eval_cons, eval_cons, eval_nil, eval_nil]; ring
+    | cons b p' =>
+      rw [quot_two, eval_cons (eval (b :: p') r), eval_cons a (b :: p') x, eval_cons a (b :: p') r, ih]
+      ring
+
+theorem len_quot (r : Int) : (p : List Int) → (quot p r).length + 1 ≤ p.length + 1 ∧ (quot p r).length + 1 ≤ p.length ∨ p = []
+  | [] => Or.inr rfl
+  | a :: p => by
+    left
+    cases p with
+    | nil => rw [quot_one, List.length_nil, List.length_cons, List.length_nil]; omega
+    | cons b p' =>
+      have ih := len_quot r (b :: p')
+      rw [quot_two, List.length_cons, List.length_cons]
+      cases ih with
+      | inl h => rw [List.length_cons] at h ⊢; omega
+      | inr h => cases h
+
+theorem quot_len (r : Int) (p : List Int) (k : Nat) (h : p.length ≤ k + 1) : (quot p r).length ≤ k := by
+  cases len_quot r p with
+  | inl h2 => omega
+  | inr e => rw [e, quot_nil, List.length_nil]; omega
+
+/-- **Root bound**: vanishing at `k` points distinct modulo `q` means vanishing everywhere. -/
+theorem roots (q : Nat) (hp : Prime q) (xs : Nat → Int) : (k : Nat) → ∀ (p : List Int), p.length ≤ k →
+    (∀ i j, i < k → j < k → i ≠ j → ¬ (q : Int) ∣ (xs i - xs j)) →
+    (∀ i, i < k → (q : Int) ∣ eval p (xs i)) → ∀ y, (q : Int) ∣ eval p y
+  | 0, p, hl, _, _, y => by
+    cases p with
+    | nil => rw [eval_nil]; exact Int.dvd_zero _
+    | cons a p => rw [List.length_cons] at hl; omega
+  | k + 1, p, hl, hd, hr, y => by
+    have hk := hr k (by omega)
+    have ih := roots q hp xs k (quot p (xs k)) (quot_len _ p k hl)
+      (fun i j hi hj ne => hd i j (by omega) (by omega) ne)
+      (fun i hi => by
+        have e := quot_spec (xs i) (xs k) p
+        have hi' := hr i (by omega)
+        have m : (q : Int) ∣ (xs i - xs k) * eval (quot p (xs k)) (xs i) := by
+          have := Int.dvd_sub hi' hk
+          rw [e] at this
+          have s : (xs i - xs k) * eval (quot p (xs k)) (xs i) + eval p (xs k) - eval p (xs k) =
+            (xs i - xs k) * eval (quot p (xs k)) (xs i) := by ring
+          rw [s] at this; exact this
+        cases prime_mul q hp _ _ m with
+        | inl h => exact (hd i k (by omega) (by omega) (by omega) h).elim
+        | inr h => exact h)
+    rw [quot_spec y (xs k) p]
+    exact Int.dvd_add (Int.dvd_mul_of_dvd_right (ih y) _) hk
+
+/-! ## Polynomial arithmetic -/
+
+def padd : List Int → List Int → List Int
+  | [], q => q
+  | a :: p, [] => a :: p
+  | a :: p, b :: q => (a + b) :: padd p q
+
+theorem padd_nil (q : List Int) : padd [] q = q unfolding padd := by cases q <;> rfl
+theorem padd_cn (a : Int) (p : List Int) : padd (a :: p) [] = a :: p unfolding padd := rfl
+theorem padd_cc (a b : Int) (p q : List Int) : padd (a :: p) (b :: q) = (a + b) :: padd p q unfolding padd := rfl
+
+theorem eval_padd (x : Int) : (p q : List Int) → eval (padd p q) x = eval p x + eval q x
+  | [], q => by rw [padd_nil, eval_nil]; ring
+  | a :: p, [] => by rw [padd_cn, eval_nil]; ring
+  | a :: p, b :: q => by rw [padd_cc, eval_cons, eval_cons, eval_cons, eval_padd x p q]; ring
+
+theorem len_padd (k : Nat) : (p q : List Int) → p.length ≤ k → q.length ≤ k → (padd p q).length ≤ k
+  | [], q, _, h => by rw [padd_nil]; exact h
+  | a :: p, [], h, _ => by rw [padd_cn]; exact h
+  | a :: p, b :: q, h1, h2 => by
+    rw [padd_cc, List.length_cons]
+    rw [List.length_cons] at h1 h2
+    cases k with
+    | zero => omega
+    | succ k' => have := len_padd k' p q (by omega) (by omega); omega
+
+def pscale (c : Int) : List Int → List Int
+  | [] => []
+  | a :: p => (c * a) :: pscale c p
+
+theorem eval_pscale (c x : Int) : (p : List Int) → eval (pscale c p) x = c * eval p x
+  | [] => by rw [pscale, eval_nil]; ring
+  | a :: p => by rw [pscale, eval_cons, eval_cons, eval_pscale c x p]; ring
+
+theorem len_pscale (c : Int) : (p : List Int) → (pscale c p).length = p.length
+  | [] => by rw [pscale]
+  | a :: p => by rw [pscale, List.length_cons, List.length_cons, len_pscale c p]
+
+/-- Multiply by `x - r`. -/
+def pmulLin (r : Int) (p : List Int) : List Int := padd (0 :: p) (pscale (-r) p)
+
+theorem eval_pmulLin (r x : Int) (p : List Int) : eval (pmulLin r p) x = (x - r) * eval p x := by
+  rw [pmulLin, eval_padd, eval_cons, eval_pscale]; ring
+
+theorem len_pmulLin (r : Int) (p : List Int) (k : Nat) (h : p.length ≤ k) : (pmulLin r p).length ≤ k + 1 := by
+  rw [pmulLin]
+  exact len_padd (k + 1) _ _ (by rw [List.length_cons]; omega) (by rw [len_pscale]; omega)
+
+/-! ## Lagrange interpolation -/
+
+/-- `∏_{j < k, j ≠ i} (X - xs j)`. -/
+def prodEx (xs : Nat → Int) (i : Nat) : Nat → List Int
+  | 0 => [1]
+  | j + 1 => if j = i then prodEx xs i j else pmulLin (xs j) (prodEx xs i j)
+
+/-- `∏_{j < k, j ≠ i} (x - xs j)`. -/
+def dprod (xs : Nat → Int) (i : Nat) (x : Int) : Nat → Int
+  | 0 => 1
+  | j + 1 => if j = i then dprod xs i x j else (x - xs j) * dprod xs i x j
+
+theorem prodEx_zero (xs : Nat → Int) (i : Nat) : prodEx xs i 0 = [1] := by rw [prodEx]
+theorem prodEx_succ (xs : Nat → Int) (i j : Nat) :
+    prodEx xs i (j + 1) = if j = i then prodEx xs i j else pmulLin (xs j) (prodEx xs i j) := by rw [prodEx]
+theorem dprod_zero (xs : Nat → Int) (i : Nat) (x : Int) : dprod xs i x 0 = 1 := by rw [dprod]
+theorem dprod_succ (xs : Nat → Int) (i : Nat) (x : Int) (j : Nat) :
+    dprod xs i x (j + 1) = if j = i then dprod xs i x j else (x - xs j) * dprod xs i x j := by rw [dprod]
+
+theorem eval_prodEx (xs : Nat → Int) (i : Nat) (x : Int) : (k : Nat) → eval (prodEx xs i k) x = dprod xs i x k
+  | 0 => by rw [prodEx_zero, dprod_zero, eval_cons, eval_nil]; ring
+  | j + 1 => by
+    rw [prodEx_succ, dprod_succ]
+    by_cases e : j = i
+    · rw [if_pos e, if_pos e, eval_prodEx xs i x j]
+    · rw [if_neg e, if_neg e, eval_pmulLin, eval_prodEx xs i x j]
+
+theorem len_prodEx_le (xs : Nat → Int) (i : Nat) : (k : Nat) → (prodEx xs i k).length ≤ k + 1
+  | 0 => by rw [prodEx_zero, List.length_cons, List.length_nil]; omega
+  | j + 1 => by
+    rw [prodEx_succ]
+    by_cases e : j = i
+    · rw [if_pos e]; have := len_prodEx_le xs i j; omega
+    · rw [if_neg e]; exact len_pmulLin _ _ _ (len_prodEx_le xs i j)
+
+theorem len_prodEx (xs : Nat → Int) (i : Nat) : (k : Nat) → i < k → (prodEx xs i k).length ≤ k
+  | 0, h => by omega
+  | j + 1, h => by
+    rw [prodEx_succ]
+    by_cases e : j = i
+    · rw [if_pos e]; exact len_prodEx_le xs i j
+    · rw [if_neg e]; exact len_pmulLin _ _ _ (len_prodEx xs i j (by omega))
+
+theorem dprod_other (xs : Nat → Int) (i m : Nat) (ne : m ≠ i) : (k : Nat) → m < k → dprod xs i (xs m) k = 0
+  | 0, h => by omega
+  | j + 1, h => by
+    rw [dprod_succ]
+    by_cases e : j = i
+    · rw [if_pos e]; exact dprod_other xs i m ne j (by omega)
+    · rw [if_neg e]
+      by_cases em : m = j
+      · rw [em]; ring
+      · rw [dprod_other xs i m ne j (by omega)]; ring
+
+theorem dprod_self (q : Nat) (hp : Prime q) (xs : Nat → Int) (i : Nat) : (k : Nat) →
+    (∀ j, j < k → j ≠ i → ¬ (q : Int) ∣ (xs i - xs j)) → ¬ (q : Int) ∣ dprod xs i (xs i) k
+  | 0, _ => by rw [dprod_zero]; exact not_dvd_one q hp
+  | j + 1, hd => by
+    rw [dprod_succ]
+    have ih := dprod_self q hp xs i j (fun j' hj ne => hd j' (by omega) ne)
+    by_cases e : j = i
+    · rw [if_pos e]; exact ih
+    · rw [if_neg e]
+      intro h
+      cases prime_mul q hp _ _ h with
+      | inl h1 => exact hd j (by omega) e h1
+      | inr h2 => exact ih h2
+
+/-- The weight of point `i`: the inverse of `∏_{j ≠ i} (xs i - xs j)`. -/
+def wt (q : Nat) (xs : Nat → Int) (k i : Nat) : Int := winv q (dprod xs i (xs i) k)
+
+def interpP (q : Nat) (xs ys : Nat → Int) (k : Nat) : Nat → List Int
+  | 0 => []
+  | n + 1 => padd (interpP q xs ys k n) (pscale (ys n * wt q xs k n) (prodEx xs n k))
+
+/-- **The Lagrange interpolant** through `(xs i, ys i)`, `i < k`. -/
+def interp (q : Nat) (xs ys : Nat → Int) (k : Nat) : List Int := interpP q xs ys k k
+
+def tsum (q : Nat) (xs ys : Nat → Int) (k : Nat) (x : Int) : Nat → Int
+  | 0 => 0
+  | n + 1 => tsum q xs ys k x n + ys n * wt q xs k n * dprod xs n x k
+
+theorem interpP_zero (q : Nat) (xs ys : Nat → Int) (k : Nat) : interpP q xs ys k 0 = [] := by rw [interpP]
+theorem interpP_succ (q : Nat) (xs ys : Nat → Int) (k n : Nat) :
+    interpP q xs ys k (n + 1) = padd (interpP q xs ys k n) (pscale (ys n * wt q xs k n) (prodEx xs n k)) := by
+  rw [interpP]
+theorem tsum_zero (q : Nat) (xs ys : Nat → Int) (k : Nat) (x : Int) : tsum q xs ys k x 0 = 0 := by rw [tsum]
+theorem tsum_succ (q : Nat) (xs ys : Nat → Int) (k : Nat) (x : Int) (n : Nat) :
+    tsum q xs ys k x (n + 1) = tsum q xs ys k x n + ys n * wt q xs k n * dprod xs n x k := by rw [tsum]
+
+theorem eval_interpP (q : Nat) (xs ys : Nat → Int) (k : Nat) (x : Int) : (n : Nat) →
+    eval (interpP q xs ys k n) x = tsum q xs ys k x n
+  | 0 => by rw [interpP_zero, eval_nil, tsum_zero]
+  | n + 1 => by
+    rw [interpP_succ, tsum_succ, eval_padd, eval_pscale, eval_prodEx, eval_interpP q xs ys k x n]
+
+theorem len_interpP (q : Nat) (xs ys : Nat → Int) (k : Nat) : (n : Nat) → n ≤ k → (interpP q xs ys k n).length ≤ k
+  | 0, _ => by rw [interpP_zero, List.length_nil]; omega
+  | n + 1, h => by
+    rw [interpP_succ]
+    exact len_padd k _ _ (len_interpP q xs ys k n (by omega)) (by rw [len_pscale]; exact len_prodEx xs n k (by omega))
+
+theorem tsum_at (q : Nat) (xs ys : Nat → Int) (k m : Nat) (hm : m < k) : (n : Nat) → n ≤ k →
+    tsum q xs ys k (xs m) n = if m < n then ys m * wt q xs k m * dprod xs m (xs m) k else 0
+  | 0, _ => by rw [tsum_zero, if_neg (by omega)]
+  | n + 1, h => by
+    rw [tsum_succ, tsum_at q xs ys k m hm n (by omega)]
+    by_cases e : m = n
+    · rw [if_neg (by omega), if_pos (by omega), e]; ring
+    · rw [dprod_other xs n m e k hm]
+      by_cases c : m < n
+      · rw [if_pos c, if_pos (by omega)]; ring
+      · rw [if_neg c, if_neg (by omega)]; ring
+
+abbrev Distinct (q : Nat) (xs : Nat → Int) (k : Nat) : Prop :=
+  ∀ i j, i < k → j < k → i ≠ j → ¬ (q : Int) ∣ (xs i - xs j)
+
+/-- **The interpolant passes through the points.** -/
+theorem interp_at (q : Nat) (hp : Prime q) (xs ys : Nat → Int) (k : Nat) (hd : Distinct q xs k) (m : Nat) (hm : m < k) :
+    (q : Int) ∣ eval (interp q xs ys k) (xs m) - ys m := by
+  rw [interp, eval_interpP, tsum_at q xs ys k m hm k (Nat.le_refl k), if_pos hm]
+  have inv := inv_spec q hp _ (dprod_self q hp xs m k (fun j hj ne => hd m j hm hj (fun e => ne e.symm)))
+  have e : ys m * wt q xs k m * dprod xs m (xs m) k - ys m =
+      ys m * (winv q (dprod xs m (xs m) k) * dprod xs m (xs m) k - 1) := by rw [wt]; ring
+  rw [e]
+  exact Int.dvd_mul_of_dvd_right inv _
+
+theorem len_interp (q : Nat) (xs ys : Nat → Int) (k : Nat) : (interp q xs ys k).length ≤ k := by
+  rw [interp]; exact len_interpP q xs ys k k (Nat.le_refl k)
+
+/-- **Uniqueness**: a polynomial with at most `k` coefficients through the points is the interpolant, modulo `q`. -/
+theorem interp_agree (q : Nat) (hp : Prime q) (xs ys : Nat → Int) (k : Nat) (hd : Distinct q xs k) (p : List Int)
+    (hl : p.length ≤ k) (hpts : ∀ m, m < k → (q : Int) ∣ eval p (xs m) - ys m) :
+    ∀ y, (q : Int) ∣ eval p y - eval (interp q xs ys k) y := by
+  intro y
+  have g := roots q hp xs k (padd p (pscale (-1) (interp q xs ys k)))
+    (len_padd k _ _ hl (by rw [len_pscale]; exact len_interp q xs ys k)) hd
+    (fun m hm => by
+      rw [eval_padd, eval_pscale]
+      have h := Int.dvd_sub (hpts m hm) (interp_at q hp xs ys k hd m hm)
+      have e : eval p (xs m) - ys m - (eval (interp q xs ys k) (xs m) - ys m) =
+          eval p (xs m) + -1 * eval (interp q xs ys k) (xs m) := by ring
+      rw [e] at h; exact h) y
+  rw [eval_padd, eval_pscale] at g
+  have e : eval p y + -1 * eval (interp q xs ys k) y = eval p y - eval (interp q xs ys k) y := by ring
+  rw [e] at g; exact g
+
+/-! ## Shamir's scheme -/
+
+/-- **Reconstruction**: `k` shares of `f = s :: cs` give `s` back. -/
+theorem shamir_reconstruct (q : Nat) (hp : Prime q) (s : Int) (cs : List Int) (k : Nat) (hl : cs.length + 1 ≤ k)
+    (xs : Nat → Int) (hd : Distinct q xs k) :
+    (q : Int) ∣ s - eval (interp q xs (fun i => eval (s :: cs) (xs i)) k) 0 := by
+  have h := interp_agree q hp xs (fun i => eval (s :: cs) (xs i)) k hd (s :: cs) (by rw [List.length_cons]; exact hl)
+    (fun m _ => by
+      show (q : Int) ∣ eval (s :: cs) (xs m) - eval (s :: cs) (xs m)
+      rw [Int.sub_self']; exact Int.dvd_zero _) 0
+  rw [eval_cons] at h
+  have e : s + 0 * eval cs 0 = s := by ring
+  rw [e] at h; exact h
+
+def shift (a : Int) (f : Nat → Int) : Nat → Int
+  | 0 => a
+  | i + 1 => f i
+
+theorem shift_zero (a : Int) (f : Nat → Int) : shift a f 0 = a := by rw [shift]
+theorem shift_succ (a : Int) (f : Nat → Int) (i : Nat) : shift a f (i + 1) = f i := by rw [shift]
+
+theorem distinct_shift (q : Nat) (xs : Nat → Int) (m : Nat) (hd : Distinct q xs m)
+    (hz : ∀ i, i < m → ¬ (q : Int) ∣ xs i) : Distinct q (shift 0 xs) (m + 1) := by
+  intro i j hi hj ne h
+  cases i with
+  | zero =>
+    cases j with
+    | zero => exact ne rfl
+    | succ j =>
+      rw [shift_zero, shift_succ] at h
+      exact hz j (by omega) (by have := Int.dvd_neg h; rw [show -(0 - xs j) = xs j by ring] at this; exact this)
+  | succ i =>
+    cases j with
+    | zero =>
+      rw [shift_zero, shift_succ] at h
+      exact hz i (by omega) (by rw [show xs i - 0 = xs i by ring] at h; exact h)
+    | succ j =>
+      rw [shift_succ, shift_succ] at h
+      exact hd i j (by omega) (by omega) (fun e => ne (by rw [e])) h
+
+/-- **Secrecy**: `m` shares (abscissae distinct and nonzero modulo `q`) fit every
+candidate secret `s'`, by a polynomial with `m + 1` coefficients that is unique modulo `q`. -/
+theorem shamir_secrecy (q : Nat) (hp : Prime q) (m : Nat) (xs ys : Nat → Int) (hd : Distinct q xs m)
+    (hz : ∀ i, i < m → ¬ (q : Int) ∣ xs i) (s' : Int) :
+    ∃ g : List Int, g.length ≤ m + 1 ∧ (q : Int) ∣ eval g 0 - s' ∧ (∀ i, i < m → (q : Int) ∣ eval g (xs i) - ys i) ∧
+      ∀ p : List Int, p.length ≤ m + 1 → (q : Int) ∣ eval p 0 - s' → (∀ i, i < m → (q : Int) ∣ eval p (xs i) - ys i) →
+        ∀ y, (q : Int) ∣ eval p y - eval g y := by
+  have hd' := distinct_shift q xs m hd hz
+  refine ⟨interp q (shift 0 xs) (shift s' ys) (m + 1), len_interp _ _ _ _, ?_, ?_, ?_⟩
+  · have := interp_at q hp (shift 0 xs) (shift s' ys) (m + 1) hd' 0 (by omega)
+    rw [shift_zero, shift_zero] at this; exact this
+  · intro i hi
+    have := interp_at q hp (shift 0 xs) (shift s' ys) (m + 1) hd' (i + 1) (by omega)
+    rw [shift_succ, shift_succ] at this; exact this
+  · intro p hl h0 hpts
+    exact interp_agree q hp (shift 0 xs) (shift s' ys) (m + 1) hd' p hl (fun j hj => by
+      cases j with
+      | zero => rw [shift_zero, shift_zero]; exact h0
+      | succ j => rw [shift_succ, shift_succ]; exact hpts j (by omega))
+
+end Shamir
+end Leecs

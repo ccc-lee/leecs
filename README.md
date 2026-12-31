@@ -89,6 +89,7 @@ lee test         # run tests/
 | `Leecs.Compiler.Live` | liveness and dead-code elimination | the backward analysis is sound and removing dead assignments preserves live results |
 | `Leecs.Info.Kraft` | Kraft's inequality | Σ 2^-|w| ≤ 1 for prefix-free codes |
 | `Leecs.OS.Paging` | page replacement | LRU's stack property (no anomaly) and Belady's anomaly for FIFO |
+| `Leecs.Algo.LowerBound` | comparison-sorting lower bound | decision trees: n! ≤ 2^height, Ω(n log n) comparisons |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

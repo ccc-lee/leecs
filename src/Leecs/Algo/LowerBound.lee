@@ -1,0 +1,315 @@
+/-! # The comparison-sorting lower bound
+
+A comparison sort on `n` keys is a decision tree: an inner node compares the
+keys at two positions, a leaf names the order it has found. On the `n!`
+orderings of distinct keys (permutations of `0, …, n-1`) a correct sort must
+name the input itself, so different inputs reach different leaves.
+- **`leaves_bound`**: a tree correct on a list of distinct inputs has height
+  `h` with `|inputs| ≤ 2^h`;
+- `perms l` lists the orderings of `l` (choose the first element, recurse);
+  **`perms_length`**: `n!` of them, **`perms_nodup`**: all different;
+- **`sort_lower_bound`**: every comparison tree that sorts all orderings of
+  `n` keys has `n! ≤ 2^height`: some input needs `⌈log₂ n!⌉ = Ω(n log n)`
+  comparisons. -/
+import Std.Arith
+import Std.List
+import Std.ListLemmas
+
+namespace Leecs
+namespace LowerBound
+
+/-! ## Lists without repeats -/
+
+def Nodup {α : Type} : List α → Prop
+  | [] => True
+  | x :: l => ¬ x ∈ l ∧ Nodup l
+
+theorem nodup_nil {α : Type} : Nodup ([] : List α) := by rw [Nodup]; trivial
+theorem nodup_cons {α : Type} (x : α) (l : List α) : Nodup (x :: l) ↔ ¬ x ∈ l ∧ Nodup l := by rw [Nodup]
+
+theorem nodup_append {α : Type} : (A B : List α) → Nodup A → Nodup B → (∀ x, x ∈ A → ¬ x ∈ B) → Nodup (A ++ B)
+  | [], B, _, hb, _ => by rw [List.nil_append]; exact hb
+  | a :: A, B, ha, hb, d => by
+    rw [List.cons_append]
+    have k := (nodup_cons a A).mp ha
+    refine (nodup_cons a _).mpr ⟨fun m => ?_, nodup_append A B k.2 hb (fun x mx => d x (List.mem_cons_of_mem a mx))⟩
+    cases List.mem_append.mp m with
+    | inl m1 => exact k.1 m1
+    | inr m2 => exact d a (List.mem_cons_self a A) m2
+
+theorem cons_inj (x : Nat) (u v : List Nat) (h : x :: u = x :: v) : u = v := by cases h; rfl
+
+theorem nodup_map_cons (x : Nat) : (A : List (List Nat)) → Nodup A → Nodup (A.map (List.cons x))
+  | [], _ => by rw [List.map_nil]; exact nodup_nil
+  | a :: A, h => by
+    rw [List.map_cons]
+    have k := (nodup_cons a A).mp h
+    refine (nodup_cons _ _).mpr ⟨fun m => ?_, nodup_map_cons x A k.2⟩
+    obtain ⟨b, mb, e⟩ := List.mem_map.mp m
+    exact k.1 (by rw [← cons_inj x b a e]; exact mb)
+
+/-! ## Removing an element -/
+
+def rm (v : Nat) : List Nat → List Nat
+  | [] => []
+  | x :: l => if x = v then l else x :: rm v l
+
+theorem rm_nil (v : Nat) : rm v [] = [] := by rw [rm]
+theorem rm_eq (v : Nat) (l : List Nat) : rm v (v :: l) = l := by rw [rm, if_pos rfl]
+theorem rm_ne (v x : Nat) (l : List Nat) (h : ¬ x = v) : rm v (x :: l) = x :: rm v l := by rw [rm, if_neg h]
+
+theorem rm_sub (v u : Nat) : (l : List Nat) → u ∈ rm v l → u ∈ l
+  | [], m => by rw [rm_nil] at m; cases m
+  | x :: l, m => by
+    by_cases e : x = v
+    · rw [e, rm_eq] at m; rw [e]; exact List.mem_cons_of_mem v m
+    · rw [rm_ne v x l e] at m
+      cases List.mem_cons.mp m with
+      | inl k => rw [k]; exact List.mem_cons_self x l
+      | inr k => exact List.mem_cons_of_mem x (rm_sub v u l k)
+
+theorem rm_length (v : Nat) : (l : List Nat) → v ∈ l → (rm v l).length + 1 = l.length
+  | [], m => by cases m
+  | x :: l, m => by
+    by_cases e : x = v
+    · rw [e, rm_eq, List.length_cons]
+    · rw [rm_ne v x l e, List.length_cons, List.length_cons]
+      cases List.mem_cons.mp m with
+      | inl k => exact (e k.symm).elim
+      | inr k => have := rm_length v l k; omega
+
+theorem rm_nodup (v : Nat) : (l : List Nat) → Nodup l → Nodup (rm v l)
+  | [], _ => by rw [rm_nil]; exact nodup_nil
+  | x :: l, d => by
+    have dk := (nodup_cons x l).mp d
+    by_cases e : x = v
+    · rw [e, rm_eq]; exact dk.2
+    · rw [rm_ne v x l e]
+      exact (nodup_cons x _).mpr ⟨fun m => dk.1 (rm_sub v x l m), rm_nodup v l dk.2⟩
+
+/-! ## Orderings -/
+
+def fact : Nat → Nat
+  | 0 => 1
+  | n + 1 => (n + 1) * fact n
+
+/-- Orderings of `l` whose first element is taken from `L`. -/
+def choose (P : List Nat → List (List Nat)) (l : List Nat) : List Nat → List (List Nat)
+  | [] => []
+  | x :: L => (P (rm x l)).map (List.cons x) ++ choose P l L
+
+/-- All orderings of `l` (with fuel `n = |l|`). -/
+def permsF : Nat → List Nat → List (List Nat)
+  | 0, _ => [[]]
+  | n + 1, l => choose (permsF n) l l
+
+def perms (l : List Nat) : List (List Nat) := permsF l.length l
+
+theorem choose_nil (P : List Nat → List (List Nat)) (l : List Nat) : choose P l [] = [] := by rw [choose]
+theorem choose_cons (P : List Nat → List (List Nat)) (l : List Nat) (x : Nat) (L : List Nat) :
+    choose P l (x :: L) = (P (rm x l)).map (List.cons x) ++ choose P l L := by rw [choose]
+
+theorem head_choose (P : List Nat → List (List Nat)) (l : List Nat) (y : Nat) (u : List Nat) :
+    (L : List Nat) → (y :: u) ∈ choose P l L → y ∈ L
+  | [], m => by rw [choose_nil] at m; cases m
+  | x :: L, m => by
+    rw [choose_cons] at m
+    cases List.mem_append.mp m with
+    | inl k =>
+      obtain ⟨b, _, e⟩ := List.mem_map.mp k
+      cases e
+      exact List.mem_cons_self _ _
+    | inr k => exact List.mem_cons_of_mem x (head_choose P l y u L k)
+
+abbrev Good (P : List Nat → List (List Nat)) (n : Nat) : Prop :=
+  ∀ l : List Nat, l.length = n → Nodup l → (P l).length = fact n ∧ Nodup (P l)
+
+theorem choose_good (P : List Nat → List (List Nat)) (n : Nat) (g : Good P n) (l : List Nat) (hl : l.length = n + 1)
+    (dl : Nodup l) : (L : List Nat) → Nodup L → (∀ x, x ∈ L → x ∈ l) →
+    (choose P l L).length = L.length * fact n ∧ Nodup (choose P l L)
+  | [], _, _ => by
+    have e1 : (choose P l []).length = 0 := by rw [choose_nil, List.length_nil]
+    have e2 : ([] : List Nat).length = 0 := List.length_nil
+    rw [e1, e2, Nat.zero_mul, choose_nil]
+    exact ⟨rfl, nodup_nil⟩
+  | x :: L, dL, sub => by
+    rw [choose_cons, List.length_append, List.length_map, List.length_cons]
+    have dk := (nodup_cons x L).mp dL
+    have lx : (rm x l).length = n := by
+      have := rm_length x l (sub x (List.mem_cons_self x L))
+      omega
+    have gx := g (rm x l) lx (rm_nodup x l dl)
+    have ih := choose_good P n g l hl dl L dk.2 (fun y m => sub y (List.mem_cons_of_mem x m))
+    rw [gx.1, ih.1, Nat.succ_mul]
+    refine ⟨by omega, nodup_append _ _ (nodup_map_cons x _ gx.2) ih.2 (fun w mw mw2 => ?_)⟩
+    obtain ⟨b, _, e⟩ := List.mem_map.mp mw
+    rw [← e] at mw2
+    exact dk.1 (head_choose P l x b L mw2)
+
+theorem permsF_good : (n : Nat) → Good (permsF n) n
+  | 0 => by
+    intro l _ _
+    rw [permsF]
+    exact ⟨by rw [List.length_cons, List.length_nil, fact], (nodup_cons _ _).mpr ⟨fun m => by cases m, nodup_nil⟩⟩
+  | n + 1 => by
+    intro l hl dl
+    rw [permsF]
+    have r := choose_good (permsF n) n (permsF_good n) l hl dl l dl (fun x m => m)
+    rw [r.1, hl, fact]
+    exact ⟨rfl, r.2⟩
+
+/-- **There are `n!` orderings of `n` distinct keys.** -/
+theorem perms_length (l : List Nat) (d : Nodup l) : (perms l).length = fact l.length unfolding perms :=
+  (permsF_good l.length l rfl d).1
+
+/-- **All different.** -/
+theorem perms_nodup (l : List Nat) (d : Nodup l) : Nodup (perms l) unfolding perms :=
+  (permsF_good l.length l rfl d).2
+
+/-! ## Decision trees -/
+
+theorem dec_true {p : Prop} [d : Decidable p] (h : p) : decide p = true := by
+  cases d with
+  | isTrue _ => rfl
+  | isFalse n => exact (n h).elim
+
+inductive DT where
+  | leaf (out : List Nat)
+  | ask (i j : Nat) (lt ge : DT)
+
+def key (a : List Nat) (i : Nat) : Nat := a.getD i 0
+
+def eval (a : List Nat) : DT → List Nat
+  | .leaf o => o
+  | .ask i j l r => if key a i < key a j then eval a l else eval a r
+
+def height : DT → Nat
+  | .leaf _ => 0
+  | .ask _ _ l r => Nat.max (height l) (height r) + 1
+
+/-- The tree names each input: on distinct keys this is what sorting must find. -/
+abbrev Correct (t : DT) (S : List (List Nat)) : Prop := ∀ a, a ∈ S → eval a t = a
+
+theorem eval_leaf (a o : List Nat) : eval a (.leaf o) = o := by rw [eval]
+theorem eval_ask (a : List Nat) (i j : Nat) (l r : DT) :
+    eval a (.ask i j l r) = if key a i < key a j then eval a l else eval a r := by rw [eval]
+
+theorem one_out (o : List Nat) : (S : List (List Nat)) → Nodup S → (∀ a, a ∈ S → a = o) → S.length ≤ 1
+  | [], _, _ => by rw [List.length_nil]; omega
+  | [a], _, _ => by rw [List.length_cons, List.length_nil]; omega
+  | a :: b :: S, d, h => by
+    have k := (nodup_cons a _).mp d
+    have ea := h a (List.mem_cons_self _ _)
+    have eb := h b (List.mem_cons_of_mem a (List.mem_cons_self _ _))
+    rw [ea, ← eb] at k
+    exact (k.1 (List.mem_cons_self _ _)).elim
+
+theorem filter_split {α : Type} (p : α → Bool) : (S : List α) →
+    (S.filter p).length + (S.filter (fun a => !p a)).length = S.length
+  | [] => by rw [List.filter_nil, List.filter_nil, List.length_nil]; omega
+  | a :: S => by
+    have ih := filter_split p S
+    cases h : p a with
+    | true =>
+      have h2 : ¬ (!p a) = true := by rw [h]; exact fun e => Bool.false_ne_true e
+      rw [List.filter_cons_of_pos S h, List.filter_cons_of_neg S h2, List.length_cons, List.length_cons]
+      omega
+    | false =>
+      have h1 : ¬ p a = true := by rw [h]; exact fun e => Bool.false_ne_true e
+      have h2 : (!p a) = true := by rw [h]
+      rw [List.filter_cons_of_neg S h1, List.filter_cons_of_pos S h2, List.length_cons, List.length_cons]
+      omega
+
+theorem nodup_filter {α : Type} (p : α → Bool) : (S : List α) → Nodup S → Nodup (S.filter p)
+  | [], _ => by rw [List.filter_nil]; exact nodup_nil
+  | a :: S, d => by
+    have k := (nodup_cons a S).mp d
+    cases h : p a with
+    | true =>
+      rw [List.filter_cons_of_pos S h]
+      exact (nodup_cons a _).mpr ⟨fun m => k.1 (List.mem_filter.mp m).1, nodup_filter p S k.2⟩
+    | false =>
+      have h1 : ¬ p a = true := by rw [h]; exact fun e => Bool.false_ne_true e
+      rw [List.filter_cons_of_neg S h1]
+      exact nodup_filter p S k.2
+
+theorem pow_mono : (a b : Nat) → a ≤ b → 2 ^ a ≤ 2 ^ b
+  | a, 0, h => by
+    have : a = 0 := by omega
+    rw [this]
+    exact Nat.le_refl _
+  | a, b + 1, h => by
+    by_cases e : a = b + 1
+    · rw [e]
+      exact Nat.le_refl _
+    · have := pow_mono a b (by omega)
+      rw [Nat.pow_succ_eq]
+      omega
+
+/-- **A tree correct on `S` distinct inputs has `|S| ≤ 2^height`.** -/
+theorem leaves_bound : (t : DT) → (S : List (List Nat)) → Nodup S → Correct t S → S.length ≤ 2 ^ height t
+  | .leaf o, S, d, c => by
+    rw [height]
+    have := one_out o S d (fun a m => by rw [← c a m, eval_leaf])
+    have p0 : (2 : Nat) ^ 0 = 1 := by decide
+    rw [p0]
+    exact this
+  | .ask i j l r, S, d, c => by
+    rw [height]
+    let p : List Nat → Bool := fun a => decide (key a i < key a j)
+    have cl : Correct l (S.filter p) := fun a m => by
+      have mm := List.mem_filter.mp m
+      have e := c a mm.1
+      rw [eval_ask, if_pos (of_decide_eq_true mm.2)] at e
+      exact e
+    have cr : Correct r (S.filter (fun a => !p a)) := fun a m => by
+      have mm := List.mem_filter.mp m
+      have e := c a mm.1
+      have nl : ¬ key a i < key a j := fun lt => by
+        have : p a = true := by
+          show decide (key a i < key a j) = true
+          exact dec_true lt
+        rw [this] at mm
+        exact Bool.false_ne_true mm.2
+      rw [eval_ask, if_neg nl] at e
+      exact e
+    have bl := leaves_bound l _ (nodup_filter p S d) cl
+    have br := leaves_bound r _ (nodup_filter _ S d) cr
+    have ml := pow_mono (height l) (Nat.max (height l) (height r)) (Nat.le_max_left _ _)
+    have mr := pow_mono (height r) (Nat.max (height l) (height r)) (Nat.le_max_right _ _)
+    have sp := filter_split p S
+    rw [Nat.pow_succ_eq]
+    omega
+
+/-! ## The bound -/
+
+def keys : Nat → List Nat
+  | 0 => []
+  | n + 1 => n :: keys n
+
+theorem keys_length : (n : Nat) → (keys n).length = n
+  | 0 => by rw [keys, List.length_nil]
+  | n + 1 => by rw [keys, List.length_cons, keys_length n]
+
+theorem keys_lt : (n k : Nat) → k ∈ keys n → k < n
+  | 0, k, m => by rw [keys] at m; cases m
+  | n + 1, k, m => by
+    rw [keys] at m
+    cases List.mem_cons.mp m with
+    | inl e => omega
+    | inr k2 => have := keys_lt n k k2; omega
+
+theorem keys_nodup : (n : Nat) → Nodup (keys n)
+  | 0 => by rw [keys]; exact nodup_nil
+  | n + 1 => by
+    rw [keys]
+    exact (nodup_cons n _).mpr ⟨fun m => by have := keys_lt n n m; omega, keys_nodup n⟩
+
+/-- **Sorting by comparisons needs `log₂ n!` comparisons in the worst case.** -/
+theorem sort_lower_bound (n : Nat) (t : DT) (c : Correct t (perms (keys n))) : fact n ≤ 2 ^ height t := by
+  have b := leaves_bound t _ (perms_nodup (keys n) (keys_nodup n)) c
+  rw [perms_length (keys n) (keys_nodup n), keys_length] at b
+  exact b
+
+end LowerBound
+end Leecs

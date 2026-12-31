@@ -1,0 +1,36 @@
+-- DFA equivalence: certificates and distinguishing words.
+import Leecs.Automata.Equiv
+
+open Leecs Leecs.DFA
+
+def showV : Verdict Bool → String
+  | .equal => "equal"
+  | .differ w => s!"differ on {w.map (fun b => if b then 1 else 0)}"
+  | .unknown => "unknown"
+
+/-- Even number of `true`s, with four states (count mod 4). -/
+def even4 : DFA Bool Nat := ⟨0, fun q b => if b then (q + 1) % 4 else q, fun q => q % 2 == 0⟩
+/-- Even number of `true`s, two states. -/
+def even2 : DFA Bool Nat := ⟨0, fun q b => if b then 1 - q else q, fun q => q == 0⟩
+/-- Number of `true`s divisible by 4. -/
+def div4 : DFA Bool Nat := ⟨0, fun q b => if b then (q + 1) % 4 else q, fun q => q == 0⟩
+/-- Binary numbers divisible by 3, read most significant bit first. -/
+def mod3 : DFA Bool Nat := ⟨0, fun q b => (2 * q + (if b then 1 else 0)) % 3, fun q => q == 0⟩
+/-- The same with six states (remainder mod 6), accepting 0 and 3. -/
+def mod6 : DFA Bool Nat := ⟨0, fun q b => (2 * q + (if b then 1 else 0)) % 6, fun q => q % 3 == 0⟩
+
+def lines : List String :=
+  [s!"even (4 states) vs even (2 states): {showV (decideEq even4 even2 [false, true] 10)}",
+   s!"even vs divisible by 4: {showV (decideEq even2 div4 [false, true] 10)}",
+   s!"mod 3 vs mod 6 acceptor: {showV (decideEq mod3 mod6 [false, true] 20)}",
+   s!"even vs mod 3: {showV (decideEq even2 mod3 [false, true] 10)}",
+   s!"even4 vs even2 with no fuel: {showV (decideEq even4 even2 [false, true] 0)}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: even (4 states) vs even (2 states): equal
+-- expect: even vs divisible by 4: differ on [1, 1]
+-- expect: mod 3 vs mod 6 acceptor: equal
+-- expect: even vs mod 3: differ on [1, 0, 1]
+-- expect: even4 vs even2 with no fuel: unknown

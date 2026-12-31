@@ -77,6 +77,7 @@ lee test         # 執行 tests/
 | `Leecs.Complexity.VertexCover` | 頂點覆蓋 2-近似 | 極大匹配的端點至多是最佳解的兩倍 |
 | `Leecs.OS.Schedule` | 最短工作優先 | 在所有順序中使總完成時間最小 |
 | `Leecs.Network.ABP` | 交替位元協定 | 在會遺失、重複的通道上依序傳遞，無遺漏無重複 |
+| `Leecs.Automata.Equiv` | DFA 等價判定 | 乘積探索給出封閉集合證書或區分字串 |
 | `Leecs.Grammar.CFG` | 上下文無關文法、推導樹語意 | `S → aSb \| ε` 恰好產生 aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | 無限制文法、喬姆斯基層級、BFS 產生器 | 算出的改寫都是推導步；產生的字都在語言中 |
 | `Leecs.Grammar.Examples` | aⁿbᵐ、aⁿbⁿ、回文、括號、aⁿbⁿcⁿ、a^(2^k) | 短字上文法 = 辨識器（測試） |

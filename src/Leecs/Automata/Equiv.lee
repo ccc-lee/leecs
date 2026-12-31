@@ -1,0 +1,123 @@
+/-! # Deciding DFA equivalence
+
+Two DFAs over a finite alphabet `alpha` are compared by exploring the pairs
+of states reachable together, each with a word leading to it. A pair whose
+verdicts differ gives a distinguishing word; otherwise the reachable pairs form
+a closed set on which the machines agree.
+- `check_sound`: a set of pairs containing the start pair, closed under every
+  symbol, on which acceptance agrees, proves the languages equal;
+- **`equiv_sound`**: `decideEq` answering `equal` means the two machines
+  accept the same words; `differ w` means they disagree on `w`.
+The search needs at most `|Q|·|P|` rounds to finish; with less fuel it may
+answer `unknown`, never wrongly. -/
+import Leecs.Automata.DFA
+import Leecs.Prelude
+
+namespace Leecs
+namespace DFA
+
+variable {σ Q P : Type}
+
+inductive Verdict (σ : Type) where
+  | equal : Verdict σ
+  | differ : List σ → Verdict σ
+  | unknown : Verdict σ
+
+/-- The closed-set certificate. -/
+def check [DecidableEq Q] [DecidableEq P] (d₁ : DFA σ Q) (d₂ : DFA σ P) (alpha : List σ) (R : List (Q × P)) : Bool :=
+  decide ((d₁.start, d₂.start) ∈ R) &&
+  (R.all (fun x => alpha.all (fun a => decide ((d₁.step x.1 a, d₂.step x.2 a) ∈ R))) &&
+   R.all (fun x => decide (d₁.accept x.1 = d₂.accept x.2)))
+
+theorem and_tt (a b : Bool) (h : (a && b) = true) : a = true ∧ b = true := by
+  revert h; cases a <;> cases b <;> intro h
+  · cases h
+  · cases h
+  · cases h
+  · exact ⟨rfl, rfl⟩
+
+theorem check_run [DecidableEq Q] [DecidableEq P] (d₁ : DFA σ Q) (d₂ : DFA σ P) (alpha : List σ)
+    (hα : ∀ a, a ∈ alpha) (R : List (Q × P))
+    (closed : R.all (fun x => alpha.all (fun a => decide ((d₁.step x.1 a, d₂.step x.2 a) ∈ R))) = true) :
+    (w : List σ) → (x : Q × P) → x ∈ R → (d₁.run x.1 w, d₂.run x.2 w) ∈ R
+  | [], x, m => by rw [run_nil, run_nil]; exact m
+  | a :: w, x, m => by
+    rw [run_cons, run_cons]
+    have k := (all_iff R).mp closed x m
+    have k2 := (all_iff alpha).mp k a (hα a)
+    exact check_run d₁ d₂ alpha hα R closed w (d₁.step x.1 a, d₂.step x.2 a) (of_decide_eq_true k2)
+
+theorem check_sound [DecidableEq Q] [DecidableEq P] (d₁ : DFA σ Q) (d₂ : DFA σ P) (alpha : List σ)
+    (hα : ∀ a, a ∈ alpha) (R : List (Q × P)) (hc : check d₁ d₂ alpha R = true) (w : List σ) :
+    d₁.accepts w = d₂.accepts w unfolding check accepts := by
+  have k := and_tt _ _ hc
+  have k2 := and_tt _ _ k.2
+  have m := check_run d₁ d₂ alpha hα R k2.1 w (d₁.start, d₂.start) (of_decide_eq_true k.1)
+  exact of_decide_eq_true ((all_iff R).mp k2.2 _ m)
+
+/-! ## The search -/
+
+abbrev Entry (σ Q P : Type) := (Q × P) × List σ
+
+def succs (d₁ : DFA σ Q) (d₂ : DFA σ P) (alpha : List σ) (e : Entry σ Q P) : List (Entry σ Q P) :=
+  alpha.map (fun a => ((d₁.step e.1.1 a, d₂.step e.1.2 a), e.2 ++ [a]))
+
+def addNew [DecidableEq Q] [DecidableEq P] (seen : List (Entry σ Q P)) : List (Entry σ Q P) → List (Entry σ Q P)
+  | [] => seen
+  | e :: es => if e.1 ∈ seen.map Prod.fst then addNew seen es else addNew (seen ++ [e]) es
+
+def explore [DecidableEq Q] [DecidableEq P] (d₁ : DFA σ Q) (d₂ : DFA σ P) (alpha : List σ) :
+    Nat → List (Entry σ Q P) → List (Entry σ Q P)
+  | 0, seen => seen
+  | k + 1, seen => explore d₁ d₂ alpha k (addNew seen (seen.flatMap (succs d₁ d₂ alpha)))
+
+/-- Turn the search result into a verdict, re-checking each claim. -/
+def finish [DecidableEq Q] [DecidableEq P] (d₁ : DFA σ Q) (d₂ : DFA σ P) (alpha : List σ) (E : List (Entry σ Q P)) :
+    Option (Entry σ Q P) → Verdict σ
+  | some e => if d₁.accepts e.2 = d₂.accepts e.2 then .unknown else .differ e.2
+  | none => if check d₁ d₂ alpha (E.map Prod.fst) = true then .equal else .unknown
+
+def decideEq [DecidableEq Q] [DecidableEq P] (d₁ : DFA σ Q) (d₂ : DFA σ P) (alpha : List σ) (fuel : Nat) : Verdict σ :=
+  let E := explore d₁ d₂ alpha fuel [((d₁.start, d₂.start), [])]
+  finish d₁ d₂ alpha E (E.find? (fun e => !(decide (d₁.accept e.1.1 = d₂.accept e.1.2))))
+
+theorem finish_equal [DecidableEq Q] [DecidableEq P] (d₁ : DFA σ Q) (d₂ : DFA σ P) (alpha : List σ)
+    (E : List (Entry σ Q P)) : (o : Option (Entry σ Q P)) → finish d₁ d₂ alpha E o = .equal →
+    check d₁ d₂ alpha (E.map Prod.fst) = true
+  | some e, h => by
+    rw [finish] at h
+    by_cases c : d₁.accepts e.2 = d₂.accepts e.2
+    · rw [if_pos c] at h; cases h
+    · rw [if_neg c] at h; cases h
+  | none, h => by
+    rw [finish] at h
+    by_cases c : check d₁ d₂ alpha (E.map Prod.fst) = true
+    · exact c
+    · rw [if_neg c] at h; cases h
+
+theorem finish_differ [DecidableEq Q] [DecidableEq P] (d₁ : DFA σ Q) (d₂ : DFA σ P) (alpha : List σ)
+    (E : List (Entry σ Q P)) (w : List σ) : (o : Option (Entry σ Q P)) → finish d₁ d₂ alpha E o = .differ w →
+    d₁.accepts w ≠ d₂.accepts w
+  | some e, h => by
+    rw [finish] at h
+    by_cases c : d₁.accepts e.2 = d₂.accepts e.2
+    · rw [if_pos c] at h; cases h
+    · rw [if_neg c] at h
+      cases h
+      exact c
+  | none, h => by
+    rw [finish] at h
+    by_cases c : check d₁ d₂ alpha (E.map Prod.fst) = true
+    · rw [if_pos c] at h; cases h
+    · rw [if_neg c] at h; cases h
+
+/-- **The verdicts are correct.** -/
+theorem equiv_sound [DecidableEq Q] [DecidableEq P] (d₁ : DFA σ Q) (d₂ : DFA σ P) (alpha : List σ)
+    (hα : ∀ a, a ∈ alpha) (fuel : Nat) :
+    (decideEq d₁ d₂ alpha fuel = .equal → ∀ w, d₁.accepts w = d₂.accepts w) ∧
+    (∀ w, decideEq d₁ d₂ alpha fuel = .differ w → d₁.accepts w ≠ d₂.accepts w) unfolding decideEq :=
+  ⟨fun h w => check_sound d₁ d₂ alpha hα _ (finish_equal d₁ d₂ alpha _ _ h) w,
+   fun w h => finish_differ d₁ d₂ alpha _ w _ h⟩
+
+end DFA
+end Leecs

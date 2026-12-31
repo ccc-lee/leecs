@@ -118,6 +118,7 @@ lee test         # run tests/
 | `Leecs.Automata.Minimize` | DFA minimization | Moore's algorithm: same language, all states distinguishable |
 | `Leecs.Algo.FloydWarshall` | Floyd–Warshall | all-pairs shortest walks, optimality proved |
 | `Leecs.Security.BLP` | Bell–LaPadula and Biba | information flows only upward; one theorem, two orders |
+| `Leecs.Database.RelAlg` | relational algebra | rewrite rules: selection pushdown, join commutativity |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

@@ -116,3 +116,4 @@ import Leecs.Algo.FFT
 import Leecs.Automata.Minimize
 import Leecs.Algo.FloydWarshall
 import Leecs.Security.BLP
+import Leecs.Database.RelAlg

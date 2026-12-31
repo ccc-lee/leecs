@@ -1,0 +1,206 @@
+/-! # Relational algebra and query rewriting
+
+A tuple maps attribute names to values; a relation is a list of tuples read as
+a set (`Same`: the same members). A schema is a test on attribute names.
+Selection `sel`, projection `proj`, union `++` and natural join `join`
+(matching on the listed common attributes, taking each attribute from the
+left tuple when the left schema has it) are the operators of Codd (1970).
+The rewrite rules a query optimizer uses, proved:
+- `sel_and`, `sel_comm`, `sel_union`: conjunctions split into cascades,
+  selections commute, and distribute over union;
+- **`sel_push`**: a selection that reads only the left relation's attributes
+  can be applied before the join (fewer tuples to join);
+- `proj_proj`: a projection after a wider one is the narrower projection alone;
+- **`join_comm`**: for tuples that are zero outside their schema and with
+  every shared attribute listed, `R ⋈ S` and `S ⋈ R` have the same tuples.
+The test runs a query before and after pushing the selection down. -/
+import Std.Arith
+import Std.List
+import Std.ListLemmas
+
+namespace Leecs
+namespace RelAlg
+
+abbrev Tuple := Nat → Nat
+abbrev Rel := List Tuple
+
+/-- Same members. -/
+abbrev Same (R S : Rel) : Prop := ∀ t, t ∈ R ↔ t ∈ S
+
+def sel (p : Tuple → Bool) (R : Rel) : Rel := R.filter p
+
+def pick : Bool → Nat → Nat → Nat
+  | true, x, _ => x
+  | false, _, y => y
+
+theorem pick_true (x y : Nat) : pick true x y = x := by rw [pick]
+theorem pick_false (x y : Nat) : pick false x y = y := by rw [pick]
+
+/-- Keep the attributes in `A`, set the rest to 0. -/
+def proj (A : Nat → Bool) (t : Tuple) : Tuple := fun a => pick (A a) (t a) 0
+
+def projR (A : Nat → Bool) (R : Rel) : Rel := R.map (proj A)
+
+def merge (sR : Nat → Bool) (r s : Tuple) : Tuple := fun a => pick (sR a) (r a) (s a)
+
+def agree : List Nat → Tuple → Tuple → Bool
+  | [], _, _ => true
+  | a :: C, r, s => (r a == s a) && agree C r s
+
+/-- Natural join on the common attributes `C`. -/
+def join (sR : Nat → Bool) (C : List Nat) (R S : Rel) : Rel :=
+  R.flatMap (fun r => (S.filter (agree C r)).map (merge sR r))
+
+theorem and_tt {a b : Bool} (h : (a && b) = true) : a = true ∧ b = true := by
+  cases a <;> cases b <;> first | exact ⟨rfl, rfl⟩ | exact (Bool.false_ne_true h).elim
+
+theorem tt_and {a b : Bool} (ha : a = true) (hb : b = true) : (a && b) = true := by rw [ha, hb]
+
+/-! ## Selection -/
+
+theorem mem_sel (p : Tuple → Bool) (R : Rel) (t : Tuple) : t ∈ sel p R ↔ t ∈ R ∧ p t = true unfolding sel :=
+  List.mem_filter
+
+theorem sel_and (p q : Tuple → Bool) (R : Rel) : Same (sel (fun t => p t && q t) R) (sel p (sel q R)) := by
+  intro t
+  constructor
+  · intro m
+    have ⟨m, h⟩ := (mem_sel _ R t).mp m
+    have h' := and_tt h
+    exact (mem_sel p _ t).mpr ⟨(mem_sel q R t).mpr ⟨m, h'.2⟩, h'.1⟩
+  · intro m
+    have ⟨m, hp⟩ := (mem_sel p _ t).mp m
+    have ⟨m, hq⟩ := (mem_sel q R t).mp m
+    exact (mem_sel _ R t).mpr ⟨m, tt_and hp hq⟩
+
+theorem sel_comm (p q : Tuple → Bool) (R : Rel) : Same (sel p (sel q R)) (sel q (sel p R)) := by
+  intro t
+  constructor
+  · intro m
+    have ⟨m, hp⟩ := (mem_sel p _ t).mp m
+    have ⟨m, hq⟩ := (mem_sel q R t).mp m
+    exact (mem_sel q _ t).mpr ⟨(mem_sel p R t).mpr ⟨m, hp⟩, hq⟩
+  · intro m
+    have ⟨m, hq⟩ := (mem_sel q _ t).mp m
+    have ⟨m, hp⟩ := (mem_sel p R t).mp m
+    exact (mem_sel p _ t).mpr ⟨(mem_sel q R t).mpr ⟨m, hq⟩, hp⟩
+
+theorem sel_union (p : Tuple → Bool) (R S : Rel) : Same (sel p (R ++ S)) (sel p R ++ sel p S) := by
+  intro t
+  constructor
+  · intro m
+    have ⟨m, h⟩ := (mem_sel p _ t).mp m
+    cases List.mem_append.mp m with
+    | inl x => exact List.mem_append.mpr (Or.inl ((mem_sel p R t).mpr ⟨x, h⟩))
+    | inr x => exact List.mem_append.mpr (Or.inr ((mem_sel p S t).mpr ⟨x, h⟩))
+  · intro m
+    cases List.mem_append.mp m with
+    | inl x =>
+      have ⟨x, h⟩ := (mem_sel p R t).mp x
+      exact (mem_sel p _ t).mpr ⟨List.mem_append.mpr (Or.inl x), h⟩
+    | inr x =>
+      have ⟨x, h⟩ := (mem_sel p S t).mp x
+      exact (mem_sel p _ t).mpr ⟨List.mem_append.mpr (Or.inr x), h⟩
+
+theorem mem_join (sR : Nat → Bool) (C : List Nat) (R S : Rel) (t : Tuple) :
+    t ∈ join sR C R S ↔ ∃ r s, r ∈ R ∧ s ∈ S ∧ agree C r s = true ∧ merge sR r s = t unfolding join := by
+  constructor
+  · intro m
+    obtain ⟨r, mr, mt⟩ := List.mem_flatMap.mp m
+    obtain ⟨s, ms, e⟩ := List.mem_map.mp mt
+    have ms' := List.mem_filter.mp ms
+    exact ⟨r, s, mr, ms'.1, ms'.2, e⟩
+  · intro ⟨r, s, mr, ms, ag, e⟩
+    exact List.mem_flatMap.mpr ⟨r, mr, List.mem_map.mpr ⟨s, List.mem_filter.mpr ⟨ms, ag⟩, e⟩⟩
+
+/-- `p` reads only attributes of the schema `sR`. -/
+abbrev Reads (p : Tuple → Bool) (sR : Nat → Bool) : Prop := ∀ t t', (∀ a, sR a = true → t a = t' a) → p t = p t'
+
+theorem merge_left (sR : Nat → Bool) (r s : Tuple) (a : Nat) (h : sR a = true) : merge sR r s a = r a unfolding merge := by
+  show pick (sR a) (r a) (s a) = r a
+  rw [h, pick_true]
+
+/-- **Selection pushdown.** -/
+theorem sel_push (sR : Nat → Bool) (C : List Nat) (p : Tuple → Bool) (hp : Reads p sR) (R S : Rel) :
+    Same (sel p (join sR C R S)) (join sR C (sel p R) S) := by
+  intro t
+  constructor
+  · intro m
+    have ⟨mj, ht⟩ := (mem_sel p _ t).mp m
+    obtain ⟨r, s, mr, ms, ag, e⟩ := (mem_join sR C R S t).mp mj
+    have pr : p r = true := by
+      rw [← ht, ← e]
+      exact hp r (merge sR r s) (fun a h => (merge_left sR r s a h).symm)
+    exact (mem_join sR C _ S t).mpr ⟨r, s, (mem_sel p R r).mpr ⟨mr, pr⟩, ms, ag, e⟩
+  · intro m
+    obtain ⟨r, s, mr, ms, ag, e⟩ := (mem_join sR C _ S t).mp m
+    have mr' := (mem_sel p R r).mp mr
+    refine (mem_sel p _ t).mpr ⟨(mem_join sR C R S t).mpr ⟨r, s, mr'.1, ms, ag, e⟩, ?_⟩
+    rw [← e, ← mr'.2]
+    exact hp (merge sR r s) r (fun a h => merge_left sR r s a h)
+
+/-! ## Projection -/
+
+theorem proj_proj (A B : Nat → Bool) (hAB : ∀ a, A a = true → B a = true) (t : Tuple) :
+    proj A (proj B t) = proj A t unfolding proj := by
+  apply funext
+  intro a
+  show pick (A a) (pick (B a) (t a) 0) 0 = pick (A a) (t a) 0
+  cases h : A a with
+  | false => rw [pick_false, pick_false]
+  | true => rw [hAB a h, pick_true, pick_true, pick_true]
+
+/-! ## Join commutes -/
+
+/-- The tuples of `R` are zero outside the schema `sR`. -/
+abbrev Fits (sR : Nat → Bool) (R : Rel) : Prop := ∀ r a, r ∈ R → sR a = false → r a = 0
+
+theorem agree_cons (a : Nat) (C : List Nat) (r s : Tuple) : agree (a :: C) r s = ((r a == s a) && agree C r s) := by
+  rw [agree]
+
+theorem agree_eq : (C : List Nat) → (r s : Tuple) → agree C r s = true → ∀ a, a ∈ C → r a = s a
+  | [], r, s, _, a, m => by cases m
+  | b :: C, r, s, h, a, m => by
+    rw [agree_cons] at h
+    have h' := and_tt h
+    cases List.mem_cons.mp m with
+    | inl e => rw [e]; exact Nat.eq_of_beq_eq_true _ _ h'.1
+    | inr k => exact agree_eq C r s h'.2 a k
+
+theorem agree_symm : (C : List Nat) → (r s : Tuple) → agree C r s = true → agree C s r = true
+  | [], r, s, _ => by rw [agree]
+  | b :: C, r, s, h => by
+    rw [agree_cons] at h
+    have h' := and_tt h
+    rw [agree_cons, Nat.eq_of_beq_eq_true _ _ h'.1, agree_symm C r s h'.2, Nat.beq_refl]
+
+theorem merge_comm (sR sS : Nat → Bool) (C : List Nat) (hC : ∀ a, sR a = true → sS a = true → a ∈ C)
+    (r s : Tuple) (zr : ∀ a, sR a = false → r a = 0) (zs : ∀ a, sS a = false → s a = 0) (ag : agree C r s = true) :
+    merge sR r s = merge sS s r unfolding merge := by
+  apply funext
+  intro a
+  show pick (sR a) (r a) (s a) = pick (sS a) (s a) (r a)
+  cases h₁ : sR a <;> cases h₂ : sS a
+  · rw [pick_false, pick_false, zr a h₁, zs a h₂]
+  · rw [pick_false, pick_true]
+  · rw [pick_true, pick_false]
+  · rw [pick_true, pick_true]; exact agree_eq C r s ag a (hC a h₁ h₂)
+
+/-- **Join is commutative** (as a set of tuples). -/
+theorem join_comm (sR sS : Nat → Bool) (C : List Nat) (hC : ∀ a, sR a = true → sS a = true → a ∈ C)
+    (R S : Rel) (fR : Fits sR R) (fS : Fits sS S) : Same (join sR C R S) (join sS C S R) := by
+  intro t
+  constructor
+  · intro m
+    obtain ⟨r, s, mr, ms, ag, e⟩ := (mem_join sR C R S t).mp m
+    refine (mem_join sS C S R t).mpr ⟨s, r, ms, mr, agree_symm C r s ag, ?_⟩
+    rw [← e]
+    exact (merge_comm sR sS C hC r s (fun a h => fR r a mr h) (fun a h => fS s a ms h) ag).symm
+  · intro m
+    obtain ⟨s, r, ms, mr, ag, e⟩ := (mem_join sS C S R t).mp m
+    refine (mem_join sR C R S t).mpr ⟨r, s, mr, ms, agree_symm C s r ag, ?_⟩
+    rw [← e]
+    exact merge_comm sR sS C hC r s (fun a h => fR r a mr h) (fun a h => fS s a ms h) (agree_symm C s r ag)
+
+end RelAlg
+end Leecs

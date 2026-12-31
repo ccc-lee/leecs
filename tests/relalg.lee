@@ -1,0 +1,31 @@
+-- Pushing a selection below a join: same answer, smaller intermediate result.
+import Leecs.Database.RelAlg
+
+open Leecs Leecs.RelAlg
+
+-- attributes: 0 id, 1 dept, 2 salary, 3 building
+def emp (i d sal : Nat) : Tuple := fun a => if a = 0 then i else if a = 1 then d else if a = 2 then sal else 0
+def dept (d b : Nat) : Tuple := fun a => if a = 1 then d else if a = 3 then b else 0
+
+def Emp : Rel := (List.range 60).map (fun i => emp i (i % 6) (1000 + 10 * i))
+def Dept : Rel := (List.range 6).map (fun d => dept d (if d < 2 then 7 else 8))
+
+def sDept (a : Nat) : Bool := a == 1 || a == 3
+def inB7 (t : Tuple) : Bool := t 3 == 7
+
+def slow : Rel := sel inB7 (join sDept [1] Dept Emp)
+def fast : Rel := join sDept [1] (sel inB7 Dept) Emp
+
+def ids (R : Rel) : List Nat := R.map (fun t => t 0)
+
+def lines : List String :=
+  [s!"join first: {(join sDept [1] Dept Emp).length} joined tuples, then {slow.length} kept",
+   s!"select first: {(sel inB7 Dept).length} departments, join gives {fast.length} tuples",
+   s!"same employees: {ids slow == ids fast}; ids {ids fast}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: join first: 60 joined tuples, then 20 kept
+-- expect: select first: 2 departments, join gives 20 tuples
+-- expect: same employees: true; ids [0, 6, 12, 18, 24, 30, 36, 42, 48, 54, 1, 7, 13, 19, 25, 31, 37, 43, 49, 55]

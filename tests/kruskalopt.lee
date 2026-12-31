@@ -1,0 +1,30 @@
+-- Kruskal's forest connects, at every weight threshold, exactly what the whole graph connects.
+import Leecs.Algo.KruskalOpt
+
+open Leecs Leecs.Kruskal
+
+def gen (n seed : Nat) : List WE :=
+  (List.range (2 * n)).map (fun i => ⟨(i * 37 + seed) % 23, (i * 7 + seed) % n, (i * 11 + seed * 5 + 3) % n⟩)
+
+/-- Vertices reachable from `x` using edges of weight `≤ W` (k rounds of expansion). -/
+def reach (T : List WE) (W : Nat) : Nat → List Nat → List Nat
+  | 0, S => S
+  | k + 1, S => reach T W k (T.foldl (fun S e =>
+      if e.w ≤ W then (if S.contains e.u && !S.contains e.v then e.v :: S
+        else if S.contains e.v && !S.contains e.u then e.u :: S else S) else S) S)
+
+def same (n : Nat) (es : List WE) : Bool :=
+  (List.range 24).all (fun W => (List.range n).all (fun x =>
+    let a := reach es W n [x]
+    let b := reach (kruskal es) W n [x]
+    (List.range n).all (fun y => a.contains y == b.contains y)))
+
+def lines : List String :=
+  [s!"10 random graphs, every threshold, every pair: forest and graph connect alike: {(List.range 10).all (fun s => same 8 (gen 8 s))}",
+   s!"forest of the first: {(kruskal (gen 8 0)).map (fun e => (e.u, e.v, e.w))}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: 10 random graphs, every threshold, every pair: forest and graph connect alike: true
+-- expect: forest of the first: [(2, 5, 12), (7, 6, 11), (4, 7, 7), (1, 0, 3), (6, 1, 2), (3, 2, 1), (0, 3, 0)]

@@ -1,0 +1,123 @@
+/-! # Kruskal's forest is a minimum bottleneck spanning forest
+
+`ConnW T W x y`: `x` and `y` are connected by edges of `T` that weigh at most `W`.
+- `sortW_asc`: insertion sort orders the edges by weight;
+- **`kruskal_cycle`** (the cycle property): the ends of every input edge are
+  joined in Kruskal's forest by edges no heavier than it; when an edge is
+  rejected, every edge already chosen came earlier in the sorted order;
+- **`kruskal_bottleneck`**: for every threshold `W`, whatever the input connects
+  with edges of weight `≤ W`, the forest connects with edges of weight `≤ W`.
+  So for any two vertices the heaviest edge on the forest path is as light as on
+  any path of the input graph. (That every such forest also has least total
+  weight needs the exchange argument, not done here; the test compares with
+  brute force.) -/
+import Std.Arith
+import Leecs.Algo.Kruskal
+
+namespace Leecs
+namespace KruskalOpt
+
+open Leecs.Kruskal (WE Conn Forest Inv go go_cons go_spec insW sortW kruskal inv_empty mem_insW mem_sortW)
+open Leecs.UnionFind (UF union)
+
+/-- Connected by edges of `T` of weight at most `W`. -/
+inductive ConnW (T : List WE) (W : Nat) : Nat → Nat → Prop where
+  | refl (x : Nat) : ConnW T W x x
+  | edge {e : WE} : e ∈ T → e.w ≤ W → ConnW T W e.u e.v
+  | symm {x y : Nat} : ConnW T W x y → ConnW T W y x
+  | trans {x y z : Nat} : ConnW T W x y → ConnW T W y z → ConnW T W x z
+
+theorem connW_mono (T T' : List WE) (W W' : Nat) (h : ∀ e, e ∈ T → e ∈ T') (hw : W ≤ W') {x y : Nat}
+    (c : ConnW T W x y) : ConnW T' W' x y := by
+  induction c with
+  | refl x => exact ConnW.refl x
+  | edge m le => exact ConnW.edge (h _ m) (by omega)
+  | symm _ ih => exact ConnW.symm ih
+  | trans _ _ ih1 ih2 => exact ConnW.trans ih1 ih2
+
+theorem connW_of_conn (T : List WE) (W : Nat) (h : ∀ e, e ∈ T → e.w ≤ W) {x y : Nat} (c : Conn T x y) :
+    ConnW T W x y := by
+  induction c with
+  | refl x => exact ConnW.refl x
+  | edge m => exact ConnW.edge m (h _ m)
+  | symm _ ih => exact ConnW.symm ih
+  | trans _ _ ih1 ih2 => exact ConnW.trans ih1 ih2
+
+/-! ## Sorted order -/
+
+/-- Each edge is no heavier than every later one. -/
+def Asc : List WE → Prop
+  | [] => True
+  | e :: es => (∀ d, d ∈ es → e.w ≤ d.w) ∧ Asc es
+
+theorem asc_cons (e : WE) (es : List WE) : Asc (e :: es) ↔ (∀ d, d ∈ es → e.w ≤ d.w) ∧ Asc es unfolding Asc := Iff.rfl
+
+theorem insW_asc (e : WE) : (es : List WE) → Asc es → Asc (insW e es)
+  | [], _ => by
+    rw [insW]
+    exact (asc_cons e []).mpr ⟨fun d m => by cases m, by unfold Asc; exact trivial⟩
+  | d :: es, h => by
+    have h' := (asc_cons d es).mp h
+    rw [insW]
+    by_cases c : e.w ≤ d.w
+    · rw [if_pos c]
+      refine (asc_cons e (d :: es)).mpr ⟨fun x m => ?_, h⟩
+      cases List.mem_cons.mp m with
+      | inl k => rw [k]; exact c
+      | inr k => have := h'.1 x k; omega
+    · rw [if_neg c]
+      refine (asc_cons d (insW e es)).mpr ⟨fun x m => ?_, insW_asc e es h'.2⟩
+      cases (mem_insW e x es).mp m with
+      | inl k => rw [k]; omega
+      | inr k => exact h'.1 x k
+
+theorem sortW_asc : (es : List WE) → Asc (sortW es)
+  | [] => by rw [sortW]; unfold Asc; exact trivial
+  | e :: es => by rw [sortW]; exact insW_asc e _ (sortW_asc es)
+
+/-! ## The cycle property -/
+
+theorem go_cycle : (es : List WE) → (u : UF) → (acc : List WE) → Kruskal.Inv u acc → Forest acc → Asc es →
+    (∀ a d, a ∈ acc → d ∈ es → a.w ≤ d.w) → ∀ d, d ∈ es → ConnW (go u es acc) d.w d.u d.v
+  | [], _, _, _, _, _, _, d, m => by cases m
+  | e :: es, u, acc, I, F, A, B, d, m => by
+    have A' := (asc_cons e es).mp A
+    rw [go_cons]
+    by_cases s : u.rep e.u = u.rep e.v
+    · rw [if_pos s]
+      have keep := (go_spec es u acc I F).2.2.1
+      cases List.mem_cons.mp m with
+      | inl k =>
+        rw [k]
+        have c := connW_of_conn acc e.w (fun a ma => B a e ma (List.mem_cons_self e es)) ((I _ _).mp s)
+        exact connW_mono acc _ e.w e.w keep (by omega) c
+      | inr k =>
+        exact go_cycle es u acc I F A'.2 (fun a d' ma md => B a d' ma (List.mem_cons_of_mem e md)) d k
+    · rw [if_neg s]
+      have F2 : Forest (e :: acc) := Forest.cons F (fun c => s ((I _ _).mpr c))
+      have I2 := Kruskal.inv_add u acc e I
+      have keep := (go_spec es _ (e :: acc) I2 F2).2.2.1
+      cases List.mem_cons.mp m with
+      | inl k =>
+        rw [k]
+        exact ConnW.edge (keep e (List.mem_cons_self e acc)) (by omega)
+      | inr k =>
+        refine go_cycle es _ (e :: acc) I2 F2 A'.2 (fun a d' ma md => ?_) d k
+        cases List.mem_cons.mp ma with
+        | inl ka => rw [ka]; exact A'.1 d' md
+        | inr ka => exact B a d' ka (List.mem_cons_of_mem e md)
+
+/-- **The cycle property.** -/
+theorem kruskal_cycle (es : List WE) (d : WE) (m : d ∈ es) : ConnW (kruskal es) d.w d.u d.v unfolding kruskal :=
+  go_cycle (sortW es) _ [] inv_empty Forest.nil (sortW_asc es) (fun a _ ma => by cases ma) d ((mem_sortW d es).mpr m)
+
+/-- **Minimum bottleneck**: the forest connects at every threshold what the input does. -/
+theorem kruskal_bottleneck (es : List WE) (W : Nat) {x y : Nat} (c : ConnW es W x y) : ConnW (kruskal es) W x y := by
+  induction c with
+  | refl x => exact ConnW.refl x
+  | @edge e m le => exact connW_mono _ _ e.w W (fun _ h => h) le (kruskal_cycle es e m)
+  | symm _ ih => exact ConnW.symm ih
+  | trans _ _ ih1 ih2 => exact ConnW.trans ih1 ih2
+
+end KruskalOpt
+end Leecs

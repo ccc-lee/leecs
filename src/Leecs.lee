@@ -134,3 +134,4 @@ import Leecs.OS.Semaphore
 import Leecs.Database.MVCC
 import Leecs.Algo.KMP
 import Leecs.Algo.DijkstraInv
+import Leecs.Algo.KruskalOpt

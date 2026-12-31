@@ -136,6 +136,7 @@ lee test         # 執行 tests/
 | `Leecs.Database.MVCC` | MVCC | 快照隔離：快照穩定、無遺失更新；展示 write skew |
 | `Leecs.Algo.KMP` | KMP | 失敗連結與失敗表皆已證明；恰好找出所有出現位置 |
 | `Leecs.Algo.DijkstraInv` | Dijkstra（不變式） | 已定點最佳；完整正確性與終止性已證明 |
+| `Leecs.Algo.KruskalOpt` | Kruskal 最佳性 | 循環性質；最小瓶頸生成森林 |
 | `Leecs.Grammar.CFG` | 上下文無關文法、推導樹語意 | `S → aSb \| ε` 恰好產生 aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | 無限制文法、喬姆斯基層級、BFS 產生器 | 算出的改寫都是推導步；產生的字都在語言中 |
 | `Leecs.Grammar.Examples` | aⁿbᵐ、aⁿbⁿ、回文、括號、aⁿbⁿcⁿ、a^(2^k) | 短字上文法 = 辨識器（測試） |

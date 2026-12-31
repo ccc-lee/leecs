@@ -136,6 +136,7 @@ lee test         # run tests/
 | `Leecs.Database.MVCC` | MVCC | snapshot isolation: stable snapshots, no lost updates; write skew shown |
 | `Leecs.Algo.KMP` | KMP | failure links and the failure table proved; exact occurrences |
 | `Leecs.Algo.DijkstraInv` | Dijkstra (invariant) | settled vertices optimal; full correctness and termination proved |
+| `Leecs.Algo.KruskalOpt` | Kruskal optimality | cycle property; minimum bottleneck spanning forest |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

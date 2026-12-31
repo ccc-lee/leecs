@@ -9,7 +9,8 @@ connected (tested with `Algo.UnionFind`).
   edges, so the forest spans every connected component.
 
 Minimality of the total weight (the cut/exchange argument) is not proved; the
-test compares with brute force. -/
+test compares with brute force. The cycle property and minimum-bottleneck
+optimality are proved in `Algo.KruskalOpt`. -/
 import Std.Arith
 import Leecs.Algo.UnionFind
 

@@ -74,3 +74,12 @@ before writing `.lee` files: Lee looks like Lean 4 but is not Lean. Never edit t
 - A list computed with `++` needs `unfolding … List.append := rfl`.
 - Before adding a module, `ls src/Leecs/` including the top level: `Leecs.BST`, `Stack`, `Queue` live there.
 - `a && b && c` groups as `a && (b && c)` in Lee: split with `and_tt` on `.2`, not `.1`.
+- `List.take` is opaque in proofs (`take 0 [] = []` is not `rfl`): define `top : Nat → List Nat → List Nat` by arms.
+- `decide` has no instance for an implication between Bool facts: `generalize f x = b` each atom, `cases`
+  them all, then `<;> intro hh <;> first | rfl | exact (Bool.false_ne_true hh).elim`.
+- `rw` closes a goal that becomes `rfl`-true: a following `rfl` then fails with "no goals left".
+- `if b = true then 0 else 1` with `b` a Bool computation: `rw [if_neg …]` after `cases h : b` may fail to
+  infer arguments; use a def by arms (`miss : Bool → Nat`) instead of the `if`.
+- A def recursing on its second argument while the first changes (`stackRun S (p :: ps) = stackRun (push S p) ps`):
+  `rw [f]` unfolds to `brecOn`; state `f_cons … unfolding f := rfl`.
+- `by_cases m : [] ∈ C` on `List (List Bool)` has no `Decidable`: write a Bool test (`hasNil`) with two lemmas.

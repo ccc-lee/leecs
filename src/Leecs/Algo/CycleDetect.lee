@@ -1,0 +1,268 @@
+/-! # Floyd's cycle detection (tortoise and hare)
+
+The sequence `x₀, f x₀, f (f x₀), …` (`it f n x₀`) of a function on a finite
+set must repeat. Floyd's algorithm finds the repetition with two pointers and
+constant memory:
+1. the tortoise moves one step and the hare two until they meet: the first
+   `i ≥ 1` with `xᵢ = x₂ᵢ`;
+2. the tortoise restarts at `x₀`, and both move one step until they meet:
+   the first `μ` with `x_μ = x_{μ+i}` (the start of the cycle);
+3. the hare walks around the cycle once: the first `λ ≥ 1` with
+   `x_{μ+λ} = x_μ` (the cycle length).
+- `srch_spec`, `srch_some`: a linear search returns the first index that
+  passes its test;
+- `loop1_eq` …: the pointer loops compute the same searches;
+- **`floyd_correct`**: whenever the sequence repeats (`x_a = x_{a+p}`,
+  `p ≥ 1`), Floyd's algorithm returns `(μ, λ)` with `x_{μ+λ} = x_μ`,
+  `λ ≥ 1`, and every repetition `xᵢ = xⱼ` (`i < j`) has `μ ≤ i` and `λ ∣ j - i`:
+  `μ` and `λ` are the tail length and the period of the sequence. -/
+import Std.Arith
+import Std.Nat
+
+namespace Leecs
+namespace CycleDetect
+
+def it (f : Nat → Nat) : Nat → Nat → Nat
+  | 0, x => x
+  | n + 1, x => f (it f n x)
+
+theorem it_zero (f : Nat → Nat) (x : Nat) : it f 0 x = x := by rw [it]
+theorem it_succ (f : Nat → Nat) (n x : Nat) : it f (n + 1) x = f (it f n x) := by rw [it]
+
+theorem it_add (f : Nat → Nat) (x n : Nat) : (e : Nat) → it f (n + e) x = it f e (it f n x)
+  | 0 => by rw [Nat.add_zero, it_zero]
+  | e + 1 => by rw [show n + (e + 1) = (n + e) + 1 by omega, it_succ, it_succ, it_add f x n e]
+
+/-! ## Repetitions -/
+
+section
+variable (f : Nat → Nat) (x : Nat)
+
+abbrev R (i j : Nat) : Prop := it f i x = it f j x
+
+theorem R_shift (i j e : Nat) (h : R f x i j) : R f x (i + e) (j + e) := by
+  have h' : it f i x = it f j x := h
+  show it f (i + e) x = it f (j + e) x
+  rw [it_add, it_add f x j, h']
+
+/-- A repetition at distance `d` from `c` repeats from every later `m`, any number of times. -/
+theorem R_per (c d : Nat) (h : R f x c (c + d)) (m : Nat) (hm : c ≤ m) : (k : Nat) → R f x m (m + k * d)
+  | 0 => by show it f m x = it f (m + 0 * d) x; rw [Nat.zero_mul, Nat.add_zero]
+  | k + 1 => by
+    have s := R_shift f x c (c + d) (m - c + k * d) h
+    rw [show c + (m - c + k * d) = m + k * d by omega, show c + d + (m - c + k * d) = m + (k + 1) * d by
+      rw [Nat.add_mul, Nat.one_mul]; omega] at s
+    exact (R_per c d h m hm k).trans s
+
+end
+
+/-! ## Linear search -/
+
+def srch (P : Nat → Bool) : Nat → Nat → Option Nat
+  | 0, _ => none
+  | f + 1, n => if P n = true then some n else srch P f (n + 1)
+
+theorem srch_zero (P : Nat → Bool) (n : Nat) : srch P 0 n = none := by rw [srch]
+theorem srch_succ (P : Nat → Bool) (f n : Nat) : srch P (f + 1) n = if P n = true then some n else srch P f (n + 1) := by
+  rw [srch]
+
+theorem srch_spec (P : Nat → Bool) : (f n k : Nat) → srch P f n = some k →
+    P k = true ∧ n ≤ k ∧ ∀ m, n ≤ m → m < k → P m = false
+  | 0, n, k, h => by rw [srch_zero] at h; cases h
+  | f + 1, n, k, h => by
+    rw [srch_succ] at h
+    by_cases c : P n = true
+    · rw [if_pos c] at h
+      cases h
+      exact ⟨c, Nat.le_refl _, fun m a b => by omega⟩
+    · rw [if_neg c] at h
+      obtain ⟨h1, h2, h3⟩ := srch_spec P f (n + 1) k h
+      refine ⟨h1, by omega, fun m a b => ?_⟩
+      by_cases e : m = n
+      · rw [e]; cases d : P n with
+        | false => rfl
+        | true => exact (c d).elim
+      · exact h3 m (by omega) b
+
+theorem srch_lt (P : Nat → Bool) : (f n k : Nat) → srch P f n = some k → k < n + f
+  | 0, n, k, h => by rw [srch_zero] at h; cases h
+  | f + 1, n, k, h => by
+    rw [srch_succ] at h
+    by_cases c : P n = true
+    · rw [if_pos c] at h; cases h; omega
+    · rw [if_neg c] at h; have := srch_lt P f (n + 1) k h; omega
+
+theorem srch_some (P : Nat → Bool) (k : Nat) (hk : P k = true) : (f n : Nat) → n ≤ k → k < n + f → ∃ r, srch P f n = some r
+  | 0, n, a, b => by omega
+  | f + 1, n, a, b => by
+    rw [srch_succ]
+    by_cases c : P n = true
+    · rw [if_pos c]; exact ⟨n, rfl⟩
+    · rw [if_neg c]
+      have ne : n ≠ k := fun e => c (by rw [e]; exact hk)
+      exact srch_some P k hk f (n + 1) (by omega) (by omega)
+
+/-! ## The algorithm -/
+
+/-- Phase 1: tortoise `t = xᵢ`, hare `h = x₂ᵢ`. -/
+def loop1 (f : Nat → Nat) : Nat → Nat → Nat → Nat → Option Nat
+  | 0, _, _, _ => none
+  | fuel + 1, i, t, h => if decide (t = h) = true then some i else loop1 f fuel (i + 1) (f t) (f (f h))
+
+/-- Phase 2: `t = xⱼ`, `h = x_{j+i}`. -/
+def loop2 (f : Nat → Nat) : Nat → Nat → Nat → Nat → Option Nat
+  | 0, _, _, _ => none
+  | fuel + 1, j, t, h => if decide (t = h) = true then some j else loop2 f fuel (j + 1) (f t) (f h)
+
+/-- Phase 3: `h = x_{μ+l}`, compared with `y = x_μ`. -/
+def loop3 (f : Nat → Nat) (y : Nat) : Nat → Nat → Nat → Option Nat
+  | 0, _, _ => none
+  | fuel + 1, l, h => if decide (h = y) = true then some l else loop3 f y fuel (l + 1) (f h)
+
+theorem loop1_eq (f : Nat → Nat) (x : Nat) : (fuel i : Nat) →
+    loop1 f fuel i (it f i x) (it f (i + i) x) = srch (fun i => decide (it f i x = it f (i + i) x)) fuel i
+  | 0, i => by rw [loop1, srch_zero]
+  | fuel + 1, i => by
+    rw [loop1, srch_succ]
+    have e1 : f (it f i x) = it f (i + 1) x := (it_succ f i x).symm
+    have e2 : f (f (it f (i + i) x)) = it f ((i + 1) + (i + 1)) x := by
+      rw [show (i + 1) + (i + 1) = (i + i) + 1 + 1 by omega, it_succ, it_succ]
+    rw [e1, e2, loop1_eq f x fuel (i + 1)]
+
+theorem loop2_eq (f : Nat → Nat) (x d : Nat) : (fuel j : Nat) →
+    loop2 f fuel j (it f j x) (it f (j + d) x) = srch (fun j => decide (it f j x = it f (j + d) x)) fuel j
+  | 0, j => by rw [loop2, srch_zero]
+  | fuel + 1, j => by
+    rw [loop2, srch_succ]
+    have e1 : f (it f j x) = it f (j + 1) x := (it_succ f j x).symm
+    have e2 : f (it f (j + d) x) = it f ((j + 1) + d) x := by
+      rw [show (j + 1) + d = (j + d) + 1 by omega, it_succ]
+    rw [e1, e2, loop2_eq f x d fuel (j + 1)]
+
+theorem loop3_eq (f : Nat → Nat) (x μ : Nat) : (fuel l : Nat) →
+    loop3 f (it f μ x) fuel l (it f (μ + l) x) = srch (fun l => decide (it f (μ + l) x = it f μ x)) fuel l
+  | 0, l => by rw [loop3, srch_zero]
+  | fuel + 1, l => by
+    rw [loop3, srch_succ]
+    have e1 : f (it f (μ + l) x) = it f (μ + (l + 1)) x := by rw [show μ + (l + 1) = (μ + l) + 1 by omega, it_succ]
+    rw [e1, loop3_eq f x μ fuel (l + 1)]
+
+def pairO (μ : Nat) : Option Nat → Option (Nat × Nat)
+  | some l => some (μ, l)
+  | none => none
+
+def phase3 (f : Nat → Nat) (x fuel : Nat) : Option Nat → Option (Nat × Nat)
+  | none => none
+  | some μ => pairO μ (loop3 f (it f μ x) fuel 1 (it f (μ + 1) x))
+
+def phase2 (f : Nat → Nat) (x fuel : Nat) : Option Nat → Option (Nat × Nat)
+  | none => none
+  | some i => phase3 f x fuel (loop2 f fuel 0 x (it f i x))
+
+/-- Floyd's algorithm with a step budget `fuel`: `some (μ, λ)`. -/
+def floyd (f : Nat → Nat) (x fuel : Nat) : Option (Nat × Nat) := phase2 f x fuel (loop1 f fuel 1 (f x) (f (f x)))
+
+theorem decide_true {p : Prop} [d : Decidable p] (h : p) : decide p = true := by
+  cases d with
+  | isTrue _ => rfl
+  | isFalse n => exact (n h).elim
+
+/-- **Correctness of Floyd's cycle detection.** -/
+theorem floyd_correct (f : Nat → Nat) (x a p : Nat) (hp : 1 ≤ p) (rep : it f a x = it f (a + p) x)
+    (fuel : Nat) (hf : (a + 1) * p + 1 ≤ fuel) :
+    ∃ μ l, floyd f x fuel = some (μ, l) ∧ 1 ≤ l ∧ it f (μ + l) x = it f μ x ∧
+      ∀ i j, i < j → it f i x = it f j x → μ ≤ i ∧ (j - i) % l = 0 := by
+  -- phase 1 finds i₁
+  let P1 := fun i => decide (it f i x = it f (i + i) x)
+  have ap : a ≤ a * p := by
+    have := Nat.mul_le_mul_left a hp; rw [Nat.mul_one] at this; exact this
+  have w1 : P1 ((a + 1) * p) = true := by
+    apply decide_true
+    have := R_per f x a p rep ((a + 1) * p) (by rw [Nat.add_mul, Nat.one_mul]; omega) (a + 1)
+    exact this
+  have l1 : loop1 f fuel 1 (f x) (f (f x)) = srch P1 fuel 1 := by
+    have := loop1_eq f x fuel 1
+    rw [show it f 1 x = f x by rw [it_succ, it_zero], show it f (1 + 1) x = f (f x) by rw [it_succ, it_succ, it_zero]] at this
+    exact this
+  obtain ⟨i1, s1⟩ := srch_some P1 _ w1 fuel 1 (by have := Nat.mul_le_mul_left (a + 1) hp; rw [Nat.mul_one] at this; omega)
+    (by omega)
+  obtain ⟨c1, d1, m1⟩ := srch_spec P1 fuel 1 i1 s1
+  have r1 : it f i1 x = it f (i1 + i1) x := of_decide_eq_true c1
+  -- phase 2 finds μ
+  let P2 := fun j => decide (it f j x = it f (j + i1) x)
+  have l2 : loop2 f fuel 0 x (it f i1 x) = srch P2 fuel 0 := by
+    have := loop2_eq f x i1 fuel 0
+    rw [it_zero, Nat.zero_add] at this
+    exact this
+  have pa : 1 ≤ (a + 1) * p := by have := Nat.mul_le_mul_left (a + 1) hp; rw [Nat.mul_one] at this; omega
+  have i1f : i1 ≤ (a + 1) * p := by
+    cases Nat.lt_or_ge ((a + 1) * p) i1 with
+    | inl lt =>
+      have h1 : P1 ((a + 1) * p) = false := m1 _ pa lt
+      rw [w1] at h1; cases h1
+    | inr ge => exact ge
+  obtain ⟨μ, s2⟩ := srch_some P2 i1 (decide_true r1) fuel 0 (by omega) (by omega)
+  obtain ⟨c2, _, m2⟩ := srch_spec P2 fuel 0 μ s2
+  have r2 : it f μ x = it f (μ + i1) x := of_decide_eq_true c2
+  -- phase 3 finds λ
+  let P3 := fun l => decide (it f (μ + l) x = it f μ x)
+  have l3 : loop3 f (it f μ x) fuel 1 (it f (μ + 1) x) = srch P3 fuel 1 := loop3_eq f x μ fuel 1
+  have mu_le : μ ≤ i1 := by
+    cases Nat.lt_or_ge i1 μ with
+    | inl lt =>
+      have h2 : decide (it f i1 x = it f (i1 + i1) x) = false := m2 i1 (by omega) lt
+      rw [decide_true r1] at h2; cases h2
+    | inr ge => exact ge
+  obtain ⟨l, s3⟩ := srch_some P3 i1 (decide_true r2.symm) fuel 1 (by omega) (by omega)
+  obtain ⟨c3, d3, m3⟩ := srch_spec P3 fuel 1 l s3
+  have r3 : it f (μ + l) x = it f μ x := of_decide_eq_true c3
+  refine ⟨μ, l, ?_, d3, r3, ?_⟩
+  · rw [floyd, l1, s1, phase2, l2, s2, phase3, l3, s3, pairO]
+  · intro i j hij hr
+    obtain ⟨d, dd⟩ : ∃ d, d = j - i := ⟨_, rfl⟩
+    have hd : R f x i (i + d) := by show it f i x = it f (i + d) x; rw [dd, show i + (j - i) = j by omega]; exact hr
+    rw [← dd]
+    -- μ ≤ i: xᵢ = x_{i+i₁}
+    have per_d := R_per f x i d hd
+    have per_1 := R_per f x i1 i1 r1
+    have ri : it f i x = it f (i + i1) x := by
+      have a1 : it f i x = it f (i + i1 * d) x := by
+        exact per_d i (Nat.le_refl i) i1
+      have a2 : it f (i + i1) x = it f (i + i1 + i1 * d) x := by
+        exact per_d (i + i1) (by omega) i1
+      have big : i1 ≤ i + i1 * d := by
+        have : i1 * 1 ≤ i1 * d := Nat.mul_le_mul_left i1 (by omega)
+        omega
+      have a3 : it f (i + i1 * d) x = it f (i + i1 * d + 1 * i1) x := per_1 (i + i1 * d) big 1
+      rw [a1, a2, a3, Nat.one_mul, show i + i1 * d + i1 = i + i1 + i1 * d by omega]
+    have mu_i : μ ≤ i := by
+      cases Nat.lt_or_ge i μ with
+      | inl lt =>
+        have h2 : decide (it f i x = it f (i + i1) x) = false := m2 i (by omega) lt
+        rw [decide_true ri] at h2; cases h2
+      | inr ge => exact ge
+    refine ⟨mu_i, ?_⟩
+    -- x_{μ+d} = x_μ
+    have per_l := R_per f x μ l r3.symm
+    have rmd : it f μ x = it f (μ + d) x := by
+      have b1 : it f μ x = it f (μ + i * l) x := per_l μ (Nat.le_refl μ) i
+      have il : i ≤ μ + i * l := by have := Nat.mul_le_mul_left i d3; rw [Nat.mul_one] at this; omega
+      have b2 : it f (μ + i * l) x = it f (μ + i * l + 1 * d) x := per_d (μ + i * l) il 1
+      have b3 : it f (μ + d) x = it f (μ + d + i * l) x := per_l (μ + d) (by omega) i
+      rw [b1, b2, b3, Nat.one_mul, show μ + i * l + d = μ + d + i * l by omega]
+    -- so l ∣ d
+    have dm := Nat.div_add_mod d l
+    cases Nat.lt_or_ge 0 (d % l) with
+    | inr z => show d % l = 0; omega
+    | inl pos =>
+      exfalso
+      have lt : d % l < l := Nat.mod_lt d l (by omega)
+      have q1 : it f (μ + d % l) x = it f (μ + d % l + (d / l) * l) x := per_l (μ + d % l) (by omega) (d / l)
+      have e : μ + d % l + (d / l) * l = μ + d := by rw [Nat.mul_comm]; omega
+      rw [e, ← rmd] at q1
+      have h3 : decide (it f (μ + d % l) x = it f μ x) = false := m3 (d % l) (by omega) lt
+      rw [decide_true q1] at h3
+      cases h3
+
+end CycleDetect
+end Leecs

@@ -156,6 +156,7 @@ lee test         # run tests/
 | `Leecs.Parsing.LR` | LR parsing | shift-reduce soundness for any tables; SLR(1) construction (items, closure, goto, FOLLOW) |
 | `Leecs.Coding.ReedSolomon` | Reed–Solomon codes | Singleton bound; RS distance n−k+1 (MDS), unique decoding of t errors, erasure decoding |
 | `Leecs.Algo.Strassen` | Strassen's algorithm | 7 block products; correct for 2^k × 2^k matrices; 7^k multiplications |
+| `Leecs.Algo.CycleDetect` | Floyd's cycle detection | tortoise and hare return the tail length μ and period λ of any eventually periodic sequence |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

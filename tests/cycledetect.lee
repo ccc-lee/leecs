@@ -1,0 +1,46 @@
+-- Floyd's cycle detection against brute force, and Pollard's rho.
+import Leecs.Algo.CycleDetect
+
+open Leecs Leecs.CycleDetect
+
+/-- Brute force: the first repeated value of the sequence. -/
+def brute (f : Nat → Nat) (x : Nat) (N : Nat) : Nat × Nat :=
+  let xs := (List.range (N + 1)).map (fun n => it f n x)
+  let js := (List.range (N + 1)).filter (fun j => (List.range j).any (fun i => xs.getD i 0 == xs.getD j 0))
+  let j := js.headD 0
+  let i := ((List.range j).filter (fun i => xs.getD i 0 == xs.getD j 0)).headD 0
+  (i, j - i)
+
+def fam (a b m : Nat) : Nat → Nat := fun v => (a * v * v + b) % m
+
+def showO : Option (Nat × Nat) → String
+  | some (μ, l) => s!"(μ = {μ}, λ = {l})"
+  | none => "none"
+
+def ok (a b m x : Nat) : Bool := floyd (fam a b m) x (m + 2) == some (brute (fam a b m) x m)
+
+def gcd (a b : Nat) : Nat := Nat.gcd a b
+
+/-- Pollard's rho: tortoise and hare on `v ↦ v² + 1 mod n` until `gcd(|t - h|, n) > 1`. -/
+def rho (n : Nat) : Nat → Nat → Nat → Nat
+  | 0, _, _ => 0
+  | fuel + 1, t, h =>
+    let t' := (t * t + 1) % n
+    let h' := ((h * h + 1) % n * ((h * h + 1) % n) + 1) % n
+    rhoNext n (rho n fuel) t' h' (gcd (if t' ≤ h' then h' - t' else t' - h') n)
+where
+  rhoNext (n : Nat) (k : Nat → Nat → Nat) (t h g : Nat) : Nat := if g == 1 then k t h else g
+
+def lines : List String :=
+  [s!"v ↦ v² + 1 mod 255 from 3: {showO (floyd (fam 1 1 255) 3 300)}, brute force {brute (fam 1 1 255) 3 255}",
+   s!"v ↦ 2v² + 7 mod 1000 from 1: {showO (floyd (fam 2 7 1000) 1 1100)}",
+   s!"200 sequences (a v² + b mod m, m < 120): Floyd = brute force: {(List.range 200).all (fun s => ok (s % 5 + 1) (s % 7) (s % 110 + 10) (s % 9))}",
+   s!"Pollard's rho: 8051 = {rho 8051 100 2 2} · {8051 / rho 8051 100 2 2}, 10403 = {rho 10403 100 2 2} · {10403 / rho 10403 100 2 2}, 455459 = {rho 455459 1000 2 2} · {455459 / rho 455459 1000 2 2}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: v ↦ v² + 1 mod 255 from 3: (μ = 2, λ = 6), brute force (2, 6)
+-- expect: v ↦ 2v² + 7 mod 1000 from 1: (μ = 1, λ = 25)
+-- expect: 200 sequences (a v² + b mod m, m < 120): Floyd = brute force: true
+-- expect: Pollard's rho: 8051 = 97 · 83, 10403 = 101 · 103, 455459 = 743 · 613

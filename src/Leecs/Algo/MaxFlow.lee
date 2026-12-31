@@ -1,0 +1,359 @@
+/-! # Flows and cuts: weak duality
+
+A network is a list of edges `u → v` with capacity `cap` carrying flow `x`.
+`out v`, `inn v`: the flow leaving and entering `v`. A flow is feasible when
+`x ≤ cap` on every edge and `out v = inn v` at every vertex other than the
+source `s` and the sink `t`. A cut is a predicate `S` with `S s`, `¬ S t`.
+- `swap_out`, `swap_in`: summing over the vertices of `S` counts each edge
+  once (by its tail, resp. head);
+- **`flow_across`**: `out s + F⁻ = inn s + F⁺`: the value of the flow is the
+  flow leaving `S` minus the flow entering it;
+- **`weak_duality`**: the value of any feasible flow is at most the capacity
+  of any cut (`out s ≤ inn s + cap S`);
+- **`max_flow_cert`**: a flow whose value equals the capacity of a cut is
+  maximum (and the cut minimum). The test finds both with Ford–Fulkerson. -/
+import Std.Arith
+import Std.Ring
+import Std.List
+
+namespace Leecs
+namespace MaxFlow
+
+structure Edge where
+  src : Nat
+  dst : Nat
+  cap : Nat
+  x : Nat
+
+def bit : Bool → Nat
+  | false => 0
+  | true => 1
+
+theorem bit_f : bit false = 0 := by rw [bit]
+theorem bit_t : bit true = 1 := by rw [bit]
+
+def sumE (g : Edge → Nat) : List Edge → Nat
+  | [] => 0
+  | e :: E => g e + sumE g E
+
+def sumV (g : Nat → Nat) : List Nat → Nat
+  | [] => 0
+  | v :: V => g v + sumV g V
+
+theorem sumE_nil (g : Edge → Nat) : sumE g [] = 0 := by rw [sumE]
+theorem sumE_cons (g : Edge → Nat) (e : Edge) (E : List Edge) : sumE g (e :: E) = g e + sumE g E := by rw [sumE]
+theorem sumV_nil (g : Nat → Nat) : sumV g [] = 0 := by rw [sumV]
+theorem sumV_cons (g : Nat → Nat) (v : Nat) (V : List Nat) : sumV g (v :: V) = g v + sumV g V := by rw [sumV]
+
+theorem sumE_congr (f g : Edge → Nat) : (E : List Edge) → (∀ e, e ∈ E → f e = g e) → sumE f E = sumE g E
+  | [], _ => by rw [sumE_nil, sumE_nil]
+  | e :: E, h => by
+    rw [sumE_cons, sumE_cons, h e (List.mem_cons_self e E),
+      sumE_congr f g E (fun d m => h d (List.mem_cons_of_mem e m))]
+
+theorem sumV_congr (f g : Nat → Nat) : (V : List Nat) → (∀ v, v ∈ V → f v = g v) → sumV f V = sumV g V
+  | [], _ => by rw [sumV_nil, sumV_nil]
+  | v :: V, h => by
+    rw [sumV_cons, sumV_cons, h v (List.mem_cons_self v V),
+      sumV_congr f g V (fun d m => h d (List.mem_cons_of_mem v m))]
+
+theorem sumE_add (f g : Edge → Nat) : (E : List Edge) → sumE (fun e => f e + g e) E = sumE f E + sumE g E
+  | [] => by rw [sumE_nil, sumE_nil, sumE_nil]; omega
+  | e :: E => by rw [sumE_cons, sumE_cons, sumE_cons, sumE_add f g E]; omega
+
+theorem sumE_le (f g : Edge → Nat) : (E : List Edge) → (∀ e, e ∈ E → f e ≤ g e) → sumE f E ≤ sumE g E
+  | [], _ => by rw [sumE_nil, sumE_nil]; omega
+  | e :: E, h => by
+    rw [sumE_cons, sumE_cons]
+    have := h e (List.mem_cons_self e E)
+    have := sumE_le f g E (fun d m => h d (List.mem_cons_of_mem e m))
+    omega
+
+theorem sumE_mul (c : Nat) (f : Edge → Nat) : (E : List Edge) → c * sumE f E = sumE (fun e => c * f e) E
+  | [] => by rw [sumE_nil, sumE_nil]; omega
+  | e :: E => by rw [sumE_cons, sumE_cons, ← sumE_mul c f E, Nat.mul_add]
+
+/-- Exchanging the two finite sums. -/
+theorem swap (F : Nat → Edge → Nat) (E : List Edge) : (V : List Nat) →
+    sumV (fun v => sumE (F v) E) V = sumE (fun e => sumV (fun v => F v e) V) E
+  | [] => by
+    rw [sumV_nil]
+    have : sumE (fun e => sumV (fun v => F v e) []) E = sumE (fun _ => 0) E :=
+      sumE_congr _ _ E (fun e _ => by rw [sumV_nil])
+    rw [this]
+    have z : (E : List Edge) → sumE (fun _ => 0) E = 0 := by
+      intro E
+      induction E with
+      | nil => rw [sumE_nil]
+      | cons e E ih => rw [sumE_cons, ih]; omega
+    rw [z]
+  | v :: V => by
+    rw [sumV_cons, swap F E V, ← sumE_add]
+    exact sumE_congr _ _ E (fun e _ => by rw [sumV_cons])
+
+/-! ## Picking out one vertex -/
+
+def Nodup : List Nat → Prop
+  | [] => True
+  | x :: l => ¬ x ∈ l ∧ Nodup l
+
+theorem nodup_cons (x : Nat) (l : List Nat) (h : Nodup (x :: l)) : ¬ x ∈ l ∧ Nodup l := by rw [Nodup] at h; exact h
+
+abbrev eqb (a b : Nat) : Bool := decide (a = b)
+
+theorem dec_true {p : Prop} [d : Decidable p] (h : p) : decide p = true := by
+  cases d with
+  | isTrue _ => rfl
+  | isFalse n => exact (n h).elim
+
+theorem eqb_self (a : Nat) : eqb a a = true := by
+  show decide (a = a) = true
+  exact dec_true rfl
+
+theorem eqb_ne (a b : Nat) (h : ¬ a = b) : eqb a b = false := by
+  show decide (a = b) = false
+  cases hd : decide (a = b) with
+  | false => rfl
+  | true => exact (h (of_decide_eq_true hd)).elim
+
+theorem pick_out (g : Nat → Nat) (a : Nat) : (V : List Nat) → ¬ a ∈ V → sumV (fun v => g v * bit (eqb a v)) V = 0
+  | [], _ => by rw [sumV_nil]
+  | v :: V, h => by
+    rw [sumV_cons, eqb_ne a v (fun e => h (by rw [e]; exact List.mem_cons_self v V)), bit_f, Nat.mul_zero,
+      pick_out g a V (fun m => h (List.mem_cons_of_mem v m))]
+    omega
+
+theorem pick_in (g : Nat → Nat) (a : Nat) : (V : List Nat) → Nodup V → a ∈ V → sumV (fun v => g v * bit (eqb a v)) V = g a
+  | [], _, m => by cases m
+  | v :: V, d, m => by
+    have dk := nodup_cons v V d
+    rw [sumV_cons]
+    by_cases e : a = v
+    · rw [← e, eqb_self, bit_t, Nat.mul_one]
+      rw [← e] at dk
+      rw [pick_out g a V dk.1]
+      omega
+    · rw [eqb_ne a v e, bit_f, Nat.mul_zero, Nat.zero_add]
+      cases List.mem_cons.mp m with
+      | inl k => exact (e k).elim
+      | inr k => exact pick_in g a V dk.2 k
+
+/-! ## Flows -/
+
+variable (E : List Edge)
+
+def out (v : Nat) : Nat := sumE (fun e => bit (eqb e.src v) * e.x) E
+def inn (v : Nat) : Nat := sumE (fun e => bit (eqb e.dst v) * e.x) E
+
+/-- Summing `out` over the vertices in `S` counts each edge with its tail in `S`. -/
+theorem swap_out (S : Nat → Bool) (V : List Nat) (d : Nodup V) (hv : ∀ e, e ∈ E → e.src ∈ V) :
+    sumV (fun v => bit (S v) * out E v) V = sumE (fun e => bit (S e.src) * e.x) E unfolding out := by
+  have h1 : sumV (fun v => bit (S v) * sumE (fun e => bit (eqb e.src v) * e.x) E) V =
+      sumV (fun v => sumE (fun e => bit (S v) * (bit (eqb e.src v) * e.x)) E) V :=
+    sumV_congr _ _ V (fun v _ => sumE_mul _ _ E)
+  rw [h1, swap]
+  refine sumE_congr _ _ E (fun e m => ?_)
+  have h2 : sumV (fun v => bit (S v) * (bit (eqb e.src v) * e.x)) V =
+      sumV (fun v => (bit (S v) * e.x) * bit (eqb e.src v)) V :=
+    sumV_congr _ _ V (fun v _ => by ring)
+  rw [h2, pick_in (fun v => bit (S v) * e.x) e.src V d (hv e m)]
+
+theorem swap_in (S : Nat → Bool) (V : List Nat) (d : Nodup V) (hv : ∀ e, e ∈ E → e.dst ∈ V) :
+    sumV (fun v => bit (S v) * inn E v) V = sumE (fun e => bit (S e.dst) * e.x) E unfolding inn := by
+  have h1 : sumV (fun v => bit (S v) * sumE (fun e => bit (eqb e.dst v) * e.x) E) V =
+      sumV (fun v => sumE (fun e => bit (S v) * (bit (eqb e.dst v) * e.x)) E) V :=
+    sumV_congr _ _ V (fun v _ => sumE_mul _ _ E)
+  rw [h1, swap]
+  refine sumE_congr _ _ E (fun e m => ?_)
+  have h2 : sumV (fun v => bit (S v) * (bit (eqb e.dst v) * e.x)) V =
+      sumV (fun v => (bit (S v) * e.x) * bit (eqb e.dst v)) V :=
+    sumV_congr _ _ V (fun v _ => by ring)
+  rw [h2, pick_in (fun v => bit (S v) * e.x) e.dst V d (hv e m)]
+
+/-- Taking the source out of the sum over `S`. -/
+theorem split (g : Nat → Nat) (S : Nat → Bool) (a : Nat) (hS : S a = true) : (V : List Nat) → Nodup V → a ∈ V →
+    sumV (fun v => bit (S v) * g v) V = g a + sumV (fun v => bit (S v && !eqb a v) * g v) V
+  | [], _, m => by cases m
+  | v :: V, d, m => by
+    have dk := nodup_cons v V d
+    rw [sumV_cons, sumV_cons]
+    by_cases e : a = v
+    · rw [← e]
+      rw [← e] at dk
+      have r : sumV (fun v => bit (S v) * g v) V = sumV (fun v => bit (S v && !eqb a v) * g v) V :=
+        sumV_congr _ _ V (fun w mw => by
+          rw [eqb_ne a w (fun x => dk.1 (by rw [x]; exact mw))]
+          cases S w <;> rfl)
+      have z : bit (S a && !eqb a a) * g a = 0 := by
+        rw [hS, eqb_self]
+        show bit false * g a = 0
+        rw [bit_f, Nat.zero_mul]
+      rw [z, r, hS, bit_t]
+      omega
+    · rw [eqb_ne a v e]
+      have ih := split g S a hS V dk.2 (by
+        cases List.mem_cons.mp m with
+        | inl k => exact (e k).elim
+        | inr k => exact k)
+      have w : bit (S v && !false) = bit (S v) := by cases S v <;> rfl
+      rw [w, ih]
+      omega
+
+abbrev Conserve (s t : Nat) (V : List Nat) : Prop := ∀ v, v ∈ V → ¬ v = s → ¬ v = t → out E v = inn E v
+abbrev Ends (V : List Nat) : Prop := ∀ e, e ∈ E → e.src ∈ V ∧ e.dst ∈ V
+
+/-- Flow leaving / entering the cut, and its capacity. -/
+def fOut (S : Nat → Bool) : Nat := sumE (fun e => bit (S e.src && !S e.dst) * e.x) E
+def fIn (S : Nat → Bool) : Nat := sumE (fun e => bit (!S e.src && S e.dst) * e.x) E
+def capCut (S : Nat → Bool) : Nat := sumE (fun e => bit (S e.src && !S e.dst) * e.cap) E
+
+theorem edge_id (a b : Bool) (x : Nat) : bit a * x + bit (!a && b) * x = bit b * x + bit (a && !b) * x := by
+  cases a <;> cases b
+  · show bit false * x + bit false * x = bit false * x + bit false * x
+    rfl
+  · show bit false * x + bit true * x = bit true * x + bit false * x
+    omega
+  · show bit true * x + bit false * x = bit false * x + bit true * x
+    omega
+  · show bit true * x + bit false * x = bit true * x + bit false * x
+    rfl
+
+/-- **The value of the flow crosses every cut.** -/
+theorem flow_across (s t : Nat) (V : List Nat) (d : Nodup V) (hs : s ∈ V) (en : Ends E V) (cons : Conserve E s t V)
+    (S : Nat → Bool) (Ss : S s = true) (St : S t = false) :
+    out E s + fIn E S = inn E s + fOut E S unfolding fIn fOut := by
+  show out E s + sumE (fun e => bit (!S e.src && S e.dst) * e.x) E = inn E s + sumE (fun e => bit (S e.src && !S e.dst) * e.x) E
+  have A := swap_out E S V d (fun e m => (en e m).1)
+  have B := swap_in E S V d (fun e m => (en e m).2)
+  rw [split (out E) S s Ss V d hs] at A
+  rw [split (inn E) S s Ss V d hs] at B
+  have R : sumV (fun v => bit (S v && !eqb s v) * out E v) V = sumV (fun v => bit (S v && !eqb s v) * inn E v) V :=
+    sumV_congr _ _ V (fun v mv => by
+      cases h : (S v && !eqb s v) with
+      | false => rw [bit_f, Nat.zero_mul, Nat.zero_mul]
+      | true =>
+        have sv : S v = true := by cases hv : S v <;> first | rfl | (rw [hv] at h; exact h)
+        have ne : ¬ v = s := fun x => by
+          rw [x, eqb_self] at h
+          cases hs2 : S s <;> (rw [hs2] at h; exact Bool.false_ne_true h)
+        have nt : ¬ v = t := fun x => by rw [x, St] at sv; exact Bool.false_ne_true sv
+        rw [cons v mv ne nt])
+  have K : sumE (fun e => bit (S e.src) * e.x) E + sumE (fun e => bit (!S e.src && S e.dst) * e.x) E =
+      sumE (fun e => bit (S e.dst) * e.x) E + sumE (fun e => bit (S e.src && !S e.dst) * e.x) E := by
+    rw [← sumE_add, ← sumE_add]
+    exact sumE_congr _ _ E (fun e _ => edge_id (S e.src) (S e.dst) e.x)
+  omega
+
+abbrev Feasible : Prop := ∀ e, e ∈ E → e.x ≤ e.cap
+
+theorem fOut_le (S : Nat → Bool) (f : Feasible E) : fOut E S ≤ capCut E S unfolding fOut capCut :=
+  sumE_le _ _ E (fun e m => by
+    cases S e.src && !S e.dst
+    · rw [bit_f]; omega
+    · rw [bit_t]; have := f e m; omega)
+
+/-- **Weak duality**: a feasible flow is at most any cut. -/
+theorem weak_duality (s t : Nat) (V : List Nat) (d : Nodup V) (hs : s ∈ V) (en : Ends E V) (cons : Conserve E s t V)
+    (f : Feasible E) (S : Nat → Bool) (Ss : S s = true) (St : S t = false) :
+    out E s ≤ inn E s + capCut E S := by
+  have := flow_across E s t V d hs en cons S Ss St
+  have := fOut_le E S f
+  omega
+
+/-! ## Certified maximum flows -/
+
+abbrev key (e : Edge) : Nat × Nat × Nat := (e.src, (e.dst, e.cap))
+
+theorem cons_eq {α : Type} {a b : α} {l m : List α} (h : a :: l = b :: m) : a = b ∧ l = m := by cases h; exact ⟨rfl, rfl⟩
+
+theorem prod_eq {a c : Nat} {b d : β} (h : (a, b) = (c, d)) : a = c ∧ b = d := by cases h; exact ⟨rfl, rfl⟩
+
+theorem capCut_cons (a : Edge) (E : List Edge) (S : Nat → Bool) :
+    capCut (a :: E) S = bit (S a.src && !S a.dst) * a.cap + capCut E S unfolding capCut := by
+  show sumE (fun e => bit (S e.src && !S e.dst) * e.cap) (a :: E) =
+    bit (S a.src && !S a.dst) * a.cap + sumE (fun e => bit (S e.src && !S e.dst) * e.cap) E
+  rw [sumE_cons]
+
+theorem capCut_same (S : Nat → Bool) : (E E' : List Edge) → E.map key = E'.map key → capCut E S = capCut E' S
+  | [], [], _ => rfl
+  | [], _ :: _, h => by rw [List.map_nil, List.map_cons] at h; cases h
+  | _ :: _, [], h => by rw [List.map_nil, List.map_cons] at h; cases h
+  | a :: E, b :: E', h => by
+    rw [List.map_cons, List.map_cons] at h
+    have k := cons_eq h
+    have k1 : (a.src, (a.dst, a.cap)) = (b.src, (b.dst, b.cap)) := k.1
+    have e1 : a.src = b.src := (prod_eq k1).1
+    have e2 : a.dst = b.dst := (prod_eq (prod_eq k1).2).1
+    have e3 : a.cap = b.cap := (prod_eq (prod_eq k1).2).2
+    rw [capCut_cons, capCut_cons, e1, e2, e3, capCut_same S E E' k.2]
+
+/-- **A flow whose value equals a cut's capacity is maximum**: every feasible
+flow on the same network has at most that value. -/
+theorem max_flow_cert (s t : Nat) (V : List Nat) (d : Nodup V) (hs : s ∈ V) (S : Nat → Bool) (Ss : S s = true)
+    (St : S t = false) (hE : out E s = inn E s + capCut E S)
+    (E' : List Edge) (same : E.map key = E'.map key) (en : Ends E' V) (cons : Conserve E' s t V) (f : Feasible E') :
+    out E' s - inn E' s ≤ out E s - inn E s := by
+  have w := weak_duality E' s t V d hs en cons f S Ss St
+  rw [← capCut_same S E E' same] at w
+  omega
+
+/-! ## Ford–Fulkerson (computed, then certified) -/
+
+/-- A residual arc: edge `idx` used forwards or backwards with room `res`. -/
+structure Arc where
+  u : Nat
+  v : Nat
+  idx : Nat
+  fwd : Bool
+  res : Nat
+
+def arcsAux : Nat → List Edge → List Arc
+  | _, [] => []
+  | i, e :: es => ⟨e.src, e.dst, i, true, e.cap - e.x⟩ :: ⟨e.dst, e.src, i, false, e.x⟩ :: arcsAux (i + 1) es
+
+def residual (es : List Edge) : List Arc := (arcsAux 0 es).filter (fun a => 0 < a.res)
+
+/-- Keep the first arc into each new vertex. -/
+def firstPer : List Nat → List Arc → List Arc
+  | _, [] => []
+  | seen, a :: as => if seen.contains a.v then firstPer seen as else a :: firstPer (a.v :: seen) as
+
+/-- Breadth-first search; the parent arc of each vertex reached. -/
+partial def bfs (A : List Arc) (t : Nat) (seen front : List Nat) (par : List (Nat × Arc)) : Option (List (Nat × Arc)) :=
+  if seen.contains t then some par else
+    let new := firstPer seen (A.filter (fun a => front.contains a.u))
+    if new.isEmpty then none else
+      bfs A t (seen ++ new.map Arc.v) (new.map Arc.v) (par ++ new.map (fun a => (a.v, a)))
+
+partial def back (par : List (Nat × Arc)) (s v : Nat) (acc : List Arc) : List Arc :=
+  if v == s then acc else
+    match par.lookup v with
+    | some a => back par s a.u (a :: acc)
+    | none => acc
+
+def bump (i : Nat) (fwd : Bool) (b : Nat) : Nat → List Edge → List Edge
+  | _, [] => []
+  | j, e :: es =>
+    (if j == i then ⟨e.src, e.dst, e.cap, if fwd then e.x + b else e.x - b⟩ else e) :: bump i fwd b (j + 1) es
+
+def augment (es : List Edge) : List Arc → Nat → List Edge
+  | [], _ => es
+  | a :: p, b => augment (bump a.idx a.fwd b 0 es) p b
+
+/-- Edmonds–Karp: augment along shortest residual paths until none is left. -/
+partial def maxFlow (es : List Edge) (s t : Nat) : List Edge :=
+  match bfs (residual es) t [s] [s] [] with
+  | none => es
+  | some par =>
+    let p := back par s t []
+    maxFlow (augment es p ((p.map Arc.res).foldl Nat.min 1000000000)) s t
+
+/-- The vertices reachable from `s` in the residual network: a minimum cut. -/
+partial def reach (A : List Arc) (seen : List Nat) : List Nat :=
+  let more := firstPer seen (A.filter (fun a => seen.contains a.u))
+  if more.isEmpty then seen else reach A (seen ++ more.map Arc.v)
+
+def minCut (es : List Edge) (s : Nat) : Nat → Bool := fun v => (reach (residual es) [s]).contains v
+
+end MaxFlow
+end Leecs

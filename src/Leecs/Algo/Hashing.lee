@@ -1,0 +1,315 @@
+/-! # Hash tables, Bloom filters and count-min sketches
+
+**Hash tables with chaining.** Key `k` goes to bucket `h k % m`; a bucket is
+a list of key-value pairs. For any hash function `h` (collisions only make
+buckets longer):
+- `lookup_insert_same`, `lookup_insert_other`, `lookup_delete_same`,
+  `lookup_delete_other`: the table satisfies the laws of a finite map.
+
+**Bloom filters.** A set as `m` bits; adding `x` sets bit `g x % m` for each
+hash function `g`; a query checks those bits.
+- **`bloom_no_false_negative`**: every added element is reported present
+  (false positives are possible; the test shows one).
+
+**Count-min sketches.** Rows of counters; adding `x` increments counter
+`g x % w` in the row of each hash function `g`; the estimate is the minimum
+over the rows.
+- **`cms_no_underestimate`**: the estimate is at least the true count. -/
+import Std.Arith
+import Std.List
+
+namespace Leecs
+namespace Hashing
+
+/-! ## Hash tables with chaining -/
+
+abbrev Bucket := List (Nat × Nat)
+abbrev Table := Nat → Bucket
+
+def find (k : Nat) : Bucket → Option Nat
+  | [] => none
+  | (j, v) :: b => if j = k then some v else find k b
+
+def remove (k : Nat) : Bucket → Bucket
+  | [] => []
+  | (j, v) :: b => if j = k then remove k b else (j, v) :: remove k b
+
+theorem find_nil (k : Nat) : find k [] = none := by rw [find]
+theorem find_cons (k j v : Nat) (b : Bucket) : find k ((j, v) :: b) = if j = k then some v else find k b := by rw [find]
+theorem remove_nil (k : Nat) : remove k [] = [] := by rw [remove]
+theorem remove_cons (k j v : Nat) (b : Bucket) :
+    remove k ((j, v) :: b) = if j = k then remove k b else (j, v) :: remove k b := by rw [remove]
+
+theorem find_remove_same (k : Nat) : (b : Bucket) → find k (remove k b) = none
+  | [] => by rw [remove_nil, find_nil]
+  | (j, v) :: b => by
+    rw [remove_cons]
+    by_cases e : j = k
+    · rw [if_pos e, find_remove_same k b]
+    · rw [if_neg e, find_cons, if_neg e, find_remove_same k b]
+
+theorem find_remove_other (k k' : Nat) (ne : ¬ k' = k) : (b : Bucket) → find k' (remove k b) = find k' b
+  | [] => by rw [remove_nil]
+  | (j, v) :: b => by
+    rw [remove_cons, find_cons]
+    by_cases e : j = k
+    · have ne2 : ¬ j = k' := fun e2 => ne (e2.symm.trans e)
+      rw [if_pos e, if_neg ne2, find_remove_other k k' ne b]
+    · rw [if_neg e, find_cons, find_remove_other k k' ne b]
+
+section
+variable (h : Nat → Nat) (m : Nat)
+
+def setB (t : Table) (i : Nat) (b : Bucket) : Table := fun j => if j = i then b else t j
+
+def lookup (t : Table) (k : Nat) : Option Nat := find k (t (h k % m))
+def insert (t : Table) (k v : Nat) : Table := setB t (h k % m) ((k, v) :: remove k (t (h k % m)))
+def delete (t : Table) (k : Nat) : Table := setB t (h k % m) (remove k (t (h k % m)))
+end
+
+theorem setB_same (t : Table) (i : Nat) (b : Bucket) : setB t i b i = b unfolding setB := by
+  show (if i = i then b else t i) = b; rw [if_pos rfl]
+theorem setB_other (t : Table) (i j : Nat) (b : Bucket) (ne : ¬ j = i) : setB t i b j = t j unfolding setB := by
+  show (if j = i then b else t j) = t j; rw [if_neg ne]
+
+theorem lookup_insert_same (h : Nat → Nat) (m : Nat) (t : Table) (k v : Nat) :
+    lookup h m (insert h m t k v) k = some v unfolding lookup insert := by
+  show find k (setB t (h k % m) ((k, v) :: remove k (t (h k % m))) (h k % m)) = some v
+  rw [setB_same, find_cons, if_pos rfl]
+
+theorem lookup_insert_other (h : Nat → Nat) (m : Nat) (t : Table) (k v k' : Nat) (ne : ¬ k' = k) :
+    lookup h m (insert h m t k v) k' = lookup h m t k' unfolding lookup insert := by
+  show find k' (setB t (h k % m) ((k, v) :: remove k (t (h k % m))) (h k' % m)) = find k' (t (h k' % m))
+  by_cases e : h k' % m = h k % m
+  · have ne2 : ¬ k = k' := fun e2 => ne e2.symm
+    rw [e, setB_same, find_cons, if_neg ne2, find_remove_other k k' ne]
+  · rw [setB_other t _ _ _ e]
+
+theorem lookup_delete_same (h : Nat → Nat) (m : Nat) (t : Table) (k : Nat) :
+    lookup h m (delete h m t k) k = none unfolding lookup delete := by
+  show find k (setB t (h k % m) (remove k (t (h k % m))) (h k % m)) = none
+  rw [setB_same, find_remove_same]
+
+theorem lookup_delete_other (h : Nat → Nat) (m : Nat) (t : Table) (k k' : Nat) (ne : ¬ k' = k) :
+    lookup h m (delete h m t k) k' = lookup h m t k' unfolding lookup delete := by
+  show find k' (setB t (h k % m) (remove k (t (h k % m))) (h k' % m)) = find k' (t (h k' % m))
+  by_cases e : h k' % m = h k % m
+  · rw [e, setB_same, find_remove_other k k' ne]
+  · rw [setB_other t _ _ _ e]
+
+/-! ## Bloom filters -/
+
+abbrev Bits := Nat → Bool
+
+def setBit (s : Bits) (i : Nat) : Bits := fun j => if j = i then true else s j
+
+theorem setBit_same (s : Bits) (i : Nat) : setBit s i i = true unfolding setBit := by
+  show (if i = i then true else s i) = true; rw [if_pos rfl]
+theorem setBit_mono (s : Bits) (i j : Nat) (h : s j = true) : setBit s i j = true unfolding setBit := by
+  show (if j = i then true else s j) = true
+  by_cases e : j = i
+  · rw [if_pos e]
+  · rw [if_neg e]; exact h
+
+section
+variable (m : Nat)
+
+def addB (x : Nat) (s : Bits) : List (Nat → Nat) → Bits
+  | [] => s
+  | g :: gs => addB x (setBit s (g x % m)) gs
+
+def queryB (s : Bits) (x : Nat) : List (Nat → Nat) → Bool
+  | [] => true
+  | g :: gs => s (g x % m) && queryB s x gs
+
+def addAll (gs : List (Nat → Nat)) (s : Bits) : List Nat → Bits
+  | [] => s
+  | x :: xs => addAll gs (addB m x s gs) xs
+end
+
+theorem addB_nil (m x : Nat) (s : Bits) : addB m x s [] = s := by rw [addB]
+theorem addB_cons (m x : Nat) (s : Bits) (g : Nat → Nat) (gs : List (Nat → Nat)) :
+    addB m x s (g :: gs) = addB m x (setBit s (g x % m)) gs := by rw [addB]
+theorem queryB_nil (m : Nat) (s : Bits) (x : Nat) : queryB m s x [] = true := by rw [queryB]
+theorem queryB_cons (m : Nat) (s : Bits) (x : Nat) (g : Nat → Nat) (gs : List (Nat → Nat)) :
+    queryB m s x (g :: gs) = (s (g x % m) && queryB m s x gs) := by rw [queryB]
+theorem addAll_nil (m : Nat) (gs : List (Nat → Nat)) (s : Bits) : addAll m gs s [] = s := by rw [addAll]
+theorem addAll_cons (m : Nat) (gs : List (Nat → Nat)) (s : Bits) (x : Nat) (xs : List Nat) :
+    addAll m gs s (x :: xs) = addAll m gs (addB m x s gs) xs := by rw [addAll]
+
+/-- Adding only sets bits. -/
+theorem addB_mono (m x : Nat) : (gs : List (Nat → Nat)) → (s : Bits) → (j : Nat) → s j = true → addB m x s gs j = true
+  | [], s, j, h => by rw [addB_nil]; exact h
+  | g :: gs, s, j, h => by rw [addB_cons]; exact addB_mono m x gs _ j (setBit_mono s _ j h)
+
+theorem addAll_mono (m : Nat) (gs : List (Nat → Nat)) : (xs : List Nat) → (s : Bits) → (j : Nat) → s j = true →
+    addAll m gs s xs j = true
+  | [], s, j, h => by rw [addAll_nil]; exact h
+  | x :: xs, s, j, h => by rw [addAll_cons]; exact addAll_mono m gs xs _ j (addB_mono m x gs s j h)
+
+/-- After adding `x`, all its bits are set (for every suffix of the hash list). -/
+theorem addB_sets (m x : Nat) : (gs : List (Nat → Nat)) → (s : Bits) → ∀ g, g ∈ gs → addB m x s gs (g x % m) = true
+  | [], _, g, mg => by cases mg
+  | g₀ :: gs, s, g, mg => by
+    rw [addB_cons]
+    cases List.mem_cons.mp mg with
+    | inl e => rw [e]; exact addB_mono m x gs _ _ (setBit_same s _)
+    | inr k => exact addB_sets m x gs _ g k
+
+theorem queryB_of (m : Nat) (s : Bits) (x : Nat) : (gs : List (Nat → Nat)) → (∀ g, g ∈ gs → s (g x % m) = true) →
+    queryB m s x gs = true
+  | [], _ => by rw [queryB_nil]
+  | g :: gs, h => by
+    rw [queryB_cons, h g (List.mem_cons_self g gs), queryB_of m s x gs (fun g2 k => h g2 (List.mem_cons_of_mem g k))]
+
+/-- **No false negatives**: every added element is reported present. -/
+theorem bloom_no_false_negative (m : Nat) (gs : List (Nat → Nat)) : (xs : List Nat) → (s : Bits) → (x : Nat) → x ∈ xs →
+    queryB m (addAll m gs s xs) x gs = true
+  | [], _, x, mx => by cases mx
+  | y :: xs, s, x, mx => by
+    rw [addAll_cons]
+    cases List.mem_cons.mp mx with
+    | inl e =>
+      rw [e]
+      exact queryB_of m _ y gs (fun g mg => addAll_mono m gs xs _ _ (addB_sets m y gs s g mg))
+    | inr k => exact bloom_no_false_negative m gs xs _ x k
+
+/-! ## Count-min sketches -/
+
+def nth : List (Nat → Nat) → Nat → Option (Nat → Nat)
+  | [], _ => none
+  | g :: _, 0 => some g
+  | _ :: gs, k + 1 => nth gs k
+
+theorem nth_nil (k : Nat) : nth [] k = none unfolding nth := by cases k <;> rfl
+theorem nth_zero (g : Nat → Nat) (gs : List (Nat → Nat)) : nth (g :: gs) 0 = some g unfolding nth := rfl
+theorem nth_succ (g : Nat → Nat) (gs : List (Nat → Nat)) (k : Nat) : nth (g :: gs) (k + 1) = nth gs k unfolding nth := rfl
+
+/-- Row `j` of the sketch is `c j`, a function from column to counter. -/
+abbrev Sketch := Nat → Nat → Nat
+
+section
+variable (w : Nat)
+
+def bump (c : Sketch) (j col : Nat) : Sketch := fun r i => if r = j ∧ i = col then c r i + 1 else c r i
+
+def addRows (x : Nat) (c : Sketch) : Nat → List (Nat → Nat) → Sketch
+  | _, [] => c
+  | j, g :: gs => addRows x (bump c j (g x % w)) (j + 1) gs
+
+def addC (c : Sketch) (gs : List (Nat → Nat)) (x : Nat) : Sketch := addRows w x c 0 gs
+
+def estRows (c : Sketch) (x : Nat) : Nat → List (Nat → Nat) → Option Nat
+  | _, [] => none
+  | j, g :: gs => some (minO (c j (g x % w)) (estRows c x (j + 1) gs))
+where
+  minO : Nat → Option Nat → Nat
+    | a, none => a
+    | a, some b => if a ≤ b then a else b
+
+def count (x : Nat) : List Nat → Nat
+  | [] => 0
+  | y :: ys => (if y = x then 1 else 0) + count x ys
+
+def sketchOf (gs : List (Nat → Nat)) (c : Sketch) : List Nat → Sketch
+  | [] => c
+  | x :: xs => sketchOf gs (addC w c gs x) xs
+end
+
+theorem addC_eq (w : Nat) (c : Sketch) (gs : List (Nat → Nat)) (x : Nat) : addC w c gs x = addRows w x c 0 gs
+  unfolding addC := rfl
+
+theorem bump_ge (c : Sketch) (j col r i : Nat) : c r i ≤ bump c j col r i unfolding bump := by
+  show c r i ≤ (if r = j ∧ i = col then c r i + 1 else c r i)
+  by_cases e : r = j ∧ i = col
+  · rw [if_pos e]; omega
+  · rw [if_neg e]; omega
+
+theorem bump_hit (c : Sketch) (j col : Nat) : bump c j col j col = c j col + 1 unfolding bump := by
+  show (if j = j ∧ col = col then c j col + 1 else c j col) = c j col + 1
+  have hp : j = j ∧ col = col := ⟨rfl, rfl⟩
+  rw [if_pos hp]
+
+theorem addRows_nil (w x : Nat) (c : Sketch) (j : Nat) : addRows w x c j [] = c := by rw [addRows]
+theorem addRows_cons (w x : Nat) (c : Sketch) (j : Nat) (g : Nat → Nat) (gs : List (Nat → Nat)) :
+    addRows w x c j (g :: gs) = addRows w x (bump c j (g x % w)) (j + 1) gs := by rw [addRows]
+
+theorem addRows_ge (w x : Nat) : (gs : List (Nat → Nat)) → (c : Sketch) → (j r i : Nat) → c r i ≤ addRows w x c j gs r i
+  | [], c, j, r, i => by rw [addRows_nil]; omega
+  | g :: gs, c, j, r, i => by
+    rw [addRows_cons]
+    have := bump_ge c j (g x % w) r i
+    have := addRows_ge w x gs (bump c j (g x % w)) (j + 1) r i
+    omega
+
+/-- Adding `x` raises each of `x`'s counters (row `j + k` uses the `k`-th function). -/
+theorem addRows_hit (w x : Nat) : (gs : List (Nat → Nat)) → (c : Sketch) → (j k : Nat) → (g : Nat → Nat) →
+    nth gs k = some g → c (j + k) (g x % w) + 1 ≤ addRows w x c j gs (j + k) (g x % w)
+  | [], _, _, k, _, h => by rw [nth_nil] at h; cases h
+  | g₀ :: gs, c, j, 0, g, h => by
+    rw [nth_zero] at h
+    have e : g₀ = g := by cases h; rfl
+    rw [addRows_cons, e, Nat.add_zero]
+    have := addRows_ge w x gs (bump c j (g x % w)) (j + 1) j (g x % w)
+    rw [bump_hit] at this
+    exact this
+  | g₀ :: gs, c, j, k + 1, g, h => by
+    rw [nth_succ] at h
+    rw [addRows_cons]
+    have ih := addRows_hit w x gs (bump c j (g₀ x % w)) (j + 1) k g h
+    rw [show j + 1 + k = j + (k + 1) by omega] at ih
+    have := bump_ge c j (g₀ x % w) (j + (k + 1)) (g x % w)
+    omega
+
+/-- The counters of `x` in every row are at least the number of times `x` was added. -/
+theorem counter_ge (w x : Nat) (gs : List (Nat → Nat)) : (xs : List Nat) → (c : Sketch) → (k : Nat) → (g : Nat → Nat) →
+    nth gs k = some g → c k (g x % w) + count x xs ≤ sketchOf w gs c xs k (g x % w)
+  | [], c, k, g, h => by rw [sketchOf, count]; omega
+  | y :: ys, c, k, g, h => by
+    rw [sketchOf, count]
+    have ih := counter_ge w x gs ys (addC w c gs y) k g h
+    have step : c k (g x % w) + (if y = x then 1 else 0) ≤ addC w c gs y k (g x % w) := by
+      by_cases e : y = x
+      · rw [if_pos e]
+        have := addRows_hit w y gs c 0 k g h
+        rw [Nat.zero_add, e] at this
+        rw [addC_eq, e]; exact this
+      · rw [if_neg e]
+        have := addRows_ge w y gs c 0 k (g x % w)
+        rw [addC_eq]
+        omega
+    omega
+
+theorem minO_ge (n a : Nat) (o : Option Nat) (ha : n ≤ a) (ho : ∀ b, o = some b → n ≤ b) : n ≤ estRows.minO a o := by
+  cases o with
+  | none => rw [estRows.minO]; exact ha
+  | some b =>
+    rw [estRows.minO]
+    by_cases e : a ≤ b
+    · rw [if_pos e]; exact ha
+    · rw [if_neg e]; exact ho b rfl
+
+theorem estRows_ge (w x n : Nat) (c : Sketch) : (gs : List (Nat → Nat)) → (j : Nat) →
+    (∀ k g, nth gs k = some g → n ≤ c (j + k) (g x % w)) → ∀ e, estRows w c x j gs = some e → n ≤ e
+  | [], j, _, e, he => by rw [estRows] at he; cases he
+  | g :: gs, j, h, e, he => by
+    rw [estRows] at he
+    cases he
+    refine minO_ge n _ _ ?_ (estRows_ge w x n c gs (j + 1) (fun k g2 hk => ?_))
+    · have := h 0 g (nth_zero g gs)
+      rw [Nat.add_zero] at this
+      exact this
+    · have := h (k + 1) g2 (by rw [nth_succ]; exact hk)
+      rw [show j + (k + 1) = j + 1 + k by omega] at this
+      exact this
+
+/-- **Never an underestimate**: the sketch's estimate is at least the true count. -/
+theorem cms_no_underestimate (w x : Nat) (gs : List (Nat → Nat)) (xs : List Nat) (e : Nat)
+    (h : estRows w (sketchOf w gs (fun _ _ => 0) xs) x 0 gs = some e) : count x xs ≤ e := by
+  refine estRows_ge w x (count x xs) _ gs 0 (fun k g hk => ?_) e h
+  have := counter_ge w x gs xs (fun _ _ => 0) k g hk
+  rw [Nat.zero_add]
+  omega
+
+end Hashing
+end Leecs

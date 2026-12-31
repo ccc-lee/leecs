@@ -1,0 +1,30 @@
+-- Hash tables, a Bloom filter with a false positive, and a count-min sketch.
+import Leecs.Algo.Hashing
+
+open Leecs Leecs.Hashing
+
+def h (k : Nat) : Nat := k * 7 + 3
+def t0 : Table := fun _ => []
+def t1 : Table := [(1, 10), (9, 90), (17, 170), (4, 40)].foldl (fun t p => insert h 4 t p.1 p.2) t0
+def t2 : Table := delete h 4 (insert h 4 t1 9 99) 17
+
+def g1 (x : Nat) : Nat := x
+def g2 (x : Nat) : Nat := 3 * x + 1
+def gs : List (Nat → Nat) := [g1, g2]
+def bloom : Bits := addAll 16 gs (fun _ => false) [3, 8, 21]
+
+def stream : List Nat := [1, 2, 1, 3, 1, 2, 5, 9, 1]
+def sk : Sketch := sketchOf 5 gs (fun _ _ => 0) stream
+
+def lines : List String :=
+  [s!"table: 1 → {lookup h 4 t2 1}, 9 → {lookup h 4 t2 9}, 17 → {lookup h 4 t2 17}, 4 → {lookup h 4 t2 4} (keys 1, 9, 17 share a bucket)",
+   s!"Bloom filter of [3, 8, 21] in 16 bits: 3 → {queryB 16 bloom 3 gs}, 8 → {queryB 16 bloom 8 gs}, 4 → {queryB 16 bloom 4 gs}, 5 → {queryB 16 bloom 5 gs} (a false positive)",
+   s!"count-min over {stream}: " ++ String.intercalate ", "
+     ([1, 2, 3, 5, 9, 4].map (fun x => s!"{x}: true {count x stream}, estimate {estRows 5 sk x 0 gs}"))]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: table: 1 → (some 10), 9 → (some 99), 17 → none, 4 → (some 40) (keys 1, 9, 17 share a bucket)
+-- expect: Bloom filter of [3, 8, 21] in 16 bits: 3 → true, 8 → true, 4 → false, 5 → true (a false positive)
+-- expect: count-min over [1, 2, 1, 3, 1, 2, 5, 9, 1]: 1: true 4, estimate (some 4), 2: true 2, estimate (some 2), 3: true 1, estimate (some 1), 5: true 1, estimate (some 1), 9: true 1, estimate (some 1), 4: true 0, estimate (some 1)

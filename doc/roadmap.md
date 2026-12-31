@@ -115,6 +115,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.82 | 資料庫：預寫日誌與當機復原（redo 再 undo），持久性與原子性 | ✅ |
 | v0.83 | 分散式系統：Paxos（Lamport 的投票演算法）安全性，選定的值唯一 | ✅ |
 | v0.84 | 計算機結構：直接對映的回寫式快取對程式不可見 | ✅ |
+| v0.85 | 資料結構：雜湊表（鏈結法）的映射律，Bloom 過濾器無偽陰性，count-min 不低估 | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -739,6 +740,11 @@ Hamming(7,4)：**`hamming_corrects`**（任一單一位元翻轉或無錯，症�
 
 `Hardware.Cache`：L 行直接對映快取，位址 a 在第 `a % L` 行、標籤 `a / L`；命中時用快取行，未命中則逐出（髒行先寫回）再填入（write-allocate）。不變量 `Inv`：乾淨的有效行與記憶體一致。程式所見 `view`：命中取快取，否則取記憶體。`read_val`、`read_view`、`write_view`（寫入只改變該位址的所見值，且保持不變量）；
 **`cache_transparent`**（任何讀寫序列在快取系統上讀到的值都與純記憶體相同：快取對程式不可見；多處理器一致性見 `Hardware.MSI`）。
+
+## 雜湊（v0.85 已完成）
+
+`Algo.Hashing`：鏈結法雜湊表（鍵 k 放在 `h k % m` 號桶，任意雜湊函數皆可）：`lookup_insert_same`、`lookup_insert_other`、`lookup_delete_same`、`lookup_delete_other`（滿足有限映射的定律）。
+Bloom 過濾器（m 個位元，每個雜湊函數設一位）：**`bloom_no_false_negative`**（加入過的元素必回報存在；偽陽性可能發生，測試示範一例）。Count-min sketch（每列一個雜湊函數，估計取各列最小值）：**`cms_no_underestimate`**（估計值不小於真實次數）。
 
 ## 尚未做的主題（截至 v0.30）
 

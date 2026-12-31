@@ -102,3 +102,4 @@ import Leecs.Crypto.Merkle
 import Leecs.Database.WAL
 import Leecs.Distributed.Paxos
 import Leecs.Hardware.Cache
+import Leecs.Algo.Hashing

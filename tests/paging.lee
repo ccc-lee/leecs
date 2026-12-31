@@ -1,0 +1,23 @@
+-- Page faults of FIFO and LRU for 1–5 frames.
+import Leecs.OS.Paging
+
+open Leecs Leecs.Paging
+
+def row (name : String) (ps : List Nat) : List String :=
+  [s!"{name} {ps}",
+   s!"  FIFO faults, 1..5 frames: {(List.range 5).map (fun k => fifoFaults (k + 1) [] ps)}",
+   s!"  LRU  faults, 1..5 frames: {(List.range 5).map (fun k => lruFaults (k + 1) [] ps)}"]
+
+def other : List Nat := [7, 0, 1, 2, 0, 3, 0, 4, 2, 3, 0, 3, 2, 1, 2, 0, 1, 7, 0, 1]
+
+def lines : List String := row "Belady" belady ++ row "textbook" other
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: Belady [1, 2, 3, 4, 1, 2, 5, 1, 2, 3, 4, 5]
+-- expect:   FIFO faults, 1..5 frames: [12, 12, 9, 10, 5]
+-- expect:   LRU  faults, 1..5 frames: [12, 12, 10, 8, 5]
+-- expect: textbook [7, 0, 1, 2, 0, 3, 0, 4, 2, 3, 0, 3, 2, 1, 2, 0, 1, 7, 0, 1]
+-- expect:   FIFO faults, 1..5 frames: [20, 15, 15, 10, 9]
+-- expect:   LRU  faults, 1..5 frames: [20, 17, 12, 8, 7]

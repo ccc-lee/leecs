@@ -1,0 +1,161 @@
+/-! # Page replacement: LRU's stack property and FIFO's anomaly
+
+A cache of `k` frames serves a sequence of page references.
+- LRU keeps the `k` most recently used pages: `lru k c p = take k (p :: rm p c)`.
+  The recency stack `S ↦ p :: rm p S` does not depend on `k`, and
+  **`lru_stack`**: the LRU cache is always the top `k` of that stack
+  (`take_rm`). So the cache with `k` frames is contained in the one with
+  `k + 1` (the inclusion property), and **`lru_monotone`**: more frames
+  never cause more faults;
+- FIFO evicts the oldest page; **`fifo_anomaly`** (Belady 1969): on
+  `1 2 3 4 1 2 5 1 2 3 4 5` FIFO faults 9 times with 3 frames and 10 times
+  with 4. -/
+import Std.Arith
+import Std.List
+
+namespace Leecs
+namespace Paging
+
+def memB (x : Nat) : List Nat → Bool
+  | [] => false
+  | y :: l => if y = x then true else memB x l
+
+def rm (x : Nat) : List Nat → List Nat
+  | [] => []
+  | y :: l => if y = x then l else y :: rm x l
+
+theorem rm_nil (x : Nat) : rm x [] = [] := by rw [rm]
+theorem rm_eq (x : Nat) (l : List Nat) : rm x (x :: l) = l := by rw [rm, if_pos rfl]
+theorem rm_ne (x y : Nat) (l : List Nat) (h : ¬ y = x) : rm x (y :: l) = y :: rm x l := by rw [rm, if_neg h]
+
+/-- The first `k` entries. -/
+def top : Nat → List Nat → List Nat
+  | 0, _ => []
+  | _ + 1, [] => []
+  | k + 1, x :: l => x :: top k l
+
+theorem take_zero (l : List Nat) : top 0 l = [] unfolding top := by cases l <;> rfl
+theorem take_nil (k : Nat) : top k [] = [] unfolding top := by cases k <;> rfl
+theorem take_succ (k x : Nat) (l : List Nat) : top (k + 1) (x :: l) = x :: top k l unfolding top := rfl
+
+theorem take_take : (j : Nat) → (l : List Nat) → top j (top j l) = top j l
+  | 0, l => by rw [take_zero, take_zero]
+  | j + 1, [] => by rw [take_nil, take_nil]
+  | j + 1, x :: l => by rw [take_succ, take_succ, take_take j l]
+
+/-- Removing from the top `j + 1` and keeping `j` is keeping `j` after removing. -/
+theorem take_rm (x : Nat) : (j : Nat) → (l : List Nat) → top j (rm x (top (j + 1) l)) = top j (rm x l)
+  | j, [] => by rw [take_nil, rm_nil]
+  | j, y :: l => by
+    rw [take_succ]
+    by_cases e : y = x
+    · rw [e, rm_eq, rm_eq, take_take]
+    · rw [rm_ne x y _ e, rm_ne x y l e]
+      cases j with
+      | zero => rw [take_zero, take_zero]
+      | succ j' => rw [take_succ, take_succ, take_rm x j' l]
+
+/-! ## LRU -/
+
+/-- One fault for a miss. -/
+def miss : Bool → Nat
+  | true => 0
+  | false => 1
+
+theorem miss_t : miss true = 0 := by rw [miss]
+theorem miss_f : miss false = 1 := by rw [miss]
+theorem miss_le (b : Bool) : miss b ≤ 1 := by cases b <;> decide
+
+def lru (k : Nat) (c : List Nat) (p : Nat) : List Nat := top k (p :: rm p c)
+
+def lruRun (k : Nat) : List Nat → List Nat → List Nat
+  | c, [] => c
+  | c, p :: ps => lruRun k (lru k c p) ps
+
+/-- Faults of LRU with `k` frames from cache `c`. -/
+def lruFaults (k : Nat) : List Nat → List Nat → Nat
+  | _, [] => 0
+  | c, p :: ps => miss (memB p c) + lruFaults k (lru k c p) ps
+
+/-- The recency stack, independent of `k`. -/
+def push (S : List Nat) (p : Nat) : List Nat := p :: rm p S
+
+theorem lru_top (k : Nat) (S : List Nat) (p : Nat) : lru k (top k S) p = top k (push S p) unfolding lru push := by
+  show top k (p :: rm p (top k S)) = top k (p :: rm p S)
+  cases k with
+  | zero => rw [take_zero, take_zero]
+  | succ j => rw [take_succ, take_succ, take_rm]
+
+def stackRun : List Nat → List Nat → List Nat
+  | S, [] => S
+  | S, p :: ps => stackRun (push S p) ps
+
+theorem stackRun_nil (S : List Nat) : stackRun S [] = S unfolding stackRun := rfl
+theorem stackRun_cons (S : List Nat) (p : Nat) (ps : List Nat) : stackRun S (p :: ps) = stackRun (push S p) ps
+  unfolding stackRun := rfl
+
+/-- **The LRU cache is the top `k` of the recency stack.** -/
+theorem lru_stack (k : Nat) : (ps S : List Nat) → lruRun k (top k S) ps = top k (stackRun S ps)
+  | [], S => by rw [lruRun, stackRun_nil]
+  | p :: ps, S => by rw [lruRun, stackRun_cons, lru_top, lru_stack k ps (push S p)]
+
+/-- Faults counted on the stack: a hit is a page among the top `k`. -/
+def stackFaults (k : Nat) : List Nat → List Nat → Nat
+  | _, [] => 0
+  | S, p :: ps => miss (memB p (top k S)) + stackFaults k (push S p) ps
+
+theorem lru_faults (k : Nat) : (ps S : List Nat) → lruFaults k (top k S) ps = stackFaults k S ps
+  | [], S => by rw [lruFaults, stackFaults]
+  | p :: ps, S => by rw [lruFaults, stackFaults, lru_top, lru_faults k ps (push S p)]
+
+theorem memB_take (p : Nat) : (k : Nat) → (S : List Nat) → memB p (top k S) = true → memB p (top (k + 1) S) = true
+  | 0, S, h => by rw [take_zero, memB] at h; exact (Bool.false_ne_true h).elim
+  | k + 1, [], h => by rw [take_nil, memB] at h; exact (Bool.false_ne_true h).elim
+  | k + 1, x :: S, h => by
+    rw [take_succ, memB] at h
+    rw [take_succ, memB]
+    by_cases e : x = p
+    · rw [if_pos e]
+    · rw [if_neg e] at h ⊢
+      exact memB_take p k S h
+
+theorem stack_monotone (k : Nat) : (ps S : List Nat) → stackFaults (k + 1) S ps ≤ stackFaults k S ps
+  | [], S => by rw [stackFaults, stackFaults]; omega
+  | p :: ps, S => by
+    rw [stackFaults, stackFaults]
+    have ih := stack_monotone k ps (push S p)
+    cases h : memB p (top k S) with
+    | true =>
+      rw [memB_take p k S h, miss_t]
+      omega
+    | false =>
+      have := miss_le (memB p (top (k + 1) S))
+      rw [miss_f]
+      omega
+
+/-- **LRU has no anomaly**: from an empty cache, `k + 1` frames fault at most as often as `k`. -/
+theorem lru_monotone (k : Nat) (ps : List Nat) : lruFaults (k + 1) [] ps ≤ lruFaults k [] ps := by
+  have e1 := lru_faults (k + 1) ps []
+  have e2 := lru_faults k ps []
+  rw [take_nil] at e1 e2
+  rw [e1, e2]
+  exact stack_monotone k ps []
+
+/-! ## FIFO -/
+
+/-- The oldest page is last. -/
+def fifo (k : Nat) (c : List Nat) (p : Nat) : List Nat :=
+  if memB p c = true then c else top k (p :: c)
+
+def fifoFaults (k : Nat) : List Nat → List Nat → Nat
+  | _, [] => 0
+  | c, p :: ps => miss (memB p c) + fifoFaults k (fifo k c p) ps
+
+def belady : List Nat := [1, 2, 3, 4, 1, 2, 5, 1, 2, 3, 4, 5]
+
+/-- **Belady's anomaly** for FIFO; LRU on the same references faults 10 and 8 times. -/
+theorem fifo_anomaly : fifoFaults 3 [] belady = 9 ∧ fifoFaults 4 [] belady = 10 ∧
+    lruFaults 3 [] belady = 10 ∧ lruFaults 4 [] belady = 8 := by decide
+
+end Paging
+end Leecs

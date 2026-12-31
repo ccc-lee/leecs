@@ -1,0 +1,265 @@
+/-! # The fast Fourier transform (number-theoretic)
+
+A polynomial is its list of coefficients, lowest first; `ev p x` evaluates
+it. Cooley–Tukey (1965) evaluates a polynomial with `n = 2^k` coefficients
+at the `n` powers of `w` in `O(n log n)` operations: split the coefficients
+into even and odd positions, `p(x) = E(x²) + x·O(x²)`, evaluate `E` and `O`
+at the powers of `w²` recursively, and combine. Here arithmetic is modulo a
+number `P` (in the test the prime 998244353, with `w` a root of unity).
+- `split`: `p(x) = E(x²) + x·O(x²)`;
+- **`fft_spec`**: if `w^n ≡ 1 (mod P)`, `fft` returns `p(w^i) mod P` for
+  every `i < n` (`w` need not be primitive for this);
+- **`ev_mul`**: the schoolbook product of polynomials evaluates to the product
+  of the values, the reason the transform turns multiplication into a pointwise
+  product. The test multiplies polynomials by transform, pointwise product
+  and inverse transform, and compares with the schoolbook product. -/
+import Std.Arith
+import Std.Nat
+import Std.List
+import Leecs.Algo.NumTheory
+
+namespace Leecs
+namespace FFT
+
+open Leecs.NumTheory (mul_mod mod_mod pow_mod sq_pow)
+
+/-! ## Polynomials -/
+
+def ev : List Nat → Nat → Nat
+  | [], _ => 0
+  | c :: p, x => c + x * ev p x
+
+theorem ev_nil (x : Nat) : ev [] x = 0 := by rw [ev]
+theorem ev_cons (c : Nat) (p : List Nat) (x : Nat) : ev (c :: p) x = c + x * ev p x := by rw [ev]
+
+def evens : List Nat → List Nat
+  | [] => []
+  | [a] => [a]
+  | a :: _ :: l => a :: evens l
+
+def odds : List Nat → List Nat
+  | [] => []
+  | [_] => []
+  | _ :: b :: l => b :: odds l
+
+theorem evens_nil : evens [] = [] unfolding evens := rfl
+theorem evens_one (a : Nat) : evens [a] = [a] unfolding evens := rfl
+theorem evens_cc (a b : Nat) (l : List Nat) : evens (a :: b :: l) = a :: evens l unfolding evens := rfl
+theorem odds_nil : odds [] = [] unfolding odds := rfl
+theorem odds_one (a : Nat) : odds [a] = [] unfolding odds := rfl
+theorem odds_cc (a b : Nat) (l : List Nat) : odds (a :: b :: l) = b :: odds l unfolding odds := rfl
+
+/-- **The even–odd split.** -/
+theorem split : (p : List Nat) → (x : Nat) → ev p x = ev (evens p) (x * x) + x * ev (odds p) (x * x)
+  | [], x => by rw [evens_nil, odds_nil, ev_nil, ev_nil, Nat.mul_zero, Nat.add_zero]
+  | [a], x => by rw [evens_one, odds_one, ev_cons, ev_cons, ev_nil, ev_nil]; ring
+  | a :: b :: l, x => by
+    rw [evens_cc, odds_cc, ev_cons, ev_cons, ev_cons, ev_cons, split l x]
+    ring
+
+theorem split_len : (m : Nat) → (p : List Nat) → p.length = 2 * m → (evens p).length = m ∧ (odds p).length = m
+  | 0, [], _ => by rw [evens_nil, odds_nil, List.length_nil]; exact ⟨rfl, rfl⟩
+  | 0, _ :: _, h => by rw [List.length_cons] at h; omega
+  | m + 1, [], h => by rw [List.length_nil] at h; omega
+  | m + 1, [_], h => by rw [List.length_cons, List.length_nil] at h; omega
+  | m + 1, a :: b :: l, h => by
+    rw [List.length_cons, List.length_cons] at h
+    have ih := split_len m l (by omega)
+    rw [evens_cc, odds_cc, List.length_cons, List.length_cons, ih.1, ih.2]
+    exact ⟨rfl, rfl⟩
+
+/-! ## Schoolbook multiplication -/
+
+def padd : List Nat → List Nat → List Nat
+  | [], q => q
+  | p, [] => p
+  | a :: p, b :: q => (a + b) :: padd p q
+
+def scale (a : Nat) : List Nat → List Nat
+  | [] => []
+  | b :: q => a * b :: scale a q
+
+def pmul : List Nat → List Nat → List Nat
+  | [], _ => []
+  | a :: p, q => padd (scale a q) (0 :: pmul p q)
+
+theorem padd_nil (q : List Nat) : padd [] q = q unfolding padd := rfl
+theorem padd_cn (a : Nat) (p : List Nat) : padd (a :: p) [] = a :: p unfolding padd := rfl
+theorem padd_cc (a : Nat) (p : List Nat) (b : Nat) (q : List Nat) : padd (a :: p) (b :: q) = (a + b) :: padd p q
+    unfolding padd := rfl
+
+theorem ev_padd : (p q : List Nat) → (x : Nat) → ev (padd p q) x = ev p x + ev q x
+  | [], q, x => by rw [padd_nil, ev_nil, Nat.zero_add]
+  | a :: p, [], x => by rw [padd_cn, ev_nil, Nat.add_zero]
+  | a :: p, b :: q, x => by rw [padd_cc, ev_cons, ev_cons, ev_cons, ev_padd p q x]; ring
+
+theorem ev_scale (a : Nat) : (q : List Nat) → (x : Nat) → ev (scale a q) x = a * ev q x
+  | [], x => by rw [scale, ev_nil, Nat.mul_zero]
+  | b :: q, x => by rw [scale, ev_cons, ev_cons, ev_scale a q x]; ring
+
+/-- **Evaluation turns the product of polynomials into the product of values.** -/
+theorem ev_mul : (p q : List Nat) → (x : Nat) → ev (pmul p q) x = ev p x * ev q x
+  | [], q, x => by rw [pmul, ev_nil, Nat.zero_mul]
+  | a :: p, q, x => by
+    rw [pmul, ev_padd, ev_scale, ev_cons, ev_cons, ev_mul p q x]; ring
+
+/-! ## Arithmetic modulo `P` -/
+
+variable (P : Nat)
+
+theorem add_mod (hP : 1 ≤ P) (a b : Nat) : (a + b) % P = (a % P + b % P) % P := by
+  rw [Nat.mod_add_mod a (b % P) P hP, Nat.add_comm a (b % P), Nat.mod_add_mod b a P hP, Nat.add_comm b a]
+
+theorem cong_add (hP : 1 ≤ P) {a a' b b' : Nat} (ha : a % P = a' % P) (hb : b % P = b' % P) :
+    (a + b) % P = (a' + b') % P := by
+  rw [add_mod P hP a b, add_mod P hP a' b', ha, hb]
+
+theorem cong_mul (hP : 1 ≤ P) {a a' b b' : Nat} (ha : a % P = a' % P) (hb : b % P = b' % P) :
+    (a * b) % P = (a' * b') % P := by
+  rw [mul_mod a b P hP, mul_mod a' b' P hP, ha, hb]
+
+theorem cong_mod (hP : 1 ≤ P) (a : Nat) : a % P % P = a % P := mod_mod a P hP
+
+theorem ev_cong (hP : 1 ≤ P) : (p : List Nat) → (x y : Nat) → x % P = y % P → ev p x % P = ev p y % P
+  | [], x, y, _ => by rw [ev_nil, ev_nil]
+  | c :: p, x, y, h => by
+    rw [ev_cons, ev_cons]
+    exact cong_add P hP rfl (cong_mul P hP h (ev_cong hP p x y h))
+
+/-! ## The transform -/
+
+def nth : List Nat → Nat → Nat
+  | [], _ => 0
+  | a :: _, 0 => a
+  | _ :: l, i + 1 => nth l i
+
+theorem nth_nil (i : Nat) : nth [] i = 0 unfolding nth := by cases i <;> rfl
+theorem nth_zero (a : Nat) (l : List Nat) : nth (a :: l) 0 = a unfolding nth := rfl
+theorem nth_succ (a : Nat) (l : List Nat) (i : Nat) : nth (a :: l) (i + 1) = nth l i unfolding nth := rfl
+
+theorem nth_app_l : (A B : List Nat) → (i : Nat) → i < A.length → nth (A ++ B) i = nth A i
+  | [], B, i, h => by rw [List.length_nil] at h; omega
+  | a :: A, B, 0, _ => by rw [List.cons_append, nth_zero, nth_zero]
+  | a :: A, B, i + 1, h => by
+    rw [List.length_cons] at h
+    rw [List.cons_append, nth_succ, nth_succ, nth_app_l A B i (by omega)]
+
+theorem nth_app_r : (A B : List Nat) → (i : Nat) → nth (A ++ B) (A.length + i) = nth B i
+  | [], B, i => by rw [List.nil_append, List.length_nil, Nat.zero_add]
+  | a :: A, B, i => by
+    rw [List.cons_append, List.length_cons, show A.length + 1 + i = (A.length + i) + 1 by omega, nth_succ,
+      nth_app_r A B i]
+
+/-- Butterflies: entry `i` is `E i + h · w^i · O i`. -/
+def lo (w : Nat) : List Nat → List Nat → Nat → List Nat
+  | e :: E, o :: O, h => (e + h * o) % P :: lo w E O (h * w % P)
+  | _, _, _ => []
+
+theorem lo_cc (w e : Nat) (E : List Nat) (o : Nat) (O : List Nat) (h : Nat) :
+    lo P w (e :: E) (o :: O) h = (e + h * o) % P :: lo P w E O (h * w % P) unfolding lo := rfl
+theorem lo_nil (w : Nat) (O : List Nat) (h : Nat) : lo P w [] O h = [] unfolding lo := by cases O <;> rfl
+
+theorem lo_cn (w e : Nat) (E : List Nat) (h : Nat) : lo P w (e :: E) [] h = [] unfolding lo := rfl
+
+theorem lo_len (w : Nat) : (E O : List Nat) → (h : Nat) → O.length = E.length → (lo P w E O h).length = E.length
+  | [], O, h, _ => by rw [lo_nil]
+  | e :: E, [], h, k => by rw [List.length_nil, List.length_cons] at k; omega
+  | e :: E, o :: O, h, k => by
+    rw [List.length_cons, List.length_cons] at k
+    rw [lo_cc, List.length_cons, List.length_cons, lo_len w E O _ (by omega)]
+
+theorem lo_nth (hP : 1 ≤ P) (w : Nat) : (E O : List Nat) → (h i : Nat) → O.length = E.length → i < E.length →
+    nth (lo P w E O h) i % P = (nth E i + h * w ^ i * nth O i) % P
+  | [], O, h, i, _, l => by rw [List.length_nil] at l; omega
+  | e :: E, [], h, i, k, _ => by rw [List.length_nil, List.length_cons] at k; omega
+  | e :: E, o :: O, h, 0, _, _ => by
+    rw [lo_cc, nth_zero, nth_zero, nth_zero, Nat.pow_zero_eq, Nat.mul_one, cong_mod P hP]
+  | e :: E, o :: O, h, i + 1, k, l => by
+    rw [List.length_cons, List.length_cons] at k
+    rw [List.length_cons] at l
+    rw [lo_cc, nth_succ, nth_succ, nth_succ, lo_nth hP w E O _ i (by omega) (by omega)]
+    refine cong_add P hP rfl (cong_mul P hP (cong_mul P hP (cong_mod P hP _) rfl) rfl) |>.trans ?_
+    rw [Nat.pow_succ_eq, show h * w * w ^ i = h * (w ^ i * w) by ring]
+
+theorem lo_red (hP : 1 ≤ P) {w : Nat} : {E O : List Nat} → {h i : Nat} → nth (lo P w E O h) i % P = nth (lo P w E O h) i
+  | [], O, h, i => by rw [lo_nil, nth_nil]; exact Nat.mod_eq_of_lt 0 P hP
+  | e :: E, [], h, i => by
+    rw [lo_cn, nth_nil]; exact Nat.mod_eq_of_lt 0 P hP
+  | e :: E, o :: O, h, 0 => by rw [lo_cc, nth_zero, cong_mod P hP]
+  | e :: E, o :: O, h, i + 1 => by rw [lo_cc, nth_succ, lo_red hP]
+
+def comb (w : Nat) (E O : List Nat) (h : Nat) : List Nat := lo P w E O 1 ++ lo P w E O h
+
+/-- Evaluate at `w^0, …, w^(2^k - 1)` modulo `P`. -/
+def fft : Nat → List Nat → Nat → List Nat
+  | 0, p, _ => [nth p 0 % P]
+  | k + 1, p, w => comb P w (fft k (evens p) (w * w % P)) (fft k (odds p) (w * w % P)) (w ^ (2 ^ k) % P)
+
+theorem fft_zero (p : List Nat) (w : Nat) : fft P 0 p w = [nth p 0 % P] := by rw [fft]
+theorem fft_succ (k : Nat) (p : List Nat) (w : Nat) : fft P (k + 1) p w =
+    comb P w (fft P k (evens p) (w * w % P)) (fft P k (odds p) (w * w % P)) (w ^ (2 ^ k) % P) := by rw [fft]
+
+theorem one_elem (p : List Nat) (h : p.length = 1) : p = [nth p 0] := by
+  cases p with
+  | nil => rw [List.length_nil] at h; omega
+  | cons a l =>
+    cases l with
+    | nil => rw [nth_zero]
+    | cons b l' => rw [List.length_cons, List.length_cons] at h; omega
+
+theorem pow_two_succ (k : Nat) : 2 ^ (k + 1) = 2 * 2 ^ k := by rw [Nat.pow_succ_eq]; omega
+
+/-- **The FFT evaluates the polynomial at the powers of `w`.** -/
+theorem fft_spec (hP : 1 ≤ P) : (k : Nat) → (p : List Nat) → (w : Nat) → p.length = 2 ^ k →
+    w ^ (2 ^ k) % P = 1 % P →
+    (fft P k p w).length = 2 ^ k ∧ ∀ i, i < 2 ^ k → nth (fft P k p w) i = ev p (w ^ i) % P
+  | 0, p, w, hl, _ => by
+    rw [fft_zero]
+    refine ⟨by rw [List.length_cons, List.length_nil, Nat.pow_zero_eq], fun i hi => ?_⟩
+    have i0 : i = 0 := by rw [Nat.pow_zero_eq] at hi; omega
+    rw [i0, nth_zero, Nat.pow_zero_eq]
+    have e := one_elem p (by rw [hl, Nat.pow_zero_eq])
+    rw [e, ev_cons, ev_nil, nth_zero, Nat.mul_zero, Nat.add_zero]
+  | k + 1, p, w, hl, hw => by
+    rw [fft_succ]
+    have sl := split_len (2 ^ k) p (by rw [hl, pow_two_succ])
+    have hw2 : (w * w % P) ^ (2 ^ k) % P = 1 % P := by
+      rw [pow_mod (w * w) P hP, sq_pow, ← pow_two_succ]; exact hw
+    have iE := fft_spec P hP k (evens p) (w * w % P) sl.1 hw2
+    have iO := fft_spec P hP k (odds p) (w * w % P) sl.2 hw2
+    have ln : (lo P w (fft P k (evens p) (w * w % P)) (fft P k (odds p) (w * w % P)) 1).length = 2 ^ k := by
+      rw [lo_len P w _ _ _ (by rw [iE.1, iO.1]), iE.1]
+    -- the value at `w^i` from the values at `(w²)^j`
+    have val : ∀ i j h, j < 2 ^ k → (w * w) ^ j % P = (w ^ i * w ^ i) % P → (h * w ^ j) % P = w ^ i % P →
+        (nth (fft P k (evens p) (w * w % P)) j + h * w ^ j * nth (fft P k (odds p) (w * w % P)) j) % P
+          = ev p (w ^ i) % P := by
+      intro i j h hj hsq hh
+      rw [iE.2 j hj, iO.2 j hj, split p (w ^ i)]
+      have c : ev (evens p) ((w * w % P) ^ j) % P = ev (evens p) (w ^ i * w ^ i) % P :=
+        ev_cong P hP _ _ _ (by rw [pow_mod (w * w) P hP]; exact hsq)
+      have d : ev (odds p) ((w * w % P) ^ j) % P = ev (odds p) (w ^ i * w ^ i) % P :=
+        ev_cong P hP _ _ _ (by rw [pow_mod (w * w) P hP]; exact hsq)
+      exact cong_add P hP (by rw [cong_mod P hP]; exact c) (cong_mul P hP hh (by rw [cong_mod P hP]; exact d))
+    have lE : (fft P k (odds p) (w * w % P)).length = (fft P k (evens p) (w * w % P)).length := by rw [iE.1, iO.1]
+    refine ⟨?_, fun i hi => ?_⟩
+    · rw [comb, List.length_append, ln, lo_len P w _ _ _ lE, iE.1, pow_two_succ]; omega
+    · by_cases lt : i < 2 ^ k
+      · rw [comb, nth_app_l _ _ i (by rw [ln]; exact lt), ← lo_red P hP, lo_nth P hP w _ _ 1 i lE (by rw [iE.1]; exact lt)]
+        refine val i i 1 lt ?_ (by rw [Nat.one_mul])
+        rw [sq_pow, ← Nat.pow_add, show 2 * i = i + i by omega]
+      · have ij : i = (lo P w (fft P k (evens p) (w * w % P)) (fft P k (odds p) (w * w % P)) 1).length + (i - 2 ^ k) := by
+          rw [ln]; omega
+        have hj : i - 2 ^ k < 2 ^ k := by rw [pow_two_succ] at hi; omega
+        rw [comb, ij, nth_app_r, ← lo_red P hP, lo_nth P hP w _ _ _ _ lE (by rw [iE.1]; exact hj), ← ij]
+        refine val i (i - 2 ^ k) _ hj ?_ ?_
+        · have e : w ^ i * w ^ i = w ^ (2 ^ (k + 1)) * (w * w) ^ (i - 2 ^ k) := by
+            rw [sq_pow, ← Nat.pow_add, ← Nat.pow_add, pow_two_succ]
+            rw [show i + i = 2 * 2 ^ k + 2 * (i - 2 ^ k) by omega]
+          rw [e]
+          have m := cong_mul P hP hw (rfl : (w * w) ^ (i - 2 ^ k) % P = (w * w) ^ (i - 2 ^ k) % P)
+          rw [m, Nat.one_mul]
+        · rw [cong_mul P hP (cong_mod P hP (w ^ (2 ^ k))) rfl, ← Nat.pow_add]
+          rw [show 2 ^ k + (i - 2 ^ k) = i by omega]
+
+end FFT
+end Leecs

@@ -144,6 +144,7 @@ lee test         # run tests/
 | `Leecs.Optimization.LP` | LP duality | weak duality; optimality certificate; complementary slackness |
 | `Leecs.Distributed.Snapshot` | Chandy–Lamport snapshot | marker algorithm; the recorded global state conserves tokens |
 | `Leecs.Hardware.Pipeline` | Pipeline | 3 stages, forwarding, branch squash; Burch–Dill flush commutes with the ISA |
+| `Leecs.Computability.ChurchRosser` | Church–Rosser (λ) | substitution lemmas; parallel reduction; Takahashi; unique normal forms |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

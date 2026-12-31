@@ -10,7 +10,8 @@ Proved:
 - `succ_church`: `SUCC ⌜n⌝ →β* ⌜n+1⌝` for every `n` (λ-definability of the
   successor, by a reduction proof).
 Examples (tests/lambda.lee): addition, multiplication, power, predecessor,
-factorial by `Y`, all checked by running the reducer. -/
+factorial by `Y`, all checked by running the reducer. Church–Rosser is in
+`Computability.ChurchRosser`. -/
 import Std.Arith
 import Std.ListLemmas
 

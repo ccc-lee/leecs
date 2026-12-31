@@ -1,0 +1,310 @@
+/-! # Church–Rosser for the λ-calculus
+
+On the de Bruijn terms of `Computability.Lambda` (`lift`, `inst`):
+- the substitution lemmas `lift_lift`, `lift_inst_hi`, `lift_inst_lo`,
+  `inst_lift`, and `inst_inst` (substituting into a substitution);
+- parallel reduction `Par` (Tait, Martin-Löf) and its closure under `lift`
+  and `inst` (`par_lift`, `par_inst`);
+- the complete development `cd` and **`takahashi`**: `Par t u → Par u (cd t)`,
+  so `Par` has the diamond property;
+- one-step β-reduction `Beta` (anywhere in a term) lies between `Par` and its
+  closure, so **`church_rosser`**: two reduction sequences from one term can
+  always be joined; **`nf_unique`**: a term has at most one normal form, whatever
+  strategy reaches it (the test compares normal order with innermost reduction and
+  with iterated complete developments). Combinatory logic: `Computability.CL`. -/
+import Std.Arith
+import Leecs.Computability.Lambda
+
+namespace Leecs
+namespace ChurchRosser
+
+open Leecs.Lambda (Term lift inst)
+open Leecs.Lambda.Term
+
+/-! ## Equations -/
+
+theorem lift_var (k n : Nat) : lift k (var n) = if n < k then var n else var (n + 1) := by rw [lift]
+theorem lift_app (k : Nat) (f a : Term) : lift k (app f a) = app (lift k f) (lift k a) := by rw [lift]
+theorem lift_lam (k : Nat) (b : Term) : lift k (lam b) = lam (lift (k + 1) b) := by rw [lift]
+theorem inst_var (k n : Nat) (s : Term) : inst k s (var n) = if n < k then var n else if n = k then s else var (n - 1) := by
+  rw [inst]
+theorem inst_app (k : Nat) (s f a : Term) : inst k s (app f a) = app (inst k s f) (inst k s a) := by rw [inst]
+theorem inst_lam (k : Nat) (s b : Term) : inst k s (lam b) = lam (inst (k + 1) (lift 0 s) b) := by rw [inst]
+
+theorem lift_lt (k n : Nat) (h : n < k) : lift k (var n) = var n := by rw [lift_var, if_pos h]
+theorem lift_ge (k n : Nat) (h : ¬ n < k) : lift k (var n) = var (n + 1) := by rw [lift_var, if_neg h]
+theorem inst_lt (k n : Nat) (s : Term) (h : n < k) : inst k s (var n) = var n := by rw [inst_var, if_pos h]
+theorem inst_eq (k : Nat) (s : Term) : inst k s (var k) = s := by rw [inst_var, if_neg (by omega), if_pos rfl]
+theorem inst_gt (k n : Nat) (s : Term) (h : k < n) : inst k s (var n) = var (n - 1) := by
+  rw [inst_var, if_neg (by omega), if_neg (by omega)]
+
+/-! ## Substitution lemmas -/
+
+theorem lift_lift : (t : Term) → ∀ (j k : Nat), j ≤ k → lift j (lift k t) = lift (k + 1) (lift j t)
+  | var n, j, k, h => by
+    by_cases a : n < k
+    · rw [lift_lt k n a]
+      by_cases b : n < j
+      · rw [lift_lt j n b, lift_lt (k + 1) n (by omega)]
+      · rw [lift_ge j n b, lift_lt (k + 1) (n + 1) (by omega)]
+    · rw [lift_ge k n a, lift_ge j (n + 1) (by omega), lift_ge j n (by omega), lift_ge (k + 1) (n + 1) (by omega)]
+  | app f a, j, k, h => by rw [lift_app, lift_app, lift_app, lift_app, lift_lift f j k h, lift_lift a j k h]
+  | lam b, j, k, h => by rw [lift_lam, lift_lam, lift_lam, lift_lam, lift_lift b (j + 1) (k + 1) (by omega)]
+
+theorem lift_inst_hi : (t : Term) → ∀ (j k : Nat) (s : Term), j ≤ k →
+    lift k (inst j s t) = inst j (lift k s) (lift (k + 1) t)
+  | var n, j, k, s, h => by
+    by_cases a : n < j
+    · rw [inst_lt j n s a, lift_lt k n (by omega), lift_lt (k + 1) n (by omega), inst_lt j n _ a]
+    · by_cases e : n = j
+      · rw [e, inst_eq, lift_lt (k + 1) j (by omega), inst_eq]
+      · rw [inst_gt j n s (by omega)]
+        by_cases c : n < k + 1
+        · rw [lift_lt k (n - 1) (by omega), lift_lt (k + 1) n c, inst_gt j n _ (by omega)]
+        · rw [lift_ge k (n - 1) (by omega), lift_ge (k + 1) n c, inst_gt j (n + 1) _ (by omega),
+            show n - 1 + 1 = n + 1 - 1 by omega]
+  | app f a, j, k, s, h => by
+    rw [inst_app, lift_app, lift_app, inst_app, lift_inst_hi f j k s h, lift_inst_hi a j k s h]
+  | lam b, j, k, s, h => by
+    rw [inst_lam, lift_lam, lift_lam, inst_lam, lift_inst_hi b (j + 1) (k + 1) (lift 0 s) (by omega),
+      lift_lift s 0 k (by omega)]
+
+theorem lift_inst_lo : (t : Term) → ∀ (j k : Nat) (s : Term), k ≤ j →
+    lift k (inst j s t) = inst (j + 1) (lift k s) (lift k t)
+  | var n, j, k, s, h => by
+    by_cases a : n < j
+    · rw [inst_lt j n s a]
+      by_cases b : n < k
+      · rw [lift_lt k n b, inst_lt (j + 1) n _ (by omega)]
+      · rw [lift_ge k n b, inst_lt (j + 1) (n + 1) _ (by omega)]
+    · by_cases e : n = j
+      · rw [e, inst_eq, lift_ge k j (by omega), inst_eq]
+      · rw [inst_gt j n s (by omega), lift_ge k (n - 1) (by omega), lift_ge k n (by omega),
+          inst_gt (j + 1) (n + 1) _ (by omega), show n - 1 + 1 = n + 1 - 1 by omega]
+  | app f a, j, k, s, h => by
+    rw [inst_app, lift_app, lift_app, inst_app, lift_inst_lo f j k s h, lift_inst_lo a j k s h]
+  | lam b, j, k, s, h => by
+    rw [inst_lam, lift_lam, lift_lam, inst_lam, lift_inst_lo b (j + 1) (k + 1) (lift 0 s) (by omega),
+      lift_lift s 0 k (by omega)]
+
+theorem inst_lift : (t : Term) → ∀ (k : Nat) (s : Term), inst k s (lift k t) = t
+  | var n, k, s => by
+    by_cases a : n < k
+    · rw [lift_lt k n a, inst_lt k n s a]
+    · rw [lift_ge k n a, inst_gt k (n + 1) s (by omega), show n + 1 - 1 = n by omega]
+  | app f a, k, s => by rw [lift_app, inst_app, inst_lift f k s, inst_lift a k s]
+  | lam b, k, s => by rw [lift_lam, inst_lam, inst_lift b (k + 1) (lift 0 s)]
+
+/-- **The substitution lemma.** -/
+theorem inst_inst : (t : Term) → ∀ (j k : Nat) (s a : Term), j ≤ k →
+    inst k s (inst j a t) = inst j (inst k s a) (inst (k + 1) (lift j s) t)
+  | var n, j, k, s, a, h => by
+    by_cases c1 : n < j
+    · rw [inst_lt j n a c1, inst_lt k n s (by omega), inst_lt (k + 1) n _ (by omega), inst_lt j n _ c1]
+    · by_cases c2 : n = j
+      · rw [c2, inst_eq, inst_lt (k + 1) j _ (by omega), inst_eq]
+      · rw [inst_gt j n a (by omega)]
+        by_cases c3 : n < k + 1
+        · rw [inst_lt k (n - 1) s (by omega), inst_lt (k + 1) n _ c3, inst_gt j n _ (by omega)]
+        · by_cases c4 : n = k + 1
+          · rw [c4, show k + 1 - 1 = k by omega, inst_eq, inst_eq, inst_lift s j (inst k s a)]
+          · rw [inst_gt k (n - 1) s (by omega), inst_gt (k + 1) n _ (by omega), inst_gt j (n - 1) _ (by omega)]
+  | app f b, j, k, s, a, h => by
+    rw [inst_app, inst_app, inst_app, inst_app, inst_inst f j k s a h, inst_inst b j k s a h]
+  | lam b, j, k, s, a, h => by
+    rw [inst_lam, inst_lam, inst_lam, inst_lam, inst_inst b (j + 1) (k + 1) (lift 0 s) (lift 0 a) (by omega),
+      lift_inst_lo a k 0 s (by omega), lift_lift s 0 j (by omega)]
+
+/-! ## Parallel reduction -/
+
+inductive Par : Term → Term → Prop where
+  | var (n : Nat) : Par (var n) (var n)
+  | app {f f' a a' : Term} : Par f f' → Par a a' → Par (app f a) (app f' a')
+  | lam {b b' : Term} : Par b b' → Par (lam b) (lam b')
+  | beta {b b' a a' : Term} : Par b b' → Par a a' → Par (app (lam b) a) (inst 0 a' b')
+
+theorem par_refl : (t : Term) → Par t t
+  | var n => Par.var n
+  | app f a => Par.app (par_refl f) (par_refl a)
+  | lam b => Par.lam (par_refl b)
+
+theorem par_lift {t t' : Term} (h : Par t t') : ∀ k, Par (lift k t) (lift k t') := by
+  induction h with
+  | var n => intro k; exact par_refl _
+  | app _ _ ih1 ih2 => intro k; rw [lift_app, lift_app]; exact Par.app (ih1 k) (ih2 k)
+  | lam _ ih => intro k; rw [lift_lam, lift_lam]; exact Par.lam (ih (k + 1))
+  | @beta b b' a a' _ _ ih1 ih2 =>
+    intro k
+    rw [lift_app, lift_lam, lift_inst_hi b' 0 k a' (by omega)]
+    exact Par.beta (ih1 (k + 1)) (ih2 k)
+
+theorem par_inst {t t' : Term} (h : Par t t') : ∀ k {s s' : Term}, Par s s' → Par (inst k s t) (inst k s' t') := by
+  induction h with
+  | var n =>
+    intro k s s' hs
+    by_cases a : n < k
+    · rw [inst_lt k n s a, inst_lt k n s' a]; exact Par.var n
+    · by_cases e : n = k
+      · rw [e, inst_eq, inst_eq]; exact hs
+      · rw [inst_gt k n s (by omega), inst_gt k n s' (by omega)]; exact Par.var _
+  | app _ _ ih1 ih2 => intro k s s' hs; rw [inst_app, inst_app]; exact Par.app (ih1 k hs) (ih2 k hs)
+  | lam _ ih => intro k s s' hs; rw [inst_lam, inst_lam]; exact Par.lam (ih (k + 1) (par_lift hs 0))
+  | @beta b b' a a' _ _ ih1 ih2 =>
+    intro k s s' hs
+    rw [inst_app, inst_lam, inst_inst b' 0 k s' a' (by omega)]
+    exact Par.beta (ih1 (k + 1) (par_lift hs 0)) (ih2 k hs)
+
+/-! ## Complete development -/
+
+def cdA : Term → Term → Term → Term
+  | lam _, lam b', a' => inst 0 a' b'
+  | lam _, var n, a' => app (var n) a'
+  | lam _, app f g, a' => app (app f g) a'
+  | var _, cf, a' => app cf a'
+  | app _ _, cf, a' => app cf a'
+
+def cd : Term → Term
+  | var n => var n
+  | app f a => cdA f (cd f) (cd a)
+  | lam b => lam (cd b)
+
+theorem cd_var (n : Nat) : cd (var n) = var n := by rw [cd]
+theorem cd_app (f a : Term) : cd (app f a) = cdA f (cd f) (cd a) := by rw [cd]
+theorem cd_lam (b : Term) : cd (lam b) = lam (cd b) := by rw [cd]
+theorem cdA_lam (b b' a' : Term) : cdA (lam b) (lam b') a' = inst 0 a' b' := by rw [cdA]
+theorem cdA_var (n : Nat) (cf a' : Term) : cdA (var n) cf a' = app cf a' := by rw [cdA]
+theorem cdA_app (f g cf a' : Term) : cdA (app f g) cf a' = app cf a' := by rw [cdA]
+
+theorem par_lam_inv {b t : Term} (h : Par (lam b) t) : ∃ b', t = lam b' ∧ Par b b' := by
+  cases h with
+  | lam hb => exact ⟨_, rfl, hb⟩
+
+theorem lam_inj {b c : Term} (h : lam b = lam c) : b = c := by cases h; rfl
+
+/-- **Takahashi**: every parallel reduct reduces in parallel to the complete development. -/
+theorem takahashi {t u : Term} (h : Par t u) : Par u (cd t) := by
+  induction h with
+  | var n => rw [cd_var]; exact Par.var n
+  | @app f f' a a' hf _ ihf iha =>
+    rw [cd_app]
+    cases f with
+    | var n => rw [cdA_var]; exact Par.app ihf iha
+    | app g k => rw [cdA_app]; exact Par.app ihf iha
+    | lam b =>
+      rw [cd_lam] at ihf
+      rw [cd_lam, cdA_lam]
+      obtain ⟨b'', e, _⟩ := par_lam_inv hf
+      rw [e] at ihf
+      obtain ⟨c, ec, hc⟩ := par_lam_inv ihf
+      rw [← lam_inj ec] at hc
+      rw [e]
+      exact Par.beta hc iha
+  | lam _ ih => rw [cd_lam]; exact Par.lam ih
+  | beta _ _ ih1 ih2 => rw [cd_app, cd_lam, cdA_lam]; exact par_inst ih1 0 ih2
+
+theorem diamond {t u v : Term} (h1 : Par t u) (h2 : Par t v) : ∃ w, Par u w ∧ Par v w :=
+  ⟨cd t, takahashi h1, takahashi h2⟩
+
+/-! ## Reflexive-transitive closures -/
+
+inductive Star (R : Term → Term → Prop) : Term → Term → Prop where
+  | refl (t : Term) : Star R t t
+  | step {a b c : Term} : R a b → Star R b c → Star R a c
+
+theorem star_trans (R : Term → Term → Prop) {a b c : Term} (h1 : Star R a b) (h2 : Star R b c) : Star R a c := by
+  induction h1 with
+  | refl _ => exact h2
+  | step r _ ih => exact Star.step r (ih h2)
+
+theorem star_one (R : Term → Term → Prop) {a b : Term} (h : R a b) : Star R a b := Star.step h (Star.refl b)
+
+theorem strip_aux {t v : Term} (h2 : Star Par t v) : ∀ u, Par t u → ∃ w, Star Par u w ∧ Par v w := by
+  induction h2 with
+  | refl _ => intro u h1; exact ⟨u, Star.refl u, h1⟩
+  | step r _ ih =>
+    intro u h1
+    obtain ⟨w1, a1, b1⟩ := diamond h1 r
+    obtain ⟨w, a, b⟩ := ih w1 b1
+    exact ⟨w, Star.step a1 a, b⟩
+
+theorem conf_aux {t u : Term} (h1 : Star Par t u) : ∀ v, Star Par t v → ∃ w, Star Par u w ∧ Star Par v w := by
+  induction h1 with
+  | refl _ => intro v h2; exact ⟨v, h2, Star.refl v⟩
+  | step r _ ih =>
+    intro v h2
+    obtain ⟨w1, a1, b1⟩ := strip_aux h2 _ r
+    obtain ⟨w, a, b⟩ := ih w1 a1
+    exact ⟨w, a, Star.step b1 b⟩
+
+theorem par_confluent {t u v : Term} (h1 : Star Par t u) (h2 : Star Par t v) : ∃ w, Star Par u w ∧ Star Par v w :=
+  conf_aux h1 v h2
+
+/-! ## β-reduction -/
+
+inductive Beta : Term → Term → Prop where
+  | beta (b a : Term) : Beta (app (lam b) a) (inst 0 a b)
+  | appL {f f' : Term} (a : Term) : Beta f f' → Beta (app f a) (app f' a)
+  | appR (f : Term) {a a' : Term} : Beta a a' → Beta (app f a) (app f a')
+  | lam {b b' : Term} : Beta b b' → Beta (lam b) (lam b')
+
+theorem beta_par {t u : Term} (h : Beta t u) : Par t u := by
+  induction h with
+  | beta b a => exact Par.beta (par_refl b) (par_refl a)
+  | appL a _ ih => exact Par.app ih (par_refl a)
+  | appR f _ ih => exact Par.app (par_refl f) ih
+  | lam _ ih => exact Par.lam ih
+
+theorem star_appL {f f' : Term} (a : Term) (h : Star Beta f f') : Star Beta (app f a) (app f' a) := by
+  induction h with
+  | refl _ => exact Star.refl _
+  | step r _ ih => exact Star.step (Beta.appL a r) ih
+
+theorem star_appR (f : Term) {a a' : Term} (h : Star Beta a a') : Star Beta (app f a) (app f a') := by
+  induction h with
+  | refl _ => exact Star.refl _
+  | step r _ ih => exact Star.step (Beta.appR f r) ih
+
+theorem star_lam {b b' : Term} (h : Star Beta b b') : Star Beta (lam b) (lam b') := by
+  induction h with
+  | refl _ => exact Star.refl _
+  | step r _ ih => exact Star.step (Beta.lam r) ih
+
+theorem par_beta {t u : Term} (h : Par t u) : Star Beta t u := by
+  induction h with
+  | var n => exact Star.refl _
+  | @app f f' a a' _ _ ih1 ih2 => exact star_trans Beta (star_appL a ih1) (star_appR f' ih2)
+  | lam _ ih => exact star_lam ih
+  | @beta b b' a a' _ _ ih1 ih2 =>
+    exact star_trans Beta (star_appL a (star_lam ih1))
+      (star_trans Beta (star_appR (lam b') ih2) (star_one Beta (Beta.beta b' a')))
+
+theorem star_beta_par {t u : Term} (h : Star Beta t u) : Star Par t u := by
+  induction h with
+  | refl _ => exact Star.refl _
+  | step r _ ih => exact Star.step (beta_par r) ih
+
+theorem star_par_beta {t u : Term} (h : Star Par t u) : Star Beta t u := by
+  induction h with
+  | refl _ => exact Star.refl _
+  | step r _ ih => exact star_trans Beta (par_beta r) ih
+
+/-- **Church–Rosser.** -/
+theorem church_rosser {t u v : Term} (h1 : Star Beta t u) (h2 : Star Beta t v) :
+    ∃ w, Star Beta u w ∧ Star Beta v w := by
+  obtain ⟨w, a, b⟩ := par_confluent (star_beta_par h1) (star_beta_par h2)
+  exact ⟨w, star_par_beta a, star_par_beta b⟩
+
+abbrev Normal (t : Term) : Prop := ∀ u, ¬ Beta t u
+
+theorem normal_star {t u : Term} (hn : Normal t) (h : Star Beta t u) : u = t := by
+  cases h with
+  | refl _ => rfl
+  | step r _ => exact (hn _ r).elim
+
+/-- **Normal forms are unique.** -/
+theorem nf_unique {t u v : Term} (h1 : Star Beta t u) (h2 : Star Beta t v) (n1 : Normal u) (n2 : Normal v) : u = v := by
+  obtain ⟨w, a, b⟩ := church_rosser h1 h2
+  rw [← normal_star n1 a, ← normal_star n2 b]
+
+end ChurchRosser
+end Leecs

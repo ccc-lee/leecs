@@ -1,0 +1,53 @@
+-- Church–Rosser: normal order, innermost reduction and complete developments reach the same normal form.
+import Leecs.Computability.ChurchRosser
+
+open Leecs Leecs.Lambda Leecs.ChurchRosser
+open Leecs.Lambda.Term
+
+/-- Innermost (applicative order): reduce the argument and the body first. -/
+def inner : Term → Option Term
+  | var _ => none
+  | lam b => match inner b with
+    | some b' => some (lam b')
+    | none => none
+  | app f a => match inner f with
+    | some f' => some (app f' a)
+    | none => match inner a with
+      | some a' => some (app f a')
+      | none => match f with
+        | lam b => some (inst 0 a b)
+        | _ => none
+
+def runI : Nat → Term → Option Term
+  | 0, _ => none
+  | n + 1, t => match inner t with
+    | none => some t
+    | some t' => runI n t'
+
+/-- Complete developments until nothing changes. -/
+def runCD : Nat → Term → Option Term
+  | 0, _ => none
+  | n + 1, t => if decide (cd t = t) then some t else runCD n (cd t)
+
+def terms : List (String × Term) :=
+  [("ADD 2 3", app (app ADD (church 2)) (church 3)),
+   ("MUL 2 3", app (app MUL (church 2)) (church 3)),
+   ("POW 2 3", app (app POW (church 2)) (church 3)),
+   ("PRED 4", app PRED (church 4)),
+   ("ISZERO 0", app ISZERO (church 0))]
+
+def lines : List String :=
+  terms.map (fun (nm, t) =>
+    let a := normalize 2000 t
+    let b := runI 2000 t
+    let c := runCD 200 t
+    s!"{nm}: normal order = innermost {decide (a = b)}, = complete developments {decide (a = c)}, expected numeral or boolean {(match a with | some r => decide (r = church 5) || decide (r = church 6) || decide (r = church 8) || decide (r = church 3) || decide (r = TRUE) | none => false)}")
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: ADD 2 3: normal order = innermost true, = complete developments true, expected numeral or boolean true
+-- expect: MUL 2 3: normal order = innermost true, = complete developments true, expected numeral or boolean true
+-- expect: POW 2 3: normal order = innermost true, = complete developments true, expected numeral or boolean true
+-- expect: PRED 4: normal order = innermost true, = complete developments true, expected numeral or boolean true
+-- expect: ISZERO 0: normal order = innermost true, = complete developments true, expected numeral or boolean true

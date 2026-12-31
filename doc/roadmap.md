@@ -155,6 +155,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.122 | 最佳化：線性規劃對偶（弱對偶與互補鬆弛） | ✅ |
 | v0.123 | 分散式：Chandy–Lamport 快照（權杖守恆） | ✅ |
 | v0.124 | 硬體：三級管線處理器對指令集的正確性（Burch–Dill） | ✅ |
+| v0.125 | 可計算性：λ 演算的 Church–Rosser 定理 | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -941,6 +942,10 @@ Bloom 過濾器（m 個位元，每個雜湊函數設一位）：**`bloom_no_fal
 ## 管線處理器（v0.124 已完成）
 
 `Hardware.Pipeline`：指令 add/sub（暫存器）、li、bz a t（暫存器 a 為零時跳到 t）。ISA 每步執行一條指令；管線三級同時運作：擷取（閂鎖 F：擷取的位址）、解碼/執行（讀運算元，結果放入閂鎖 D，決定分支）、寫回（把 D 寫入暫存器）。資料危障：解碼讀到前一條指令還沒寫回的暫存器，以 D 的**轉送**解決（`fwd_wb`）；控制危障：分支成立時已擷取的指令錯誤，予以作廢並從目標重新擷取。證明用 Burch 與 Dill（1994）的方法：`flush` 完成在途指令，**`commute`**（一個管線週期後 flush，等於 flush 後零或一步 ISA）；所以 **`pipeline_correct`**（任意週期後 flush 都得到從起點可達的 ISA 狀態）與 **`pipeline_final`**（管線清空且停機時暫存器即 ISA 的暫存器）。測試：倒數迴圈 ISA 24 條指令、管線 30 週期，結果皆為 10；去掉轉送會算成 15。
+
+## λ 演算的 Church–Rosser（v0.125 已完成）
+
+`Computability.ChurchRosser`：在 `Computability.Lambda` 的 de Bruijn 項（`lift`、`inst`）上。代換引理 `lift_lift`、`lift_inst_hi`、`lift_inst_lo`、`inst_lift` 與 `inst_inst`（對代換再代換）；平行歸約 `Par`（Tait、Martin-Löf）及其對 lift、inst 的封閉性（`par_lift`、`par_inst`）；完全展開 `cd` 與 **`takahashi`**（Par t u → Par u (cd t)，所以 Par 有菱形性質）；任意位置的一步 β 歸約 `Beta` 介於 Par 與其閉包之間，所以 **`church_rosser`**（同一項的兩條歸約序列總能會合）與 **`nf_unique`**（一個項至多有一個正規形）。測試：ADD、MUL、POW、PRED、ISZERO 以正規序、最內序與反覆完全展開得到相同正規形。
 
 ## 尚未做的主題（截至 v0.30）
 

@@ -115,6 +115,7 @@ lee test         # 執行 tests/
 | `Leecs.Database.TwoPL` | 兩階段鎖定 | 合法 2PL 排程的衝突圖無環 |
 | `Leecs.Algo.Majority` | 多數投票 | Boyer–Moore：過半元素必為最後候選者 |
 | `Leecs.Algo.FFT` | 快速傅立葉轉換 | 數論轉換：在 w 的冪次上求值；多項式乘法 |
+| `Leecs.Automata.Minimize` | DFA 最小化 | Moore 演算法：語言不變、所有狀態皆可區分 |
 | `Leecs.Grammar.CFG` | 上下文無關文法、推導樹語意 | `S → aSb \| ε` 恰好產生 aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | 無限制文法、喬姆斯基層級、BFS 產生器 | 算出的改寫都是推導步；產生的字都在語言中 |
 | `Leecs.Grammar.Examples` | aⁿbᵐ、aⁿbⁿ、回文、括號、aⁿbⁿcⁿ、a^(2^k) | 短字上文法 = 辨識器（測試） |

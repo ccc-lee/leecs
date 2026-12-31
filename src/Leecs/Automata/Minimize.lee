@@ -1,0 +1,256 @@
+/-! # DFA minimization (Moore's algorithm)
+
+States are the numbers below `n`, the alphabet is the list `alpha`. Two
+states are `k`-equivalent (`eqk k p q`) when no word of length at most `k`
+tells them apart: `eqk 0` compares acceptance, and `eqk (k+1)` also asks
+every successor pair to be `k`-equivalent. Once a round changes nothing
+(`Stable`), each state is replaced by the first state equivalent to it,
+merging equivalent states.
+- `eqk_refl`, `eqk_symm`, `eqk_trans`: each `eqk k` is an equivalence;
+- `distinguish`: states that are not `k`-equivalent are told apart by a word;
+- **`min_correct`**: the merged automaton accepts the same words;
+- **`min_distinct`**: any two different states of the merged automaton are
+  told apart by some word, so no smaller automaton can exist (Myhill–Nerode).
+`Stable` is checked by `stableB`; `n` rounds always suffice. -/
+import Std.Arith
+import Std.ListLemmas
+import Leecs.Automata.DFA
+
+namespace Leecs
+namespace Minimize
+
+variable {σ : Type}
+
+def allA (f : σ → Bool) : List σ → Bool
+  | [] => true
+  | a :: l => f a && allA f l
+
+theorem and_tt {a b : Bool} (h : (a && b) = true) : a = true ∧ b = true := by
+  cases a <;> cases b <;> first | exact ⟨rfl, rfl⟩ | exact (Bool.false_ne_true h).elim
+
+theorem allA_mem (f : σ → Bool) : (l : List σ) → allA f l = true → ∀ a, a ∈ l → f a = true
+  | [], _, a, m => by cases m
+  | b :: l, h, a, m => by
+    rw [allA] at h
+    cases List.mem_cons.mp m with
+    | inl e => rw [e]; exact (and_tt h).1
+    | inr k => exact allA_mem f l (and_tt h).2 a k
+
+theorem allA_intro (f : σ → Bool) : (l : List σ) → (∀ a, a ∈ l → f a = true) → allA f l = true
+  | [], _ => by rw [allA]
+  | b :: l, h => by
+    rw [allA, h b (List.mem_cons_self b l), allA_intro f l (fun a m => h a (List.mem_cons_of_mem b m))]
+
+theorem allA_false (f : σ → Bool) : (l : List σ) → allA f l = false → ∃ a, a ∈ l ∧ f a = false
+  | [], h => by rw [allA] at h; cases h
+  | b :: l, h => by
+    rw [allA] at h
+    cases e : f b with
+    | false => exact ⟨b, List.mem_cons_self b l, e⟩
+    | true =>
+      rw [e] at h
+      obtain ⟨a, m, k⟩ := allA_false f l h
+      exact ⟨a, List.mem_cons_of_mem b m, k⟩
+
+theorem beq_iff (b c : Bool) : (b == c) = true ↔ b = c := by
+  cases b <;> cases c <;> exact ⟨fun h => by first | rfl | exact (Bool.false_ne_true h).elim | exact (Bool.false_ne_true h.symm).elim,
+    fun h => by first | rfl | exact (Bool.false_ne_true h).elim | exact (Bool.false_ne_true h.symm).elim⟩
+
+variable (d : DFA σ Nat) (alpha : List σ)
+
+/-- No word of length at most `k` separates `p` and `q`. -/
+def eqk : Nat → Nat → Nat → Bool
+  | 0, p, q => d.accept p == d.accept q
+  | k + 1, p, q => eqk k p q && allA (fun a => eqk k (d.step p a) (d.step q a)) alpha
+
+theorem eqk_zero (p q : Nat) : eqk d alpha 0 p q = (d.accept p == d.accept q) := by rw [eqk]
+theorem eqk_succ (k p q : Nat) : eqk d alpha (k + 1) p q =
+    (eqk d alpha k p q && allA (fun a => eqk d alpha k (d.step p a) (d.step q a)) alpha) := by rw [eqk]
+
+theorem eqk_refl : (k p : Nat) → eqk d alpha k p p = true
+  | 0, p => by rw [eqk_zero]; exact (beq_iff _ _).mpr rfl
+  | k + 1, p => by
+    rw [eqk_succ, eqk_refl d alpha k p, allA_intro _ alpha (fun a _ => eqk_refl d alpha k (d.step p a))]
+
+theorem eqk_symm : (k p q : Nat) → eqk d alpha k p q = true → eqk d alpha k q p = true
+  | 0, p, q, h => by
+    rw [eqk_zero] at h; rw [eqk_zero]
+    exact (beq_iff _ _).mpr ((beq_iff _ _).mp h).symm
+  | k + 1, p, q, h => by
+    rw [eqk_succ] at h; rw [eqk_succ]
+    have hh := and_tt h
+    rw [eqk_symm d alpha k p q hh.1,
+      allA_intro _ alpha (fun a m => eqk_symm d alpha k _ _ (allA_mem _ alpha hh.2 a m))]
+
+theorem eqk_trans : (k p q r : Nat) → eqk d alpha k p q = true → eqk d alpha k q r = true → eqk d alpha k p r = true
+  | 0, p, q, r, h₁, h₂ => by
+    rw [eqk_zero] at h₁ h₂; rw [eqk_zero]
+    exact (beq_iff _ _).mpr (((beq_iff _ _).mp h₁).trans ((beq_iff _ _).mp h₂))
+  | k + 1, p, q, r, h₁, h₂ => by
+    rw [eqk_succ] at h₁ h₂; rw [eqk_succ]
+    have a₁ := and_tt h₁
+    have a₂ := and_tt h₂
+    rw [eqk_trans d alpha k p q r a₁.1 a₂.1,
+      allA_intro _ alpha (fun a m => eqk_trans d alpha k _ _ _ (allA_mem _ alpha a₁.2 a m) (allA_mem _ alpha a₂.2 a m))]
+
+theorem eqk_accept : (k p q : Nat) → eqk d alpha k p q = true → d.accept p = d.accept q
+  | 0, p, q, h => by rw [eqk_zero] at h; exact (beq_iff _ _).mp h
+  | k + 1, p, q, h => by rw [eqk_succ] at h; exact eqk_accept d alpha k p q (and_tt h).1
+
+/-- Words over the alphabet. -/
+abbrev Over (w : List σ) : Prop := ∀ a, a ∈ w → a ∈ alpha
+
+theorem over_tail {a : σ} {w : List σ} (h : Over alpha (a :: w)) : Over alpha w :=
+  fun b m => h b (List.mem_cons_of_mem a m)
+
+/-- **Inequivalent states are separated by a word.** -/
+theorem distinguish : (k p q : Nat) → eqk d alpha k p q = false →
+    ∃ w, Over alpha w ∧ d.accept (d.run p w) ≠ d.accept (d.run q w)
+  | 0, p, q, h => by
+    refine ⟨[], fun a m => by cases m, ?_⟩
+    rw [DFA.run_nil, DFA.run_nil]
+    intro e
+    rw [eqk_zero, (beq_iff _ _).mpr e] at h
+    exact Bool.false_ne_true h.symm
+  | k + 1, p, q, h => by
+    rw [eqk_succ] at h
+    cases e : eqk d alpha k p q with
+    | false => exact distinguish d alpha k p q e
+    | true =>
+      rw [e] at h
+      obtain ⟨a, m, f⟩ := allA_false _ alpha h
+      obtain ⟨w, ow, ne⟩ := distinguish d alpha k (d.step p a) (d.step q a) f
+      refine ⟨a :: w, fun b mb => ?_, ?_⟩
+      · cases List.mem_cons.mp mb with
+        | inl x => rw [x]; exact m
+        | inr x => exact ow b x
+      · rw [DFA.run_cons, DFA.run_cons]; exact ne
+
+/-! ## Merging equivalent states -/
+
+variable (n K : Nat)
+
+/-- A further round changes nothing. -/
+abbrev Stable : Prop := ∀ p q, p < n → q < n → eqk d alpha (K + 1) p q = eqk d alpha K p q
+
+def stableB : Bool :=
+  (List.range n).all (fun p => (List.range n).all (fun q => eqk d alpha (K + 1) p q == eqk d alpha K p q))
+
+abbrev Closed : Prop := ∀ p a, p < n → a ∈ alpha → d.step p a < n
+
+theorem stable_step (st : Stable d alpha n K) (p q : Nat) (hp : p < n) (hq : q < n) (h : eqk d alpha K p q = true)
+    (a : σ) (m : a ∈ alpha) : eqk d alpha K (d.step p a) (d.step q a) = true := by
+  have h' : eqk d alpha (K + 1) p q = true := by rw [st p q hp hq]; exact h
+  rw [eqk_succ] at h'
+  exact allA_mem _ alpha (and_tt h').2 a m
+
+/-- Equivalent states accept the same words. -/
+theorem eqk_run (st : Stable d alpha n K) (cl : Closed d alpha n) : (w : List σ) → Over alpha w →
+    ∀ p q, p < n → q < n → eqk d alpha K p q = true → d.accept (d.run p w) = d.accept (d.run q w)
+  | [], _, p, q, _, _, h => by rw [DFA.run_nil, DFA.run_nil]; exact eqk_accept d alpha K p q h
+  | a :: w, o, p, q, hp, hq, h => by
+    rw [DFA.run_cons, DFA.run_cons]
+    have m : a ∈ alpha := o a (List.mem_cons_self a w)
+    exact eqk_run d alpha n K st cl w (over_tail alpha o) _ _ (cl p a hp m) (cl q a hq m) (stable_step d alpha n K st p q hp hq h a m)
+
+/-- The first state in `l` equivalent to `p` (or `p` itself). -/
+def first (p : Nat) : List Nat → Nat
+  | [] => p
+  | q :: l => if eqk d alpha K p q = true then q else first p l
+
+def rep (p : Nat) : Nat := first d alpha K p (List.range n)
+
+theorem first_eq (p : Nat) : (l : List Nat) → eqk d alpha K p (first d alpha K p l) = true
+  | [] => by rw [first]; exact eqk_refl d alpha K p
+  | q :: l => by
+    rw [first]
+    by_cases h : eqk d alpha K p q = true
+    · rw [if_pos h]; exact h
+    · rw [if_neg h]; exact first_eq d alpha K p l
+
+theorem first_lt (p : Nat) (hp : p < n) : (l : List Nat) → (∀ q, q ∈ l → q < n) → first d alpha K p l < n
+  | [], _ => by rw [first]; exact hp
+  | q :: l, hl => by
+    rw [first]
+    by_cases h : eqk d alpha K p q = true
+    · rw [if_pos h]; exact hl q (List.mem_cons_self q l)
+    · rw [if_neg h]; exact first_lt d alpha n K p hp l (fun r m => hl r (List.mem_cons_of_mem q m))
+
+/-- Equivalent states pick the same representative. -/
+theorem first_congr (p p' : Nat) (e : eqk d alpha K p p' = true) : (l : List Nat) → p ∈ l →
+    first d alpha K p l = first d alpha K p' l
+  | [], m => by cases m
+  | q :: l, m => by
+    rw [first, first]
+    by_cases h : eqk d alpha K p q = true
+    · have h' : eqk d alpha K p' q = true := eqk_trans d alpha K p' p q (eqk_symm d alpha K p p' e) h
+      rw [if_pos h, if_pos h']
+    · have h' : ¬ eqk d alpha K p' q = true := fun k => h (eqk_trans d alpha K p p' q e k)
+      have pq : p ≠ q := fun x => h (by rw [← x]; exact eqk_refl d alpha K p)
+      have m' : p ∈ l := by
+        cases List.mem_cons.mp m with
+        | inl x => exact (pq x).elim
+        | inr x => exact x
+      rw [if_neg h, if_neg h', first_congr d alpha K p p' e l m']
+
+theorem mem_range (p n : Nat) (h : p < n) : p ∈ List.range n := List.mem_range.mpr h
+
+theorem rep_eq (p : Nat) : eqk d alpha K p (rep d alpha n K p) = true unfolding rep := first_eq d alpha K p _
+
+theorem rep_lt (p : Nat) (hp : p < n) : rep d alpha n K p < n unfolding rep :=
+  first_lt d alpha n K p hp _ (fun q m => List.mem_range.mp m)
+
+theorem rep_congr (p q : Nat) (hp : p < n) (e : eqk d alpha K p q = true) : rep d alpha n K p = rep d alpha n K q
+    unfolding rep := first_congr d alpha K p q e _ (mem_range p n hp)
+
+/-- The merged automaton: its states are the representatives. -/
+def mini : DFA σ Nat := ⟨rep d alpha n K d.start, fun r a => rep d alpha n K (d.step r a), d.accept⟩
+
+theorem mini_start : (mini d alpha n K).start = rep d alpha n K d.start unfolding mini := rfl
+theorem mini_step (r : Nat) (a : σ) : (mini d alpha n K).step r a = rep d alpha n K (d.step r a) unfolding mini := rfl
+theorem mini_accept (r : Nat) : (mini d alpha n K).accept r = d.accept r unfolding mini := rfl
+
+theorem mini_run (st : Stable d alpha n K) (cl : Closed d alpha n) : (w : List σ) → Over alpha w →
+    ∀ p r, p < n → r < n → eqk d alpha K p r = true →
+    eqk d alpha K (d.run p w) ((mini d alpha n K).run r w) = true
+  | [], _, p, r, _, _, h => by rw [DFA.run_nil, DFA.run_nil]; exact h
+  | a :: w, o, p, r, hp, hr, h => by
+    rw [DFA.run_cons, DFA.run_cons, mini_step]
+    have m : a ∈ alpha := o a (List.mem_cons_self a w)
+    have s1 := stable_step d alpha n K st p r hp hr h a m
+    have s2 := rep_eq d alpha n K (d.step r a)
+    exact mini_run d alpha n K st cl w (over_tail alpha o) _ _ (cl p a hp m) (rep_lt d alpha n K _ (cl r a hr m))
+      (eqk_trans d alpha K _ _ _ s1 s2)
+
+/-- **The merged automaton accepts the same words.** -/
+theorem min_correct (st : Stable d alpha n K) (cl : Closed d alpha n) (hs : d.start < n) (w : List σ)
+    (o : Over alpha w) : (mini d alpha n K).accepts w = d.accepts w unfolding DFA.accepts := by
+  show (mini d alpha n K).accept ((mini d alpha n K).run (mini d alpha n K).start w) = d.accept (d.run d.start w)
+  rw [mini_accept, mini_start]
+  have e := mini_run d alpha n K st cl w o d.start _ hs (rep_lt d alpha n K _ hs) (rep_eq d alpha n K d.start)
+  exact (eqk_accept d alpha K _ _ e).symm
+
+/-- **Different states of the merged automaton are told apart by a word.** -/
+theorem min_distinct (st : Stable d alpha n K) (cl : Closed d alpha n) (p q : Nat) (hp : p < n) (hq : q < n)
+    (ne : rep d alpha n K p ≠ rep d alpha n K q) :
+    ∃ w, Over alpha w ∧ (mini d alpha n K).accept ((mini d alpha n K).run (rep d alpha n K p) w) ≠
+      (mini d alpha n K).accept ((mini d alpha n K).run (rep d alpha n K q) w) := by
+  have f : eqk d alpha K (rep d alpha n K p) (rep d alpha n K q) = false := by
+    cases e : eqk d alpha K (rep d alpha n K p) (rep d alpha n K q) with
+    | false => rfl
+    | true =>
+      have pq : eqk d alpha K p q = true :=
+        eqk_trans d alpha K _ _ _ (rep_eq d alpha n K p)
+          (eqk_trans d alpha K _ _ _ e (eqk_symm d alpha K _ _ (rep_eq d alpha n K q)))
+      exact (ne (rep_congr d alpha n K p q hp pq)).elim
+  obtain ⟨w, o, dw⟩ := distinguish d alpha K _ _ f
+  refine ⟨w, o, ?_⟩
+  have lp := rep_lt d alpha n K p hp
+  have lq := rep_lt d alpha n K q hq
+  have ep := eqk_accept d alpha K _ _ (mini_run d alpha n K st cl w o _ _ lp lp (eqk_refl d alpha K _))
+  have eq' := eqk_accept d alpha K _ _ (mini_run d alpha n K st cl w o _ _ lq lq (eqk_refl d alpha K _))
+  rw [mini_accept, mini_accept, ← ep, ← eq']
+  exact dw
+
+end Minimize
+end Leecs

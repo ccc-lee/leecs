@@ -1,0 +1,38 @@
+-- Minimizing a 6-state DFA for "binary number divisible by 3" to 3 states.
+import Leecs.Automata.Minimize
+
+open Leecs Leecs.Minimize
+
+def bitv : Bool → Nat
+  | false => 0
+  | true => 1
+
+-- value mod 6: twice the states needed
+def d6 : DFA Bool Nat := ⟨0, fun q b => (2 * q + bitv b) % 6, fun q => q % 3 == 0⟩
+def alpha : List Bool := [false, true]
+
+def firstStable : Nat → Nat → Nat
+  | 0, k => k
+  | f + 1, k => if stableB d6 alpha 6 k then k else firstStable f (k + 1)
+
+def K : Nat := firstStable 6 0
+
+def reps : List Nat := ((List.range 6).map (rep d6 alpha 6 K)).eraseDups
+
+def words : Nat → List (List Bool)
+  | 0 => [[]]
+  | n + 1 => [[]] ++ (words n).flatMap (fun w => [false :: w, true :: w])
+
+def agree : Bool := (words 8).all (fun w => (mini d6 alpha 6 K).accepts w == d6.accepts w)
+
+def lines : List String :=
+  [s!"stable after {K} rounds; representatives of states 0..5: {(List.range 6).map (rep d6 alpha 6 K)}",
+   s!"merged automaton has {reps.length} states {reps}",
+   s!"same verdict on all {(words 8).length} words of length ≤ 8: {agree}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: stable after 1 rounds; representatives of states 0..5: [0, 1, 2, 0, 1, 2]
+-- expect: merged automaton has 3 states [0, 1, 2]
+-- expect: same verdict on all 511 words of length ≤ 8: true

@@ -1,0 +1,212 @@
+/-! # Conflict-free replicated data types (state-based)
+
+Replicas change their own state and gossip whole states; a receiver merges
+the incoming state into its own with a join `⊔` that is commutative,
+associative and idempotent (a join-semilattice, Shapiro et al. 2011).
+`merges s L` is the state after merging the states `L` into `s`, in that order.
+- `merges_ge`, `merges_mem`, `merges_least`: the result is the least upper
+  bound of `s` and `L`;
+- **`convergence`** (strong eventual consistency): two replicas that merged
+  the same states, in any order and with any repetitions, are equal;
+- G-Counter (`gcounter`: one slot per replica, pointwise maximum):
+  `inc_total` (an increment adds one to the value) and `total_mono`
+  (merging never lowers the value);
+- `prod` (pairs of CRDTs) gives the PN-Counter: increments and decrements in
+  two G-Counters. -/
+import Std.Arith
+
+namespace Leecs
+namespace CRDT
+
+structure Lattice (α : Type) where
+  join : α → α → α
+  comm : ∀ a b, join a b = join b a
+  assoc : ∀ a b c, join (join a b) c = join a (join b c)
+  idem : ∀ a, join a a = a
+
+variable {α : Type}
+
+/-- `a ≤ b`: `b` already includes `a`. -/
+def Le (L : Lattice α) (a b : α) : Prop := L.join a b = b
+
+theorem le_refl (L : Lattice α) (a : α) : Le L a a unfolding Le := L.idem a
+
+theorem le_join_l (L : Lattice α) (a b : α) : Le L a (L.join a b) unfolding Le := by
+  show L.join a (L.join a b) = L.join a b
+  rw [← L.assoc, L.idem]
+
+theorem le_join_r (L : Lattice α) (a b : α) : Le L b (L.join a b) := by
+  rw [L.comm a b]; exact le_join_l L b a
+
+theorem le_trans (L : Lattice α) (a b c : α) (h₁ : Le L a b) (h₂ : Le L b c) : Le L a c unfolding Le := by
+  show L.join a c = c
+  have h₁' : L.join a b = b := h₁
+  have h₂' : L.join b c = c := h₂
+  rw [← h₂', ← L.assoc, h₁']
+
+theorem join_le (L : Lattice α) (a b c : α) (h₁ : Le L a c) (h₂ : Le L b c) : Le L (L.join a b) c unfolding Le := by
+  show L.join (L.join a b) c = c
+  have h₁' : L.join a c = c := h₁
+  have h₂' : L.join b c = c := h₂
+  rw [L.assoc, h₂', h₁']
+
+theorem le_antisymm (L : Lattice α) (a b : α) (h₁ : Le L a b) (h₂ : Le L b a) : a = b unfolding Le := by
+  have h₁' : L.join a b = b := h₁
+  have h₂' : L.join b a = a := h₂
+  rw [← h₂', L.comm, h₁']
+
+/-! ## Merging a list of states -/
+
+def merges (L : Lattice α) : α → List α → α
+  | s, [] => s
+  | s, u :: us => merges L (L.join s u) us
+
+theorem merges_nil (L : Lattice α) (s : α) : merges L s [] = s unfolding merges := rfl
+theorem merges_cons (L : Lattice α) (s u : α) (us : List α) : merges L s (u :: us) = merges L (L.join s u) us
+    unfolding merges := rfl
+
+theorem merges_ge (L : Lattice α) : (us : List α) → (s : α) → Le L s (merges L s us)
+  | [], s => by rw [merges_nil]; exact le_refl L s
+  | u :: us, s => by
+    rw [merges_cons]
+    exact le_trans L _ _ _ (le_join_l L s u) (merges_ge L us (L.join s u))
+
+theorem merges_mem (L : Lattice α) : (us : List α) → (s u : α) → u ∈ us → Le L u (merges L s us)
+  | [], s, u, m => by cases m
+  | v :: us, s, u, m => by
+    rw [merges_cons]
+    cases List.mem_cons.mp m with
+    | inl e =>
+      rw [e]
+      exact le_trans L _ _ _ (le_join_r L s v) (merges_ge L us (L.join s v))
+    | inr k => exact merges_mem L us (L.join s v) u k
+
+theorem merges_least (L : Lattice α) : (us : List α) → (s t : α) → Le L s t → (∀ u, u ∈ us → Le L u t) →
+    Le L (merges L s us) t
+  | [], s, t, hs, _ => by rw [merges_nil]; exact hs
+  | u :: us, s, t, hs, hu => by
+    rw [merges_cons]
+    exact merges_least L us (L.join s u) t (join_le L s u t hs (hu u (List.mem_cons_self u us)))
+      (fun v m => hu v (List.mem_cons_of_mem u m))
+
+/-- **Strong eventual consistency.** Replicas that started equal and merged the same
+states (as sets: order and repetition do not matter) end equal. -/
+theorem convergence (L : Lattice α) (s : α) (us vs : List α) (h : ∀ u, u ∈ us ↔ u ∈ vs) :
+    merges L s us = merges L s vs := by
+  apply le_antisymm L
+  · exact merges_least L us s _ (merges_ge L vs s) (fun u m => merges_mem L vs s u ((h u).mp m))
+  · exact merges_least L vs s _ (merges_ge L us s) (fun u m => merges_mem L us s u ((h u).mpr m))
+
+/-! ## Pairs -/
+
+def prod {β : Type} (A : Lattice α) (B : Lattice β) : Lattice (α × β) :=
+  ⟨fun p q => (A.join p.1 q.1, B.join p.2 q.2),
+   fun p q => by rw [A.comm p.1 q.1, B.comm p.2 q.2],
+   fun p q r => by
+     show (A.join (A.join p.1 q.1) r.1, B.join (B.join p.2 q.2) r.2) =
+       (A.join p.1 (A.join q.1 r.1), B.join p.2 (B.join q.2 r.2))
+     rw [A.assoc, B.assoc],
+   fun p => by
+     show (A.join p.1 p.1, B.join p.2 p.2) = p
+     rw [A.idem, B.idem]⟩
+
+/-! ## The G-Counter -/
+
+def mx (a b : Nat) : Nat := if a ≤ b then b else a
+
+theorem mx_ge_l (a b : Nat) : a ≤ mx a b unfolding mx := by
+  show a ≤ (if a ≤ b then b else a)
+  by_cases h : a ≤ b
+  · rw [if_pos h]; exact h
+  · rw [if_neg h]; omega
+theorem mx_ge_r (a b : Nat) : b ≤ mx a b unfolding mx := by
+  show b ≤ (if a ≤ b then b else a)
+  by_cases h : a ≤ b
+  · rw [if_pos h]; omega
+  · rw [if_neg h]; omega
+theorem mx_eq (a b : Nat) : mx a b = a ∨ mx a b = b unfolding mx := by
+  show (if a ≤ b then b else a) = a ∨ (if a ≤ b then b else a) = b
+  by_cases h : a ≤ b
+  · rw [if_pos h]; exact Or.inr rfl
+  · rw [if_neg h]; exact Or.inl rfl
+
+theorem mx_comm (a b : Nat) : mx a b = mx b a := by
+  have := mx_ge_l a b; have := mx_ge_r a b; have := mx_ge_l b a; have := mx_ge_r b a
+  cases mx_eq a b <;> cases mx_eq b a <;> omega
+
+theorem mx_assoc (a b c : Nat) : mx (mx a b) c = mx a (mx b c) := by
+  have := mx_ge_l a b; have := mx_ge_r a b; have := mx_ge_l b c; have := mx_ge_r b c
+  have := mx_ge_l (mx a b) c; have := mx_ge_r (mx a b) c; have := mx_ge_l a (mx b c); have := mx_ge_r a (mx b c)
+  cases mx_eq a b <;> cases mx_eq b c <;> cases mx_eq (mx a b) c <;> cases mx_eq a (mx b c) <;> omega
+
+theorem mx_idem (a : Nat) : mx a a = a := by
+  cases mx_eq a a with
+  | inl h => exact h
+  | inr h => exact h
+
+/-- One slot per replica; a replica only increments its own slot. -/
+def gcounter : Lattice (Nat → Nat) :=
+  ⟨fun a b i => mx (a i) (b i),
+   fun a b => funext (fun i => mx_comm (a i) (b i)),
+   fun a b c => funext (fun i => mx_assoc (a i) (b i) (c i)),
+   fun a => funext (fun i => mx_idem (a i))⟩
+
+theorem gjoin (a b : Nat → Nat) (i : Nat) : Lattice.join gcounter a b i = mx (a i) (b i) unfolding gcounter := rfl
+
+def inc (r : Nat) (s : Nat → Nat) (i : Nat) : Nat := if i = r then s i + 1 else s i
+
+/-- The value: the sum of the slots of replicas `0 … n-1`. -/
+def total (s : Nat → Nat) : Nat → Nat
+  | 0 => 0
+  | n + 1 => total s n + s n
+
+theorem total_zero (s : Nat → Nat) : total s 0 = 0 := by rw [total]
+theorem total_succ (s : Nat → Nat) (n : Nat) : total s (n + 1) = total s n + s n := by rw [total]
+
+theorem total_inc_low (r : Nat) (s : Nat → Nat) : (n : Nat) → n ≤ r → total (inc r s) n = total s n unfolding inc
+  | 0, _ => by rw [total_zero, total_zero]
+  | n + 1, h => by
+    rw [total_succ, total_succ, total_inc_low r s n (by omega)]
+    have e : inc r s n = s n := by
+      show (if n = r then s n + 1 else s n) = s n
+      rw [if_neg (by omega)]
+    rw [e]
+
+/-- **An increment by replica `r` adds one to the value.** -/
+theorem inc_total (r : Nat) (s : Nat → Nat) : (n : Nat) → r < n → total (inc r s) n = total s n + 1 unfolding inc
+  | 0, h => by omega
+  | n + 1, h => by
+    rw [total_succ, total_succ]
+    by_cases e : n = r
+    · rw [e, total_inc_low r s r (Nat.le_refl r)]
+      have e' : inc r s r = s r + 1 := by
+        show (if r = r then s r + 1 else s r) = s r + 1
+        rw [if_pos rfl]
+      rw [e']; omega
+    · rw [inc_total r s n (by omega)]
+      have e' : inc r s n = s n := by
+        show (if n = r then s n + 1 else s n) = s n
+        rw [if_neg e]
+      rw [e']; omega
+
+theorem le_point (a b : Nat → Nat) (h : Le gcounter a b) (i : Nat) : a i ≤ b i unfolding Le := by
+  have h' : Lattice.join gcounter a b = b := h
+  have e : Lattice.join gcounter a b i = b i := by rw [h']
+  rw [gjoin] at e
+  have := mx_ge_l (a i) (b i)
+  omega
+
+/-- **Merging never lowers the value.** -/
+theorem total_mono (a b : Nat → Nat) (h : Le gcounter a b) : (n : Nat) → total a n ≤ total b n
+  | 0 => by rw [total_zero, total_zero]; omega
+  | n + 1 => by
+    rw [total_succ, total_succ]
+    have := total_mono a b h n
+    have := le_point a b h n
+    omega
+
+/-- The PN-Counter: increments and decrements, each a G-Counter. -/
+def pncounter : Lattice ((Nat → Nat) × (Nat → Nat)) := prod gcounter gcounter
+
+end CRDT
+end Leecs

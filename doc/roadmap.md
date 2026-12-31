@@ -120,6 +120,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.87 | 演算法：排序網路的 0-1 原理，與有限檢查的可靠性 | ✅ |
 | v0.88 | 演算法：快速乘法，Karatsuba（遞迴版正確）與 Strassen 七乘積公式 | ✅ |
 | v0.89 | 可計算性：Ackermann 函數不是原始遞迴（以支配證明） | ✅ |
+| v0.90 | 分散式：狀態式 CRDT，強最終一致性與 G/PN-Counter | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -766,6 +767,10 @@ Bloom 過濾器（m 個位元，每個雜湊函數設一位）：**`bloom_no_fal
 ## Ackermann 函數不是原始遞迴（v0.89 已完成）
 
 `Computability.Ackermann`：原始遞迴碼（零、後繼、投影、配對、合成、原始遞迴）與其求值器；以迭代定義的 Ackermann 函數 `A`（可計算）。`ack_gt`、`ack_lt_succ`、`ack_succ_le`、`ack_lt_ack`（對兩個參數遞增，對第一個更快）；`ack_comp`、`ack_add`（巢狀與加法只多用兩、四層）；**`majorize`**（每個原始遞迴函數 f 都有 k 使 `Σ f(x) < A k (Σ x)`）；**`ack_not_pr`**（沒有原始遞迴碼計算 `n ↦ A n n`）。
+
+## CRDT：無衝突複製資料型別（v0.90 已完成）
+
+`Distributed.CRDT`：狀態式 CRDT，以交換、結合、冪等的 join（半格）合併整個狀態。`merges_ge`、`merges_mem`、`merges_least`（合併結果是最小上界）；**`convergence`**（強最終一致性：合併過相同狀態集合的副本，不論順序與重複，狀態相同）；G-Counter（每副本一格、逐點取最大）：`inc_total`（遞增使值加一）、`total_mono`（合併不會降低值）；`prod` 給出 PN-Counter。測試：三個副本以不同順序 gossip 收斂，並示範「最後到達者勝」不是 join，順序會改變結果。
 
 ## 尚未做的主題（截至 v0.30）
 

@@ -109,6 +109,7 @@ lee test         # run tests/
 | `Leecs.Algo.SortNet` | sorting networks | the 0-1 principle, and a sound finite check (Batcher's network on 8 wires) |
 | `Leecs.Algo.FastMul` | fast multiplication | Karatsuba (recursive, proved = x·y) and Strassen's seven products |
 | `Leecs.Computability.Ackermann` | Ackermann's function | computable but not primitive recursive (majorization) |
+| `Leecs.Distributed.CRDT` | CRDTs | state-based, strong eventual consistency; G-Counter, PN-Counter |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

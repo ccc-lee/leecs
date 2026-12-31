@@ -1,0 +1,38 @@
+-- Incompressible words: for a few decompressors, find a word of length n
+-- that no shorter input produces.
+import Leecs.Info.Kolmogorov
+
+open Leecs Leecs.Kolmogorov
+
+def bits (w : List Bool) : String := String.join (w.map (fun b => if b then "1" else "0"))
+def showW (o : Option (List Bool)) : String :=
+  match o with
+  | some w => bits w
+  | none => "none"
+
+/-- Run-length style: each input bit is doubled. -/
+def double : List Bool → List Bool
+  | [] => []
+  | b :: w => b :: b :: double w
+
+/-- "Repeat the input three times". -/
+def thrice (w : List Bool) : List Bool := w ++ w ++ w
+
+/-- Append a parity bit. -/
+def parity (w : List Bool) : List Bool := w ++ [w.foldl (fun a b => a != b) false]
+
+def lines : List String :=
+  [s!"words of length 4: {(words 4).length}; shorter words: {(shorts 4).length}",
+   s!"identity: incompressible word of length 4: {showW (witness id 4)}",
+   s!"doubling: {showW (witness double 4)}",
+   s!"three copies: {showW (witness thrice 6)}",
+   s!"parity bit: {showW (witness parity 5)}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: words of length 4: 16; shorter words: 15
+-- expect: identity: incompressible word of length 4: 0000
+-- expect: doubling: 0001
+-- expect: three copies: 000001
+-- expect: parity bit: 00001

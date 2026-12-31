@@ -91,6 +91,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.58 | 自動機：判定 DFA 等價，封閉集合證書或區分字串 | ✅ |
 | v0.59 | 密碼學：Diffie–Hellman 金鑰一致、ElGamal 解密正確 | ✅ |
 | v0.60 | 資料庫：函數相依的屬性閉包判定蘊含（Armstrong 關係） | ✅ |
+| v0.61 | 資訊理論：不可壓縮字串（計數論證），無損壓縮不能縮短所有字串 | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -598,6 +599,11 @@ Hamming(7,4)：**`hamming_corrects`**（任一單一位元翻轉或無錯，症�
 
 `Database.FD`：值組是 `Nat → Nat`，關係是值組串列；`F` 蘊含 `X → a` 指每個滿足 `F` 的關係都滿足 `X → a`。`step_sound`（閉包演算法只加入被蘊含的屬性）、
 `not_implied`（恰在封閉集合 C 上一致的兩值組關係滿足 F 卻不滿足 `X → a`）、`closure_closed`（`|F|+1` 輪必達封閉）、**`implied_iff`**（`a ∈ closure F X ⟺ F ⊨ X → a`）。測試算候選鍵與 BCNF 違規。
+
+## 不可壓縮字串（v0.61 已完成）
+
+`Info.Kolmogorov`：解壓器是任意函數 `D : List Bool → List Bool`。`count_cover`（涵蓋所有長度 n 的字串需要 2ⁿ 個條目）、`shorts`（較短字串共 2ⁿ−1 個）；
+**`incompressible`**（任何解壓器、任何 n，都有長度 n 的字串沒有更短的描述，`firstOut` 找出它）、**`no_compressor`**（沒有無損壓縮器能縮短所有長度 n 的字串）。
 
 ## 尚未做的主題（截至 v0.30）
 

@@ -1,0 +1,217 @@
+/-! # Incompressible strings
+
+A decompressor is any function `D : List Bool → List Bool`; `p` describes `x`
+when `D p = x`. Counting alone shows that some strings have no shorter
+description:
+- `count_cover`: a list containing every word of length `n` has at least `2ⁿ`
+  entries;
+- `shorts n` lists the `2ⁿ - 1` words shorter than `n`;
+- **`incompressible`**: for every decompressor and every `n` there is a word
+  of length `n` with no description shorter than `n` (`firstOut` finds one);
+- **`no_compressor`**: no lossless compressor shortens every word of length
+  `n` (Kolmogorov complexity `K(x) ≥ |x|` for some `x` of each length). -/
+import Std.Arith
+import Std.List
+import Leecs.Prelude
+
+namespace Leecs
+namespace Kolmogorov
+
+/-! ## Counting -/
+
+def hd (b : Bool) : List Bool → Option (List Bool)
+  | [] => none
+  | c :: t => if c = b then some t else none
+
+def consOpt : Option (List Bool) → List (List Bool) → List (List Bool)
+  | some t, B => t :: B
+  | none, B => B
+
+/-- The tails of the words of `B` that start with `b`. -/
+def tails (b : Bool) : List (List Bool) → List (List Bool)
+  | [] => []
+  | w :: B => consOpt (hd b w) (tails b B)
+
+theorem tails_nil (b : Bool) : tails b [] = [] := by rw [tails]
+theorem tails_cons (b : Bool) (w : List Bool) (B : List (List Bool)) : tails b (w :: B) = consOpt (hd b w) (tails b B) := by
+  rw [tails]
+theorem consOpt_some (t : List Bool) (B : List (List Bool)) : consOpt (some t) B = t :: B := by rw [consOpt]
+theorem consOpt_none (B : List (List Bool)) : consOpt none B = B := by rw [consOpt]
+
+theorem hd_self (b : Bool) (t : List Bool) : hd b (b :: t) = some t := by rw [hd, if_pos rfl]
+
+theorem tf_ne : ¬ (true = false) := fun e => Bool.false_ne_true e.symm
+
+theorem len_one (w : List Bool) : (consOpt (hd false w) []).length + (consOpt (hd true w) []).length ≤ 1 := by
+  cases w with
+  | nil => rw [hd, hd, consOpt_none, List.length_nil]; omega
+  | cons c t =>
+    cases c
+    · rw [hd_self, hd, if_neg Bool.false_ne_true, consOpt_some, consOpt_none, List.length_cons, List.length_nil]; omega
+    · rw [hd_self, hd, if_neg tf_ne, consOpt_some, consOpt_none, List.length_cons, List.length_nil]; omega
+
+theorem consOpt_len (o : Option (List Bool)) (B : List (List Bool)) :
+    (consOpt o B).length = (consOpt o []).length + B.length := by
+  cases o with
+  | none => rw [consOpt_none, consOpt_none, List.length_nil]; omega
+  | some t => rw [consOpt_some, consOpt_some, List.length_cons, List.length_cons, List.length_nil]; omega
+
+theorem tails_len : (B : List (List Bool)) → (tails false B).length + (tails true B).length ≤ B.length
+  | [] => by rw [tails_nil, tails_nil, List.length_nil]; exact Nat.le_refl _
+  | w :: B => by
+    rw [tails_cons, tails_cons, consOpt_len, consOpt_len (hd true w), List.length_cons]
+    have := len_one w
+    have := tails_len B
+    omega
+
+theorem mem_tails (b : Bool) (t : List Bool) : (B : List (List Bool)) → (b :: t) ∈ B → t ∈ tails b B
+  | [], m => by cases m
+  | w :: B, m => by
+    rw [tails_cons]
+    cases List.mem_cons.mp m with
+    | inl e => rw [← e, hd_self, consOpt_some]; exact List.mem_cons_self _ _
+    | inr k =>
+      have ih := mem_tails b t B k
+      cases hd b w with
+      | none => rw [consOpt_none]; exact ih
+      | some u => rw [consOpt_some]; exact List.mem_cons_of_mem _ ih
+
+/-- **Covering all words of length `n` takes `2ⁿ` entries.** -/
+theorem count_cover : (n : Nat) → (B : List (List Bool)) → (∀ x : List Bool, x.length = n → x ∈ B) → 2 ^ n ≤ B.length
+  | 0, B, h => by
+    have m := h [] (List.length_nil)
+    cases B with
+    | nil => cases m
+    | cons w B => rw [Nat.pow_zero_eq, List.length_cons]; omega
+  | n + 1, B, h => by
+    have hf := count_cover n (tails false B) (fun t ht => mem_tails false t B (h _ (by rw [List.length_cons, ht])))
+    have ht := count_cover n (tails true B) (fun t ht => mem_tails true t B (h _ (by rw [List.length_cons, ht])))
+    have := tails_len B
+    rw [Nat.pow_succ_eq]
+    omega
+
+/-! ## Short descriptions -/
+
+def words : Nat → List (List Bool)
+  | 0 => [[]]
+  | n + 1 => (words n).map (fun w => false :: w) ++ (words n).map (fun w => true :: w)
+
+theorem words_zero : words 0 = [[]] := by rw [words]
+theorem words_succ (n : Nat) : words (n + 1) = (words n).map (fun w => false :: w) ++ (words n).map (fun w => true :: w) := by
+  rw [words]
+
+theorem words_len : (n : Nat) → (words n).length = 2 ^ n
+  | 0 => by rw [words_zero, Nat.pow_zero_eq, List.length_cons, List.length_nil]
+  | n + 1 => by
+    rw [words_succ, List.length_append, List.length_map, List.length_map, words_len n, Nat.pow_succ_eq]
+    omega
+
+theorem mem_words : (n : Nat) → (x : List Bool) → x.length = n → x ∈ words n
+  | 0, x, h => by
+    cases x with
+    | nil => rw [words_zero]; exact List.mem_cons_self _ _
+    | cons c t => rw [List.length_cons] at h; omega
+  | n + 1, x, h => by
+    cases x with
+    | nil => rw [List.length_nil] at h; omega
+    | cons c t =>
+      rw [List.length_cons] at h
+      have m := mem_words n t (by omega)
+      rw [words_succ]
+      cases c
+      · exact List.mem_append_left _ (List.mem_map.mpr ⟨t, m, rfl⟩)
+      · exact List.mem_append_right _ (List.mem_map.mpr ⟨t, m, rfl⟩)
+
+/-- All words shorter than `n`. -/
+def shorts : Nat → List (List Bool)
+  | 0 => []
+  | n + 1 => shorts n ++ words n
+
+theorem shorts_len : (n : Nat) → (shorts n).length + 1 = 2 ^ n
+  | 0 => by rw [shorts, List.length_nil, Nat.pow_zero_eq]
+  | n + 1 => by
+    rw [shorts, List.length_append, words_len, Nat.pow_succ_eq]
+    have := shorts_len n
+    omega
+
+theorem mem_shorts : (n : Nat) → (p : List Bool) → p.length < n → p ∈ shorts n
+  | 0, p, h => by omega
+  | n + 1, p, h => by
+    rw [shorts]
+    by_cases e : p.length = n
+    · exact List.mem_append_right _ (mem_words n p e)
+    · exact List.mem_append_left _ (mem_shorts n p (by omega))
+
+/-! ## Incompressibility -/
+
+/-- The first word of `W` outside `B`. -/
+def firstOut (B : List (List Bool)) : List (List Bool) → Option (List Bool)
+  | [] => none
+  | w :: W => if w ∈ B then firstOut B W else some w
+
+theorem firstOut_some (B : List (List Bool)) : (W : List (List Bool)) → (x : List Bool) → firstOut B W = some x →
+    x ∈ W ∧ ¬ x ∈ B
+  | [], x, h => by rw [firstOut] at h; cases h
+  | w :: W, x, h => by
+    rw [firstOut] at h
+    by_cases m : w ∈ B
+    · rw [if_pos m] at h
+      have k := firstOut_some B W x h
+      exact ⟨List.mem_cons_of_mem w k.1, k.2⟩
+    · rw [if_neg m] at h
+      cases h
+      exact ⟨List.mem_cons_self _ _, m⟩
+
+theorem firstOut_none (B : List (List Bool)) : (W : List (List Bool)) → firstOut B W = none → ∀ x, x ∈ W → x ∈ B
+  | [], _, x, m => by cases m
+  | w :: W, h, x, m => by
+    rw [firstOut] at h
+    by_cases mw : w ∈ B
+    · rw [if_pos mw] at h
+      cases List.mem_cons.mp m with
+      | inl e => rw [e]; exact mw
+      | inr k => exact firstOut_none B W h x k
+    · rw [if_neg mw] at h; cases h
+
+def witness (D : List Bool → List Bool) (n : Nat) : Option (List Bool) := firstOut ((shorts n).map D) (words n)
+
+theorem mem_of_length (n : Nat) (x : List Bool) : x ∈ words n → x.length = n := by
+  revert x
+  induction n with
+  | zero =>
+    intro x m
+    rw [words_zero] at m
+    cases List.mem_cons.mp m with
+    | inl e => rw [e, List.length_nil]
+    | inr k => cases k
+  | succ n ih =>
+    intro x m
+    rw [words_succ] at m
+    cases List.mem_append.mp m with
+    | inl k => obtain ⟨t, mt, e⟩ := List.mem_map.mp k; rw [← e, List.length_cons, ih t mt]
+    | inr k => obtain ⟨t, mt, e⟩ := List.mem_map.mp k; rw [← e, List.length_cons, ih t mt]
+
+/-- **Some word of each length has no shorter description.** -/
+theorem incompressible (D : List Bool → List Bool) (n : Nat) :
+    ∃ x, witness D n = some x ∧ x.length = n ∧ ∀ p : List Bool, p.length < n → D p ≠ x unfolding witness := by
+  cases h : witness D n with
+  | none =>
+    have all := firstOut_none _ (words n) h
+    have c := count_cover n ((shorts n).map D) (fun x hx => all x (mem_words n x hx))
+    rw [List.length_map] at c
+    have := shorts_len n
+    omega
+  | some x =>
+    have k := firstOut_some _ (words n) x h
+    refine ⟨x, rfl, mem_of_length n x k.1, fun p hp e => k.2 ?_⟩
+    rw [← e]
+    exact List.mem_map.mpr ⟨p, mem_shorts n p hp, rfl⟩
+
+/-- **No lossless compressor shortens every word of length `n`.** -/
+theorem no_compressor (C D : List Bool → List Bool) (n : Nat) (lossless : ∀ x : List Bool, x.length = n → D (C x) = x)
+    (shrink : ∀ x : List Bool, x.length = n → (C x).length < n) : False := by
+  obtain ⟨x, _, hx, hd⟩ := incompressible D n
+  exact hd (C x) (shrink x hx) (lossless x hx)
+
+end Kolmogorov
+end Leecs

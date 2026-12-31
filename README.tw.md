@@ -80,6 +80,7 @@ lee test         # 執行 tests/
 | `Leecs.Automata.Equiv` | DFA 等價判定 | 乘積探索給出封閉集合證書或區分字串 |
 | `Leecs.Crypto.PublicKey` | Diffie–Hellman 與 ElGamal | 模質數的金鑰一致與解密正確 |
 | `Leecs.Database.FD` | 函數相依 | 屬性閉包判定蘊含（Armstrong 關係）；候選鍵與 BCNF |
+| `Leecs.Info.Kolmogorov` | 不可壓縮字串 | 計數論證：每個長度都有無更短描述的字串；無損壓縮不能縮短全部 |
 | `Leecs.Grammar.CFG` | 上下文無關文法、推導樹語意 | `S → aSb \| ε` 恰好產生 aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | 無限制文法、喬姆斯基層級、BFS 產生器 | 算出的改寫都是推導步；產生的字都在語言中 |
 | `Leecs.Grammar.Examples` | aⁿbᵐ、aⁿbⁿ、回文、括號、aⁿbⁿcⁿ、a^(2^k) | 短字上文法 = 辨識器（測試） |

@@ -1,0 +1,216 @@
+/-! # Information flow: a security type system for IMP
+
+Each variable is low (public) or high (secret): `Γ x = true` means high.
+An expression is high when it reads a high variable. The type system of
+Volpano, Smith and Irvine (1996) checks a command under a program-counter
+level `pc`: an assignment `x := a` needs `a ⊔ pc ⊑ Γ x`, and the branches
+and loop body under a high guard are checked with a high `pc`. (`typed` is a
+decision procedure.)
+- `aval_low`, `bval_low`: low expressions agree on low-equivalent states;
+- **`confine`**: a command typed with a high `pc` changes no low variable;
+- **`noninterference`**: running a well-typed command from two states that
+  agree on the low variables gives final states that agree on the low
+  variables (for runs that terminate): secrets do not leak into public
+  variables, neither directly nor through control flow. -/
+import Std.Arith
+import Leecs.Compiler.Hoare
+
+namespace Leecs
+namespace NonInterference
+
+open Leecs.Hoare
+
+variable (Γ : Nat → Bool)
+
+def lvA : AE → Bool
+  | .num _ => false
+  | .var x => Γ x
+  | .add a b => lvA a || lvA b
+  | .sub a b => lvA a || lvA b
+  | .mul a b => lvA a || lvA b
+
+def lvB : BE → Bool
+  | .tt => false
+  | .ff => false
+  | .neg b => lvB b
+  | .conj a b => lvB a || lvB b
+  | .le a b => lvA Γ a || lvA Γ b
+  | .lt a b => lvA Γ a || lvA Γ b
+
+/-- `a ⊑ b` on two levels. -/
+def flows (a b : Bool) : Bool := !a || b
+
+def typed : Bool → Com → Bool
+  | _, .skip => true
+  | pc, .assign x a => flows (lvA Γ a || pc) (Γ x)
+  | pc, .seq c d => typed pc c && typed pc d
+  | pc, .ifte b c d => typed (pc || lvB Γ b) c && typed (pc || lvB Γ b) d
+  | pc, .while b c => typed (pc || lvB Γ b) c
+
+theorem typed_assign (pc : Bool) (x : Nat) (a : AE) : typed Γ pc (.assign x a) = flows (lvA Γ a || pc) (Γ x)
+  unfolding typed := rfl
+theorem typed_seq (pc : Bool) (c d : Com) : typed Γ pc (.seq c d) = (typed Γ pc c && typed Γ pc d) unfolding typed := rfl
+theorem typed_if (pc : Bool) (b : BE) (c d : Com) :
+    typed Γ pc (.ifte b c d) = (typed Γ (pc || lvB Γ b) c && typed Γ (pc || lvB Γ b) d) unfolding typed := rfl
+theorem typed_while (pc : Bool) (b : BE) (c : Com) : typed Γ pc (.while b c) = typed Γ (pc || lvB Γ b) c
+  unfolding typed := rfl
+
+/-- The two states agree on the low variables. -/
+abbrev LowEq (s t : St) : Prop := ∀ x, Γ x = false → s x = t x
+
+theorem or_ff {a b : Bool} (h : (a || b) = false) : a = false ∧ b = false := by
+  cases a <;> cases b <;> first | exact ⟨rfl, rfl⟩ | exact (Bool.false_ne_true h.symm).elim
+theorem and_tt {a b : Bool} (h : (a && b) = true) : a = true ∧ b = true := by
+  cases a <;> cases b <;> first | exact ⟨rfl, rfl⟩ | exact (Bool.false_ne_true h).elim
+
+theorem aval_low (s t : St) (h : LowEq Γ s t) : (a : AE) → lvA Γ a = false → aval s a = aval t a
+  | .num n, _ => by rw [aval, aval]
+  | .var x, l => by rw [aval, aval]; rw [lvA] at l; exact h x l
+  | .add a b, l => by
+    rw [lvA] at l
+    rw [aval, aval, aval_low s t h a (or_ff l).1, aval_low s t h b (or_ff l).2]
+  | .sub a b, l => by
+    rw [lvA] at l
+    rw [aval, aval, aval_low s t h a (or_ff l).1, aval_low s t h b (or_ff l).2]
+  | .mul a b, l => by
+    rw [lvA] at l
+    rw [aval, aval, aval_low s t h a (or_ff l).1, aval_low s t h b (or_ff l).2]
+
+theorem bval_low (s t : St) (h : LowEq Γ s t) : (b : BE) → lvB Γ b = false → bval s b = bval t b
+  | .tt, _ => by rw [bval, bval]
+  | .ff, _ => by rw [bval, bval]
+  | .neg b, l => by rw [lvB] at l; rw [bval, bval, bval_low s t h b l]
+  | .conj a b, l => by
+    rw [lvB] at l
+    rw [bval, bval, bval_low s t h a (or_ff l).1, bval_low s t h b (or_ff l).2]
+  | .le a b, l => by
+    rw [lvB] at l
+    rw [bval, bval, aval_low Γ s t h a (or_ff l).1, aval_low Γ s t h b (or_ff l).2]
+  | .lt a b, l => by
+    rw [lvB] at l
+    rw [bval, bval, aval_low Γ s t h a (or_ff l).1, aval_low Γ s t h b (or_ff l).2]
+
+theorem high_or (a : Bool) : (true || a) = true := rfl
+theorem or_high (a : Bool) : (a || true) = true := by cases a <;> rfl
+
+/-- **Confinement**: under a high `pc` no low variable changes. -/
+theorem confine (c : Com) (s s' : St) (h : Exec c s s') : typed Γ true c = true → LowEq Γ s s' := by
+  induction h with
+  | skip s => intro _ x _; rfl
+  | assign x a s =>
+    intro ty y ly
+    rw [typed_assign, or_high] at ty
+    have hx : Γ x = true := by rw [flows] at ty; exact ty
+    have ne : ¬ y = x := fun e => by rw [e, hx] at ly; exact Bool.false_ne_true ly.symm
+    rw [upd_other s x _ y ne]
+  | seq h1 h2 ih1 ih2 =>
+    intro ty x lx
+    rw [typed_seq] at ty
+    rw [ih1 (and_tt ty).1 x lx, ih2 (and_tt ty).2 x lx]
+  | ifT hb h1 ih =>
+    intro ty x lx
+    rw [typed_if, high_or] at ty
+    exact ih (and_tt ty).1 x lx
+  | ifF hb h1 ih =>
+    intro ty x lx
+    rw [typed_if, high_or] at ty
+    exact ih (and_tt ty).2 x lx
+  | whileF hb => intro _ x _; rfl
+  | whileT hb h1 h2 ih1 ih2 =>
+    intro ty x lx
+    have tb : typed Γ true _ = true := by rw [typed_while, high_or] at ty; exact ty
+    rw [ih1 tb x lx, ih2 ty x lx]
+
+theorem loweq_trans {s t u : St} (a : LowEq Γ s t) (b : LowEq Γ t u) : LowEq Γ s u := fun x l => (a x l).trans (b x l)
+theorem loweq_symm {s t : St} (a : LowEq Γ s t) : LowEq Γ t s := fun x l => (a x l).symm
+
+theorem flows_low (a b : Bool) (h : flows a b = true) (hb : b = false) : a = false := by
+  rw [flows, hb] at h
+  cases a
+  · rfl
+  · exact (Bool.false_ne_true h).elim
+
+/-- **Noninterference** for terminating runs. -/
+theorem noninterference (c : Com) (s s' : St) (h : Exec c s s') :
+    ∀ (pc : Bool) (t t' : St), typed Γ pc c = true → Exec c t t' → LowEq Γ s t → LowEq Γ s' t' := by
+  induction h with
+  | skip s =>
+    intro pc t t' _ h2 eq
+    cases h2
+    exact eq
+  | assign x a s =>
+    intro pc t t' ty h2 eq
+    cases h2
+    rw [typed_assign] at ty
+    intro y ly
+    by_cases e : y = x
+    · rw [e] at ly
+      have la := (or_ff (flows_low _ _ ty ly)).1
+      rw [e, upd_same, upd_same, aval_low Γ s t eq a la]
+    · rw [upd_other s x _ y e, upd_other t x _ y e]
+      exact eq y ly
+  | seq h1 h2 ih1 ih2 =>
+    intro pc t t' ty k eq
+    cases k with
+    | seq k1 k2 =>
+      rw [typed_seq] at ty
+      exact ih2 pc _ _ (and_tt ty).2 k2 (ih1 pc _ _ (and_tt ty).1 k1 eq)
+  | ifT hb h1 ih =>
+    intro pc t t' ty k eq
+    rw [typed_if] at ty
+    cases hl : lvB Γ _ with
+    | true =>
+      rw [hl, or_high] at ty
+      have c1 := confine Γ _ _ _ h1 (and_tt ty).1
+      cases k with
+      | ifT _ k1 => exact loweq_trans Γ (loweq_trans Γ (loweq_symm Γ c1) eq) (confine Γ _ _ _ k1 (and_tt ty).1)
+      | ifF _ k2 => exact loweq_trans Γ (loweq_trans Γ (loweq_symm Γ c1) eq) (confine Γ _ _ _ k2 (and_tt ty).2)
+    | false =>
+      have be := bval_low Γ _ t eq _ hl
+      cases k with
+      | ifT _ k1 => exact ih _ _ _ (and_tt ty).1 k1 eq
+      | ifF hb2 _ => rw [hb, hb2] at be; exact (Bool.false_ne_true be.symm).elim
+  | ifF hb h1 ih =>
+    intro pc t t' ty k eq
+    rw [typed_if] at ty
+    cases hl : lvB Γ _ with
+    | true =>
+      rw [hl, or_high] at ty
+      have c1 := confine Γ _ _ _ h1 (and_tt ty).2
+      cases k with
+      | ifT _ k1 => exact loweq_trans Γ (loweq_trans Γ (loweq_symm Γ c1) eq) (confine Γ _ _ _ k1 (and_tt ty).1)
+      | ifF _ k2 => exact loweq_trans Γ (loweq_trans Γ (loweq_symm Γ c1) eq) (confine Γ _ _ _ k2 (and_tt ty).2)
+    | false =>
+      have be := bval_low Γ _ t eq _ hl
+      cases k with
+      | ifT hb2 _ => rw [hb, hb2] at be; exact (Bool.false_ne_true be).elim
+      | ifF _ k2 => exact ih _ _ _ (and_tt ty).2 k2 eq
+  | @whileF b c s0 hb =>
+    intro pc t t' ty k eq
+    cases hl : lvB Γ b with
+    | true =>
+      have tw : typed Γ true (.while b c) = true := by
+        rw [typed_while, high_or]; rw [typed_while, hl, or_high] at ty; exact ty
+      exact loweq_trans Γ eq (confine Γ _ _ _ k tw)
+    | false =>
+      have be := bval_low Γ _ t eq _ hl
+      cases k with
+      | whileF _ => exact eq
+      | whileT hb2 _ _ => rw [hb, hb2] at be; exact (Bool.false_ne_true be).elim
+  | @whileT b c s0 s1 u hb h1 h2 ih1 ih2 =>
+    intro pc t t' ty k eq
+    cases hl : lvB Γ b with
+    | true =>
+      have tw : typed Γ true (.while b c) = true := by
+        rw [typed_while, high_or]; rw [typed_while, hl, or_high] at ty; exact ty
+      have c1 := confine Γ _ _ _ (Exec.whileT hb h1 h2) tw
+      exact loweq_trans Γ (loweq_trans Γ (loweq_symm Γ c1) eq) (confine Γ _ _ _ k tw)
+    | false =>
+      have be := bval_low Γ _ t eq b hl
+      have tb : typed Γ (pc || false) c = true := by rw [typed_while, hl] at ty; exact ty
+      cases k with
+      | whileF hb2 => exact (Bool.false_ne_true (hb.symm.trans (be.trans hb2)).symm).elim
+      | whileT _ k1 k2 => exact ih2 pc _ _ ty k2 (ih1 _ _ _ tb k1 eq)
+
+end NonInterference
+end Leecs

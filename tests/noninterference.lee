@@ -1,0 +1,57 @@
+-- Information flow: the security type system accepts safe programs and rejects leaks.
+import Leecs.Security.NonInterference
+
+open Leecs Leecs.Hoare Leecs.NonInterference
+
+def showA : AE → String
+  | .num n => toString n
+  | .var x => s!"x{x}"
+  | .add a b => s!"({showA a} + {showA b})"
+  | .sub a b => s!"({showA a} - {showA b})"
+  | .mul a b => s!"({showA a} * {showA b})"
+
+def showB : BE → String
+  | .tt => "true"
+  | .ff => "false"
+  | .neg b => s!"¬{showB b}"
+  | .conj a b => s!"({showB a} ∧ {showB b})"
+  | .le a b => s!"{showA a} ≤ {showA b}"
+  | .lt a b => s!"{showA a} < {showA b}"
+
+def showC : Com → String
+  | .skip => "skip"
+  | .assign x a => s!"x{x} := {showA a}"
+  | .seq c d => s!"{showC c}; {showC d}"
+  | .ifte b c d => s!"if {showB b} then ({showC c}) else ({showC d})"
+  | .while b c => s!"while {showB b} do ({showC c})"
+
+/-- x0, x1 low (public); x2 high (secret). -/
+def Γ (x : Nat) : Bool := x == 2
+
+def progs : List (String × Com) :=
+  [("explicit leak", .assign 0 (.var 2)),
+   ("implicit leak", .ifte (.lt (.num 0) (.var 2)) (.assign 0 (.num 1)) (.assign 0 (.num 0))),
+   ("loop on a secret", .while (.lt (.var 1) (.var 2)) (.assign 1 (.add (.var 1) (.num 1)))),
+   ("safe: secret updated from public", .seq (.assign 2 (.add (.var 0) (.var 2))) (.assign 1 (.mul (.var 0) (.num 2)))),
+   ("safe: public guard", .ifte (.lt (.var 0) (.num 3)) (.assign 2 (.num 7)) (.assign 1 (.num 5)))]
+
+/-- Two starting states that differ only in the secret. -/
+def s1 : St := fun x => if x == 2 then 5 else 1
+def s2 : St := fun x => if x == 2 then 0 else 1
+
+def low (o : Option St) : String :=
+  match o with
+  | some s => s!"(x0, x1) = ({s 0}, {s 1})"
+  | none => "no result"
+
+def lines : List String :=
+  progs.map (fun p => s!"{p.1}: {showC p.2}; typed {typed Γ false p.2}; secret 5 → {low (run 50 p.2 s1)}, secret 0 → {low (run 50 p.2 s2)}")
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: explicit leak: x0 := x2; typed false; secret 5 → (x0, x1) = (5, 1), secret 0 → (x0, x1) = (0, 1)
+-- expect: implicit leak: if 0 < x2 then (x0 := 1) else (x0 := 0); typed false; secret 5 → (x0, x1) = (1, 1), secret 0 → (x0, x1) = (0, 1)
+-- expect: loop on a secret: while x1 < x2 do (x1 := (x1 + 1)); typed false; secret 5 → (x0, x1) = (1, 5), secret 0 → (x0, x1) = (1, 1)
+-- expect: safe: secret updated from public: x2 := (x0 + x2); x1 := (x0 * 2); typed true; secret 5 → (x0, x1) = (1, 2), secret 0 → (x0, x1) = (1, 2)
+-- expect: safe: public guard: if x0 < 3 then (x2 := 7) else (x1 := 5); typed true; secret 5 → (x0, x1) = (1, 1), secret 0 → (x0, x1) = (1, 1)

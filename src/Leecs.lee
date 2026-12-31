@@ -92,3 +92,4 @@ import Leecs.Compiler.AbsInt
 import Leecs.Algo.StableMatching
 import Leecs.Algo.MaxFlow
 import Leecs.OS.Deadlock
+import Leecs.Security.NonInterference

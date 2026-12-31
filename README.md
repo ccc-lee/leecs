@@ -94,6 +94,7 @@ lee test         # run tests/
 | `Leecs.Algo.StableMatching` | stable matching | Gale–Shapley gives a perfect matching with no blocking pair |
 | `Leecs.Algo.MaxFlow` | max flow / min cut | weak duality; a flow equal to a cut's capacity is maximum (Edmonds–Karp gives the certificate) |
 | `Leecs.OS.Deadlock` | deadlock prevention | lock ordering: no wait-for cycle, no deadlocked set (dining philosophers) |
+| `Leecs.Security.NonInterference` | information flow | a security type system for IMP guarantees noninterference |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

@@ -1,5 +1,5 @@
 [package]
 name = "leecs"
-version = "0.100.0"
+version = "0.101.0"
 description = "Computer science in Lee: verified data structures, algorithms and theory of computation"
 main = "src/Leecs.lee"

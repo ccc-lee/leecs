@@ -1,0 +1,255 @@
+/-! # LL(1) parsing: FIRST, FOLLOW and the predictive parser
+
+Terminals and nonterminals are numbers. From a grammar the module computes
+the nullable nonterminals, the FIRST and FOLLOW sets by iterating to a fixed
+point, and the predictive table: rule `A → α` goes in row `A` under every
+terminal of FIRST(α), and under FOLLOW(A) when `α` is nullable (`none` is
+the end of input). Two different rules in one cell are a conflict: the
+grammar is not LL(1).
+The parser keeps a stack of symbols: a terminal on top must match the next
+input symbol; a nonterminal on top is replaced by the table's rule for the
+next symbol.
+- `table_rules`: every table entry is a rule of the grammar;
+- **`ll_sound`**: whatever the table, if the parser accepts `w` from the
+  stack `α`, then `α` derives `w` (`CFG.Yields`); so **`parse_sound`**:
+  accepted words are in the language.
+Completeness needs the LL(1) property; the test checks it on an expression
+grammar and shows the conflicts of a left-recursive one. -/
+import Std.Arith
+import Std.List
+import Std.ListLemmas
+import Leecs.Automata.PDA
+
+namespace Leecs
+namespace LL1
+
+open Leecs.CFG (Yields yields_append)
+
+abbrev S := Sym Nat Nat
+abbrev G := CFG Nat Nat
+
+def memN (x : Nat) : List Nat → Bool
+  | [] => false
+  | y :: l => (x == y) || memN x l
+
+/-! ## Nullable, FIRST, FOLLOW -/
+
+def symNull (Nl : List Nat) : S → Bool
+  | Sym.t _ => false
+  | Sym.n A => memN A Nl
+
+def allNull (Nl : List Nat) (α : List S) : Bool := α.all (symNull Nl)
+
+def nullStep (g : G) (Nl : List Nat) : List Nat :=
+  (g.rules.filter (fun r => allNull Nl r.2 && !memN r.1 Nl)).map (fun r => r.1) ++ Nl
+
+def iter {α : Type} (f : α → α) : Nat → α → α
+  | 0, x => x
+  | k + 1, x => iter f k (f x)
+
+def nullable (g : G) : List Nat := iter (nullStep g) (g.rules.length + 1) []
+
+/-- The FIRST set of a sentential form, from the pairs `(A, a)` known so far. -/
+def firstSeq (F : List (Nat × Nat)) (Nl : List Nat) : List S → List Nat
+  | [] => []
+  | Sym.t a :: _ => [a]
+  | Sym.n A :: β => (F.filter (fun p => p.1 == A)).map (fun p => p.2) ++ (if memN A Nl then firstSeq F Nl β else [])
+
+def addF (F : List (Nat × Nat)) (p : Nat × Nat) : List (Nat × Nat) :=
+  if F.any (fun q => q.1 == p.1 && q.2 == p.2) then F else F ++ [p]
+
+def firstStep (g : G) (Nl : List Nat) (F : List (Nat × Nat)) : List (Nat × Nat) :=
+  (g.rules.flatMap (fun r => (firstSeq F Nl r.2).map (fun a => (r.1, a)))).foldl addF F
+
+def first (g : G) (Nl : List Nat) (rounds : Nat) : List (Nat × Nat) := iter (firstStep g Nl) rounds []
+
+def optEq : Option Nat → Option Nat → Bool
+  | none, none => true
+  | some a, some b => a == b
+  | _, _ => false
+
+def followRule (F : List (Nat × Nat)) (Nl : List Nat) (Fo : List (Nat × Option Nat)) (A : Nat) : List S → List (Nat × Option Nat)
+  | [] => []
+  | Sym.t _ :: γ => followRule F Nl Fo A γ
+  | Sym.n B :: γ => (firstSeq F Nl γ).map (fun a => (B, some a)) ++
+      (if allNull Nl γ then (Fo.filter (fun p => p.1 == A)).map (fun p => (B, p.2)) else []) ++
+      followRule F Nl Fo A γ
+
+def addFo (Fo : List (Nat × Option Nat)) (p : Nat × Option Nat) : List (Nat × Option Nat) :=
+  if Fo.any (fun q => q.1 == p.1 && optEq q.2 p.2) then Fo else Fo ++ [p]
+
+def followStep (g : G) (F : List (Nat × Nat)) (Nl : List Nat) (Fo : List (Nat × Option Nat)) : List (Nat × Option Nat) :=
+  (g.rules.flatMap (fun r => followRule F Nl Fo r.1 r.2)).foldl addFo Fo
+
+def follow (g : G) (F : List (Nat × Nat)) (Nl : List Nat) (rounds : Nat) : List (Nat × Option Nat) :=
+  iter (followStep g F Nl) rounds [(g.start, none)]
+
+/-! ## The table -/
+
+abbrev Entry := Nat × Option Nat × List S
+
+def whenB {α : Type} : Bool → List α → List α
+  | true, l => l
+  | false, _ => []
+
+def entriesOf (F : List (Nat × Nat)) (Nl : List Nat) (Fo : List (Nat × Option Nat)) (r : Nat × List S) : List Entry :=
+  (firstSeq F Nl r.2).map (fun a => (r.1, some a, r.2)) ++
+    whenB (allNull Nl r.2) ((Fo.filter (fun p => p.1 == r.1)).map (fun p => (r.1, p.2, r.2)))
+
+def table (g : G) (rounds : Nat) : List Entry :=
+  g.rules.flatMap (entriesOf (first g (nullable g) rounds) (nullable g)
+    (follow g (first g (nullable g) rounds) (nullable g) rounds))
+
+def rhsOf : Option Entry → Option (List S)
+  | some e => some e.2.2
+  | none => none
+
+def lookup (E : List Entry) (A : Nat) (la : Option Nat) : Option (List S) :=
+  rhsOf (E.find? (fun e => e.1 == A && optEq e.2.1 la))
+
+theorem entriesOf_rule (F : List (Nat × Nat)) (Nl : List Nat) (Fo : List (Nat × Option Nat)) (r : Nat × List S)
+    (e : Entry) (m : e ∈ entriesOf F Nl Fo r) : e.1 = r.1 ∧ e.2.2 = r.2 unfolding entriesOf := by
+  cases List.mem_append.mp m with
+  | inl x =>
+    obtain ⟨a, _, ea⟩ := List.mem_map.mp x
+    rw [← ea]; exact ⟨rfl, rfl⟩
+  | inr x =>
+    cases c : allNull Nl r.2 with
+    | true =>
+      rw [c, whenB] at x
+      obtain ⟨p, _, ep⟩ := List.mem_map.mp x
+      rw [← ep]; exact ⟨rfl, rfl⟩
+    | false => rw [c, whenB] at x; cases x
+
+theorem prod_eta {α β : Type} (p : α × β) : p = (p.1, p.2) := by cases p; rfl
+
+/-- **Every table entry is a rule.** -/
+theorem table_rules (g : G) (rounds : Nat) (e : Entry) (m : e ∈ table g rounds) : (e.1, e.2.2) ∈ g.rules unfolding table := by
+  obtain ⟨r, mr, me⟩ := List.mem_flatMap.mp m
+  have k := entriesOf_rule _ _ _ r e me
+  rw [k.1, k.2, ← prod_eta r]
+  exact mr
+
+theorem find_mem {α : Type} (p : α → Bool) : (l : List α) → (x : α) → l.find? p = some x → x ∈ l
+  | [], x, h => by rw [List.find?] at h; cases h
+  | y :: l, x, h => by
+    rw [List.find?] at h
+    cases e : p y with
+    | true =>
+      rw [e] at h
+      cases h
+      exact List.mem_cons_self _ _
+    | false =>
+      rw [e] at h
+      exact List.mem_cons_of_mem y (find_mem p l x h)
+
+theorem find_true {α : Type} (p : α → Bool) : (l : List α) → (x : α) → l.find? p = some x → p x = true
+  | [], x, h => by rw [List.find?] at h; cases h
+  | y :: l, x, h => by
+    rw [List.find?] at h
+    cases e : p y with
+    | true =>
+      rw [e] at h
+      cases h
+      exact e
+    | false =>
+      rw [e] at h
+      exact find_true p l x h
+
+theorem and_tt {a b : Bool} (h : (a && b) = true) : a = true ∧ b = true := by
+  cases a <;> cases b <;> first | exact ⟨rfl, rfl⟩ | exact (Bool.false_ne_true h).elim
+
+theorem lookup_rule (g : G) (rounds A : Nat) (la : Option Nat) (rhs : List S)
+    (h : lookup (table g rounds) A la = some rhs) : (A, rhs) ∈ g.rules unfolding lookup := by
+  have h : rhsOf ((table g rounds).find? (fun e => e.1 == A && optEq e.2.1 la)) = some rhs := h
+  cases e : (table g rounds).find? (fun e => e.1 == A && optEq e.2.1 la) with
+  | none => rw [e, rhsOf] at h; cases h
+  | some x =>
+    rw [e, rhsOf] at h
+    cases h
+    have mx := find_mem _ _ x e
+    have rx := table_rules g rounds x mx
+    have fx : (x.1 == A && optEq x.2.1 la) = true := find_true _ _ x e
+    have xa : x.1 = A := Nat.eq_of_beq_eq_true _ _ (and_tt fx).1
+    rw [← xa]
+    exact rx
+
+/-! ## The predictive parser -/
+
+def hd? : List Nat → Option Nat
+  | [] => none
+  | a :: _ => some a
+
+def isNil : List Nat → Bool
+  | [] => true
+  | _ :: _ => false
+
+def expand (k : List S → Bool) : Option (List S) → Bool
+  | some rhs => k rhs
+  | none => false
+
+/-- Run the parser for at most `f` steps on stack `st` and input `w`. -/
+def ll (lk : Nat → Option Nat → Option (List S)) : Nat → List S → List Nat → Bool
+  | 0, _, _ => false
+  | _ + 1, [], w => isNil w
+  | _ + 1, Sym.t _ :: _, [] => false
+  | f + 1, Sym.t c :: st, c' :: w => (c == c') && ll lk f st w
+  | f + 1, Sym.n A :: st, w => expand (fun rhs => ll lk f (rhs ++ st) w) (lk A (hd? w))
+
+variable (lk : Nat → Option Nat → Option (List S))
+
+theorem ll_zero (st : List S) (w : List Nat) : ll lk 0 st w = false unfolding ll := rfl
+theorem ll_nil (f : Nat) (w : List Nat) : ll lk (f + 1) [] w = isNil w unfolding ll := rfl
+theorem ll_tnil (f c : Nat) (st : List S) : ll lk (f + 1) (Sym.t c :: st) [] = false unfolding ll := rfl
+theorem ll_tt (f c : Nat) (st : List S) (c' : Nat) (w : List Nat) :
+    ll lk (f + 1) (Sym.t c :: st) (c' :: w) = ((c == c') && ll lk f st w) unfolding ll := rfl
+theorem ll_nt (f A : Nat) (st : List S) (w : List Nat) :
+    ll lk (f + 1) (Sym.n A :: st) w = expand (fun rhs => ll lk f (rhs ++ st) w) (lk A (hd? w)) unfolding ll := rfl
+
+theorem yields_cat {g : G} : (β γ : List S) → (u v : List Nat) → Yields g β u → Yields g γ v → Yields g (β ++ γ) (u ++ v)
+  | β, γ, u, v, hb, hc => by
+    induction hb with
+    | nil => rw [List.nil_append, List.nil_append]; exact hc
+    | term c _ ih => rw [List.cons_append, List.cons_append]; exact Yields.term c ih
+    | nt hr hu _ _ ih => rw [List.cons_append, List.append_assoc]; exact Yields.nt hr hu ih
+
+/-- **Soundness of the predictive parser.** -/
+theorem ll_sound (g : G) (hlk : ∀ A la rhs, lk A la = some rhs → (A, rhs) ∈ g.rules) :
+    (f : Nat) → (st : List S) → (w : List Nat) → ll lk f st w = true → Yields g st w
+  | 0, st, w, h => by rw [ll_zero] at h; cases h
+  | f + 1, [], w, h => by
+    rw [ll_nil] at h
+    cases w with
+    | nil => exact Yields.nil
+    | cons a w => rw [isNil] at h; cases h
+  | f + 1, Sym.t c :: st, [], h => by rw [ll_tnil] at h; cases h
+  | f + 1, Sym.t c :: st, c' :: w, h => by
+    rw [ll_tt] at h
+    have h' := and_tt h
+    rw [← Nat.eq_of_beq_eq_true _ _ h'.1]
+    exact Yields.term c (ll_sound g hlk f st w h'.2)
+  | f + 1, Sym.n A :: st, w, h => by
+    rw [ll_nt] at h
+    cases e : lk A (hd? w) with
+    | none => rw [e, expand] at h; cases h
+    | some rhs =>
+      rw [e, expand] at h
+      obtain ⟨u, v, ew, hu, hv⟩ := yields_append rhs st w (ll_sound g hlk f (rhs ++ st) w h)
+      rw [ew]
+      exact Yields.nt (hlk A _ rhs e) hu hv
+
+/-- The parser for a grammar, with `rounds` rounds for the fixed points and `f` steps. -/
+def parse (g : G) (rounds f : Nat) (w : List Nat) : Bool := ll (lookup (table g rounds)) f [Sym.n g.start] w
+
+/-- **Accepted words are in the language.** -/
+theorem parse_sound (g : G) (rounds f : Nat) (w : List Nat) (h : parse g rounds f w = true) : CFG.Lang g w
+    unfolding parse CFG.Lang :=
+  ll_sound _ g (fun A la rhs e => lookup_rule g rounds A la rhs e) f _ w h
+
+/-- Cells holding two different rules. -/
+def conflicts (E : List Entry) : List (Nat × Option Nat) :=
+  (E.filter (fun e => E.any (fun e' => e'.1 == e.1 && optEq e'.2.1 e.2.1 && !(decide (e'.2.2 = e.2.2))))).map
+    (fun e => (e.1, e.2.1))
+
+end LL1
+end Leecs

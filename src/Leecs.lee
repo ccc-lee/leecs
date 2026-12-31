@@ -99,3 +99,4 @@ import Leecs.Crypto.OTP
 import Leecs.Distributed.Byzantine
 import Leecs.RBTree
 import Leecs.Crypto.Merkle
+import Leecs.Database.WAL

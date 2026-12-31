@@ -101,6 +101,7 @@ lee test         # 執行 tests/
 | `Leecs.Distributed.Byzantine` | 拜占庭將軍 | 四人 OM(1) 正確；三人無單輪規則可行 |
 | `Leecs.RBTree` | 紅黑樹 | Okasaki 插入保持順序與紅黑不變量；高度 ≤ 2 log₂(n+1) |
 | `Leecs.Crypto.Merkle` | Merkle 樹 | 成員證明：完備、可靠、綁定（無碰撞雜湊） |
+| `Leecs.Database.WAL` | 預寫日誌 | 當機復原（redo 再 undo）恰得已提交狀態；可重複執行 |
 | `Leecs.Grammar.CFG` | 上下文無關文法、推導樹語意 | `S → aSb \| ε` 恰好產生 aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | 無限制文法、喬姆斯基層級、BFS 產生器 | 算出的改寫都是推導步；產生的字都在語言中 |
 | `Leecs.Grammar.Examples` | aⁿbᵐ、aⁿbⁿ、回文、括號、aⁿbⁿcⁿ、a^(2^k) | 短字上文法 = 辨識器（測試） |

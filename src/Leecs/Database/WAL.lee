@@ -1,0 +1,245 @@
+/-! # Write-ahead logging and crash recovery
+
+The database maps keys to values. Every update is first appended to the
+log as `upd t k old new` (transaction `t` sets key `k` from `old` to
+`new`), and a transaction commits by appending `commit t`. Pages may reach
+the disk at any time, committed or not (steal), and need not be written at
+commit (no-force); the write-ahead rule only demands that a key nobody has
+logged still holds its initial value on disk.
+
+Recovery repeats history (redo every update in log order), then rolls back
+the transactions without a commit record (undo their updates in reverse,
+restoring the old values).
+- `exec_agree`: redo gives the same state whatever the disk held for the
+  logged keys;
+- `undo_restore`: undoing a stretch of updates with correct old values
+  returns to the state before it;
+- **`recovery`**: if the log is a committed part `C` followed by updates of
+  transactions that never committed, recovery from any disk obeying the
+  write-ahead rule gives exactly the state after `C`: committed transactions
+  survive (durability) and uncommitted ones vanish (atomicity);
+- **`recover_idem`**: recovering again (after a crash during recovery)
+  changes nothing. -/
+import Std.Arith
+import Std.List
+
+namespace Leecs
+namespace WAL
+
+abbrev State := Nat → Nat
+
+def set (s : State) (k v : Nat) : State := fun j => if j = k then v else s j
+
+theorem set_same (s : State) (k v : Nat) : set s k v k = v unfolding set := by
+  show (if k = k then v else s k) = v; rw [if_pos rfl]
+theorem set_other (s : State) (k v j : Nat) (h : ¬ j = k) : set s k v j = s j unfolding set := by
+  show (if j = k then v else s j) = s j; rw [if_neg h]
+
+inductive Rec where
+  | upd (t k old new : Nat)
+  | commit (t : Nat)
+
+open Rec
+
+/-- Apply the updates of a log (redo). -/
+def exec : State → List Rec → State
+  | s, [] => s
+  | s, upd _ k _ n :: rest => exec (set s k n) rest
+  | s, commit _ :: rest => exec s rest
+
+theorem exec_nil (s : State) : exec s [] = s := by rw [exec]
+theorem exec_upd (s : State) (t k o n : Nat) (rest : List Rec) : exec s (upd t k o n :: rest) = exec (set s k n) rest
+  unfolding exec := rfl
+theorem exec_commit (s : State) (t : Nat) (rest : List Rec) : exec s (commit t :: rest) = exec s rest unfolding exec := rfl
+
+theorem exec_append : (A B : List Rec) → (s : State) → exec s (A ++ B) = exec (exec s A) B
+  | [], B, s => by rw [List.nil_append, exec_nil]
+  | upd t k o n :: A, B, s => by rw [List.cons_append, exec_upd, exec_upd, exec_append A B]
+  | commit t :: A, B, s => by rw [List.cons_append, exec_commit, exec_commit, exec_append A B]
+
+/-- The old values recorded are the values the keys had. -/
+def Wf : State → List Rec → Prop
+  | _, [] => True
+  | s, upd _ k o n :: rest => o = s k ∧ Wf (set s k n) rest
+  | s, commit _ :: rest => Wf s rest
+
+theorem wf_upd (s : State) (t k o n : Nat) (rest : List Rec) : Wf s (upd t k o n :: rest) ↔ o = s k ∧ Wf (set s k n) rest
+  unfolding Wf := Iff.rfl
+theorem wf_commit (s : State) (t : Nat) (rest : List Rec) : Wf s (commit t :: rest) ↔ Wf s rest unfolding Wf := Iff.rfl
+
+theorem wf_append (s : State) : (A B : List Rec) → Wf s (A ++ B) → Wf (exec s A) B
+  | [], B, h => by rw [List.nil_append] at h; rw [exec_nil]; exact h
+  | upd t k o n :: A, B, h => by
+    rw [List.cons_append] at h
+    rw [exec_upd]
+    exact wf_append _ A B ((wf_upd s t k o n _).mp h).2
+  | commit t :: A, B, h => by
+    rw [List.cons_append] at h
+    rw [exec_commit]
+    exact wf_append _ A B ((wf_commit s t _).mp h)
+
+/-- Is key `k` written in the log? -/
+def wr (k : Nat) : List Rec → Bool
+  | [] => false
+  | upd _ j _ _ :: rest => (j == k) || wr k rest
+  | commit _ :: rest => wr k rest
+
+theorem wr_upd (k t j o n : Nat) (rest : List Rec) : wr k (upd t j o n :: rest) = ((j == k) || wr k rest)
+  unfolding wr := rfl
+theorem wr_commit (k t : Nat) (rest : List Rec) : wr k (commit t :: rest) = wr k rest unfolding wr := rfl
+theorem wr_nil (k : Nat) : wr k [] = false unfolding wr := rfl
+
+theorem or_ff {a b : Bool} (h : (a || b) = false) : a = false ∧ b = false := by
+  cases a <;> cases b <;> first | exact ⟨rfl, rfl⟩ | exact (Bool.false_ne_true h.symm).elim
+
+theorem ne_of_beq_false {j k : Nat} (h : (j == k) = false) : ¬ k = j := fun e => by
+  rw [e, Nat.beq_refl] at h; exact Bool.false_ne_true h.symm
+
+/-- **Redo does not depend on the disk** for logged keys. -/
+theorem exec_agree : (L : List Rec) → (D I : State) → (∀ k, wr k L = false → D k = I k) → ∀ k, exec D L k = exec I L k
+  | [], D, I, h, k => by rw [exec_nil, exec_nil]; exact h k (wr_nil k)
+  | upd t j o n :: L, D, I, h, k => by
+    rw [exec_upd, exec_upd]
+    refine exec_agree L _ _ (fun k2 w => ?_) k
+    by_cases e : k2 = j
+    · rw [e, set_same, set_same]
+    · rw [set_other D j n k2 e, set_other I j n k2 e]
+      refine h k2 ?_
+      rw [wr_upd, w]
+      cases hb : (j == k2) with
+      | false => rfl
+      | true => exact (e (Nat.eq_of_beq_eq_true _ _ hb).symm).elim
+  | commit t :: L, D, I, h, k => by
+    rw [exec_commit, exec_commit]
+    exact exec_agree L D I (fun k2 w => h k2 (by rw [wr_commit]; exact w)) k
+
+theorem exec_unwritten : (L : List Rec) → (s : State) → (k : Nat) → wr k L = false → exec s L k = s k
+  | [], s, k, _ => by rw [exec_nil]
+  | upd t j o n :: L, s, k, w => by
+    rw [wr_upd] at w
+    rw [exec_upd, exec_unwritten L _ k (or_ff w).2, set_other s j n k (ne_of_beq_false (or_ff w).1)]
+  | commit t :: L, s, k, w => by
+    rw [wr_commit] at w
+    rw [exec_commit, exec_unwritten L s k w]
+
+/-! ## Undo -/
+
+def isCommitOf (t : Nat) : Rec → Bool
+  | commit u => u == t
+  | upd _ _ _ _ => false
+
+/-- Did transaction `t` commit in log `L`? -/
+def committed (L : List Rec) (t : Nat) : Bool := L.any (isCommitOf t)
+
+def sel : Bool → State → State → State
+  | true, a, _ => a
+  | false, _, b => b
+
+def undoRec (L : List Rec) (s : State) : Rec → State
+  | upd t k o _ => sel (committed L t) s (set s k o)
+  | commit _ => s
+
+theorem sel_t (a b : State) : sel true a b = a unfolding sel := rfl
+theorem sel_f (a b : State) : sel false a b = b unfolding sel := rfl
+theorem undoRec_upd (L : List Rec) (s : State) (t k o n : Nat) :
+    undoRec L s (upd t k o n) = sel (committed L t) s (set s k o) unfolding undoRec := rfl
+theorem undoRec_commit (L : List Rec) (s : State) (t : Nat) : undoRec L s (commit t) = s unfolding undoRec := rfl
+
+/-- Undo the records of `rs`, last first. -/
+def undoL (L : List Rec) (s : State) : List Rec → State
+  | [] => s
+  | r :: rs => undoRec L (undoL L s rs) r
+
+theorem undoL_nil (L : List Rec) (s : State) : undoL L s [] = s := by rw [undoL]
+theorem undoL_cons (L : List Rec) (s : State) (r : Rec) (rs : List Rec) :
+    undoL L s (r :: rs) = undoRec L (undoL L s rs) r := by rw [undoL]
+
+theorem undoL_append (L : List Rec) (s : State) : (A B : List Rec) → undoL L s (A ++ B) = undoL L (undoL L s B) A
+  | [], B => by rw [List.nil_append, undoL_nil]
+  | r :: A, B => by rw [List.cons_append, undoL_cons, undoL_cons, undoL_append L s A B]
+
+theorem undoRec_congr (L : List Rec) (f g : State) (h : ∀ j, f j = g j) (r : Rec) : ∀ j, undoRec L f r j = undoRec L g r j := by
+  intro j
+  cases r with
+  | commit t => rw [undoRec_commit, undoRec_commit]; exact h j
+  | upd t k o n =>
+    rw [undoRec_upd, undoRec_upd]
+    cases committed L t with
+    | true => rw [sel_t, sel_t]; exact h j
+    | false =>
+      rw [sel_f, sel_f]
+      by_cases e : j = k
+      · rw [e, set_same, set_same]
+      · rw [set_other f k o j e, set_other g k o j e]; exact h j
+
+theorem undoL_congr (L : List Rec) (f g : State) (h : ∀ j, f j = g j) : (rs : List Rec) → ∀ j, undoL L f rs j = undoL L g rs j
+  | [] => by intro j; rw [undoL_nil, undoL_nil]; exact h j
+  | r :: rs => by
+    intro j
+    rw [undoL_cons, undoL_cons]
+    exact undoRec_congr L _ _ (undoL_congr L f g h rs) r j
+
+/-- Records of committed transactions are skipped by undo. -/
+abbrev AllCommitted (L C : List Rec) : Prop := ∀ t k o n, upd t k o n ∈ C → committed L t = true
+
+/-- Updates of transactions that did not commit. -/
+abbrev Uncommitted (L U : List Rec) : Prop := ∀ r, r ∈ U → ∃ t k o n, r = upd t k o n ∧ committed L t = false
+
+theorem undo_committed (L : List Rec) (s : State) : (C : List Rec) → AllCommitted L C → undoL L s C = s
+  | [], _ => by rw [undoL_nil]
+  | upd t k o n :: C, h => by
+    rw [undoL_cons, undo_committed L s C (fun t2 k2 o2 n2 m => h t2 k2 o2 n2 (List.mem_cons_of_mem _ m)), undoRec_upd,
+      h t k o n (List.mem_cons_self _ _), sel_t]
+  | commit t :: C, h => by
+    rw [undoL_cons, undo_committed L s C (fun t2 k2 o2 n2 m => h t2 k2 o2 n2 (List.mem_cons_of_mem _ m)), undoRec_commit]
+
+/-- **Undo restores** the state before a stretch of uncommitted updates. -/
+theorem undo_restore (L : List Rec) : (U : List Rec) → (s : State) → Wf s U → Uncommitted L U → ∀ j, undoL L (exec s U) U j = s j
+  | [], s, _, _ => by intro j; rw [exec_nil, undoL_nil]
+  | r :: U, s, w, h => by
+    intro j
+    obtain ⟨t, k, o, n, e, hc⟩ := h r (List.mem_cons_self r U)
+    rw [e] at w ⊢
+    have w2 := (wf_upd s t k o n U).mp w
+    have ih := undo_restore L U (set s k n) w2.2 (fun r2 m => h r2 (List.mem_cons_of_mem r m))
+    rw [exec_upd, undoL_cons]
+    rw [undoRec_congr L _ _ ih (upd t k o n) j, undoRec_upd, hc, sel_f]
+    by_cases ej : j = k
+    · rw [ej, set_same, w2.1]
+    · rw [set_other _ k o j ej, set_other s k n j ej]
+
+/-! ## Recovery -/
+
+def recover (L : List Rec) (D : State) : State := undoL L (exec D L) L
+
+/-- **Recovery is correct**: committed transactions survive, uncommitted ones vanish. -/
+theorem recovery (I D : State) (C U : List Rec) (hC : AllCommitted (C ++ U) C) (hU : Uncommitted (C ++ U) U)
+    (hw : Wf I (C ++ U)) (hD : ∀ k, wr k (C ++ U) = false → D k = I k) :
+    ∀ k, recover (C ++ U) D k = exec I C k unfolding recover := by
+  intro k
+  show undoL (C ++ U) (exec D (C ++ U)) (C ++ U) k = exec I C k
+  rw [undoL_append, undo_committed _ _ C hC]
+  have ag := exec_agree (C ++ U) D I hD
+  rw [undoL_congr _ _ _ ag U k, exec_append]
+  exact undo_restore (C ++ U) U (exec I C) (wf_append I C U hw) hU k
+
+theorem wr_append_left (k : Nat) : (A B : List Rec) → wr k (A ++ B) = false → wr k A = false
+  | [], _, _ => wr_nil k
+  | upd t j o n :: A, B, h => by
+    rw [List.cons_append, wr_upd] at h
+    rw [wr_upd, (or_ff h).1, wr_append_left k A B (or_ff h).2]
+  | commit t :: A, B, h => by
+    rw [List.cons_append, wr_commit] at h
+    rw [wr_commit, wr_append_left k A B h]
+
+/-- **Recovery is idempotent**: a crash during recovery is harmless. -/
+theorem recover_idem (I D : State) (C U : List Rec) (hC : AllCommitted (C ++ U) C) (hU : Uncommitted (C ++ U) U)
+    (hw : Wf I (C ++ U)) (hD : ∀ k, wr k (C ++ U) = false → D k = I k) :
+    ∀ k, recover (C ++ U) (recover (C ++ U) D) k = recover (C ++ U) D k := by
+  have hD2 : ∀ k, wr k (C ++ U) = false → recover (C ++ U) D k = I k := fun k w => by
+    rw [recovery I D C U hC hU hw hD k, exec_unwritten C I k (wr_append_left k C U w)]
+  intro k
+  rw [recovery I _ C U hC hU hw hD2 k, recovery I D C U hC hU hw hD k]
+
+end WAL
+end Leecs

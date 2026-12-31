@@ -1,0 +1,28 @@
+-- Write-ahead logging: recovery from different crash disks gives the committed state.
+import Leecs.Database.WAL
+
+open Leecs Leecs.WAL Leecs.WAL.Rec
+
+def init : State := fun _ => 0
+
+/-- T1 sets key 1 to 5 and key 2 to 7 and commits; T2 sets key 1 to 9 and key 3 to 4, then the system crashes. -/
+def log : List Rec := [upd 1 1 0 5, upd 1 2 0 7, commit 1, upd 2 1 5 9, upd 2 3 0 4]
+
+def show3 (s : State) : String := s!"[k1={s 1}, k2={s 2}, k3={s 3}]"
+
+def disks : List (String × State) :=
+  [("nothing flushed", init),
+   ("everything flushed", exec init log),
+   ("only T2's key 1 flushed", set init 1 9),
+   ("T1's key 2 and T2's key 3 flushed", set (set init 2 7) 3 4)]
+
+def lines : List String :=
+  disks.map (fun d => s!"{d.1}: disk {show3 d.2} → recovered {show3 (recover log d.2)}, again {show3 (recover log (recover log d.2))}")
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: nothing flushed: disk [k1=0, k2=0, k3=0] → recovered [k1=5, k2=7, k3=0], again [k1=5, k2=7, k3=0]
+-- expect: everything flushed: disk [k1=9, k2=7, k3=4] → recovered [k1=5, k2=7, k3=0], again [k1=5, k2=7, k3=0]
+-- expect: only T2's key 1 flushed: disk [k1=9, k2=0, k3=0] → recovered [k1=5, k2=7, k3=0], again [k1=5, k2=7, k3=0]
+-- expect: T1's key 2 and T2's key 3 flushed: disk [k1=0, k2=7, k3=4] → recovered [k1=5, k2=7, k3=0], again [k1=5, k2=7, k3=0]

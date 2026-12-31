@@ -1,0 +1,52 @@
+-- Raft AppendEntries with the consistency check: a stale follower is repaired by backing up.
+import Leecs.Distributed.Raft
+
+open Leecs Leecs.Raft
+
+abbrev Logs := List Log
+
+def getL (ls : Logs) (s : Nat) : Log := ls.getD s []
+def setL (ls : Logs) (s : Nat) (l : Log) : Logs := (List.range ls.length).map (fun b => if b = s then l else getL ls b)
+
+def append (ls : Logs) (L t : Nat) : Logs := setL ls L (getL ls L ++ [t])
+
+/-- AppendEntries with prevLogIndex `i`, sending the leader's entries up to the end. -/
+def ae (ls : Logs) (L F i : Nat) : Option Logs :=
+  let lf := getL ls F
+  let ll := getL ls L
+  if i ≤ lf.length && i ≤ ll.length && (i == 0 || nth lf (i - 1) == nth ll (i - 1)) then
+    some (setL ls F (pre i lf ++ suf i ll))
+  else none
+
+/-- Leader retries with smaller `i` until the check passes (nextIndex backing up). -/
+def repair (ls : Logs) (L F : Nat) : Nat → Nat → Logs × Nat
+  | 0, _ => (ls, 0)
+  | f + 1, i => match ae ls L F i with
+    | some ls' => (ls', i)
+    | none => repair ls L F f (i - 1)
+
+def matching (ls : Logs) : Bool :=
+  (List.range 3).all (fun a => (List.range 3).all (fun b => (List.range 5).all (fun k =>
+    !(k < (getL ls a).length && k < (getL ls b).length && nth (getL ls a) k == nth (getL ls b) k)
+      || pre (k + 1) (getL ls a) == pre (k + 1) (getL ls b))))
+
+def s0 : Logs := [[], [], []]
+-- term 1: leader 0 appends three entries, replicates two to server 1, then crashes
+def s1 : Logs := append (append (append s0 0 1) 0 1) 0 1
+def s2 : Logs := setL s1 1 [1, 1]
+-- term 2: leader 2 (gets server 1's two entries), appends two of term 2
+def s3 : Logs := append (append (setL s2 2 [1, 1]) 2 2) 2 2
+-- leader 2 repairs server 0, starting from its own length
+def r := repair s3 2 0 5 (getL s3 2).length
+
+def lines : List String :=
+  [s!"before repair: {s3}, log matching {matching s3}",
+   s!"consistency check fails at i = 4 and 3? {(ae s3 2 0 4).isNone} {(ae s3 2 0 3).isNone}; succeeds at i = {r.2}",
+   s!"after repair: {r.1}, log matching {matching r.1}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: before repair: [[1, 1, 1], [1, 1], [1, 1, 2, 2]], log matching true
+-- expect: consistency check fails at i = 4 and 3? true true; succeeds at i = 2
+-- expect: after repair: [[1, 1, 2, 2], [1, 1], [1, 1, 2, 2]], log matching true

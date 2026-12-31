@@ -1,0 +1,212 @@
+/-! # Raft: the Log Matching property
+
+Each server has a log, the list of the terms of its entries (index = position).
+Two kinds of steps (Ongaro, Ousterhout 2014):
+- a leader appends an entry of its term; a leader creates at most one entry per
+  index and term (`fresh`), which the history `H` of created prefixes records;
+- AppendEntries from leader `L` to follower `F` with `prevLogIndex = i`: if
+  `i = 0` or `F`'s entry at `i - 1` has the same term as `L`'s (the consistency
+  check), `F` keeps its first `i` entries and takes `L`'s entries `i … j-1`.
+- `reach_inv`: every prefix of every log ending at an entry is a created
+  prefix, and created prefixes are determined by their length and last term;
+- **`log_matching`**: if two logs have an entry with the same index and term,
+  the logs are identical up to that index;
+- `pre_app_slice`: so a successful AppendEntries leaves the follower with
+  exactly the leader's first `j` entries. -/
+import Std.Arith
+import Std.List
+import Std.ListLemmas
+
+namespace Leecs
+namespace Raft
+
+abbrev Log := List Nat
+
+def nth : Log → Nat → Nat
+  | [], _ => 0
+  | x :: _, 0 => x
+  | _ :: l, k + 1 => nth l k
+
+def pre : Nat → Log → Log
+  | 0, _ => []
+  | _ + 1, [] => []
+  | k + 1, x :: l => x :: pre k l
+
+def suf : Nat → Log → Log
+  | 0, l => l
+  | _ + 1, [] => []
+  | k + 1, _ :: l => suf k l
+
+def lastD : Log → Nat
+  | [] => 0
+  | [x] => x
+  | _ :: y :: l => lastD (y :: l)
+
+theorem pre_zero (l : Log) : pre 0 l = [] unfolding pre := rfl
+theorem pre_nil (k : Nat) : pre k [] = [] unfolding pre := by cases k <;> rfl
+theorem pre_cons (k x : Nat) (l : Log) : pre (k + 1) (x :: l) = x :: pre k l unfolding pre := rfl
+theorem suf_zero (l : Log) : suf 0 l = l unfolding suf := rfl
+theorem suf_nil (k : Nat) : suf k [] = [] unfolding suf := by cases k <;> rfl
+theorem suf_cons (k x : Nat) (l : Log) : suf (k + 1) (x :: l) = suf k l unfolding suf := rfl
+theorem nth_zero (x : Nat) (l : Log) : nth (x :: l) 0 = x unfolding nth := rfl
+theorem nth_succ (x : Nat) (l : Log) (k : Nat) : nth (x :: l) (k + 1) = nth l k unfolding nth := rfl
+theorem lastD_one (x : Nat) : lastD [x] = x unfolding lastD := rfl
+theorem lastD_cc (x y : Nat) (l : Log) : lastD (x :: y :: l) = lastD (y :: l) unfolding lastD := rfl
+
+theorem pre_len : (k : Nat) → (l : Log) → k ≤ l.length → (pre k l).length = k
+  | 0, l, _ => by rw [pre_zero, List.length_nil]
+  | k + 1, [], h => by rw [List.length_nil] at h; omega
+  | k + 1, x :: l, h => by
+    rw [List.length_cons] at h
+    rw [pre_cons, List.length_cons, pre_len k l (by omega)]
+
+theorem lastD_pre : (k : Nat) → (l : Log) → k < l.length → lastD (pre (k + 1) l) = nth l k
+  | k, [], h => by rw [List.length_nil] at h; omega
+  | 0, x :: l, _ => by rw [pre_cons, pre_zero, lastD_one, nth_zero]
+  | k + 1, x :: l, h => by
+    rw [List.length_cons] at h
+    cases l with
+    | nil => rw [List.length_nil] at h; omega
+    | cons y l' =>
+      rw [pre_cons, pre_cons, lastD_cc, ← pre_cons, lastD_pre k (y :: l') (by omega), nth_succ]
+
+theorem lastD_snoc : (l : Log) → (t : Nat) → lastD (l ++ [t]) = t
+  | [], t => by rw [List.nil_append, lastD_one]
+  | [x], t => by rw [List.cons_append, List.nil_append, lastD_cc, lastD_one]
+  | x :: y :: l, t => by rw [List.cons_append, List.cons_append, lastD_cc, ← List.cons_append, lastD_snoc (y :: l) t]
+
+theorem pre_snoc : (k : Nat) → (l : Log) → (t : Nat) → k ≤ l.length → pre k (l ++ [t]) = pre k l
+  | 0, l, t, _ => by rw [pre_zero, pre_zero]
+  | k + 1, [], t, h => by rw [List.length_nil] at h; omega
+  | k + 1, x :: l, t, h => by
+    rw [List.length_cons] at h
+    rw [List.cons_append, pre_cons, pre_cons, pre_snoc k l t (by omega)]
+
+theorem pre_full : (l : Log) → pre l.length l = l
+  | [] => by rw [List.length_nil, pre_zero]
+  | x :: l => by rw [List.length_cons, pre_cons, pre_full l]
+
+theorem pre_pre : (k m : Nat) → (l : Log) → k ≤ m → pre k (pre m l) = pre k l
+  | 0, m, l, _ => by rw [pre_zero, pre_zero]
+  | k + 1, m, [], _ => by rw [pre_nil, pre_nil]
+  | k + 1, 0, x :: l, h => by omega
+  | k + 1, m + 1, x :: l, h => by rw [pre_cons, pre_cons, pre_cons, pre_pre k m l (by omega)]
+
+/-- Keeping the first `i` entries and taking the next ones is a prefix. -/
+theorem pre_app_slice : (i j : Nat) → (l : Log) → i ≤ j → pre i l ++ pre (j - i) (suf i l) = pre j l
+  | 0, j, l, _ => by rw [pre_zero, List.nil_append, suf_zero, show j - 0 = j by omega]
+  | i + 1, j, [], h => by rw [pre_nil, suf_nil, pre_nil, pre_nil, List.nil_append]
+  | i + 1, 0, x :: l, h => by omega
+  | i + 1, j + 1, x :: l, h => by
+    rw [pre_cons, suf_cons, List.cons_append, show j + 1 - (i + 1) = j - i by omega, pre_app_slice i j l (by omega),
+      pre_cons]
+
+/-! ## The protocol -/
+
+/-- Created prefixes are determined by length and last term. -/
+abbrev Func (H : List Log) : Prop := ∀ P Q, P ∈ H → Q ∈ H → P.length = Q.length → lastD P = lastD Q → P = Q
+
+/-- Every prefix of a log ending at an entry was created. -/
+abbrev Inv (logs : Nat → Log) (H : List Log) : Prop := ∀ b k, k < (logs b).length → pre (k + 1) (logs b) ∈ H
+
+def upd (logs : Nat → Log) (s : Nat) (l : Log) (b : Nat) : Log := if b = s then l else logs b
+
+inductive Reach : (Nat → Log) → List Log → Prop where
+  | init : Reach (fun _ => []) []
+  | append {logs : Nat → Log} {H : List Log} (L t : Nat) :
+      Reach logs H → (∀ Q, Q ∈ H → Q.length = (logs L).length + 1 → lastD Q ≠ t) →
+      Reach (upd logs L (logs L ++ [t])) ((logs L ++ [t]) :: H)
+  | replicate {logs : Nat → Log} {H : List Log} (L F i j : Nat) :
+      Reach logs H → i ≤ j → j ≤ (logs L).length → i ≤ (logs F).length →
+      (i = 0 ∨ nth (logs F) (i - 1) = nth (logs L) (i - 1)) →
+      Reach (upd logs F (pre i (logs F) ++ pre (j - i) (suf i (logs L)))) H
+
+theorem upd_eq (logs : Nat → Log) (s : Nat) (l : Log) : upd logs s l s = l unfolding upd := by
+  show (if s = s then l else logs s) = l; rw [if_pos rfl]
+theorem upd_ne (logs : Nat → Log) (s : Nat) (l : Log) (b : Nat) (h : ¬ b = s) : upd logs s l b = logs b unfolding upd := by
+  show (if b = s then l else logs b) = logs b; rw [if_neg h]
+
+/-- Logs with created prefixes of the same length ending in the same term agree up to there. -/
+theorem match_pre (H : List Log) (fn : Func H) (a b : Log) (k : Nat) (ha : k < a.length) (hb : k < b.length)
+    (ma : pre (k + 1) a ∈ H) (mb : pre (k + 1) b ∈ H) (e : nth a k = nth b k) : pre (k + 1) a = pre (k + 1) b :=
+  fn _ _ ma mb (by rw [pre_len _ _ (by omega), pre_len _ _ (by omega)]) (by rw [lastD_pre k a ha, lastD_pre k b hb, e])
+
+theorem pre_snoc_full (l : Log) (t : Nat) : pre (l.length + 1) (l ++ [t]) = l ++ [t] := by
+  have := pre_full (l ++ [t])
+  rw [List.length_append, List.length_cons, List.length_nil] at this
+  exact this
+
+/-- **The invariant.** -/
+theorem reach_inv {logs : Nat → Log} {H : List Log} (r : Reach logs H) : Inv logs H ∧ Func H := by
+  induction r with
+  | init =>
+    refine ⟨fun b k h => ?_, fun P Q mP => by cases mP⟩
+    rw [List.length_nil] at h; omega
+  | @append logs H L t _ fresh ih =>
+    obtain ⟨inv, fn⟩ := ih
+    constructor
+    · intro b k h
+      by_cases e : b = L
+      · rw [e, upd_eq] at h
+        rw [e, upd_eq]
+        rw [List.length_append, List.length_cons, List.length_nil] at h
+        by_cases last : k = (logs L).length
+        · rw [last, pre_snoc_full]
+          exact List.mem_cons_self _ _
+        · rw [pre_snoc (k + 1) (logs L) t (by omega)]
+          exact List.mem_cons_of_mem _ (inv L k (by omega))
+      · rw [upd_ne _ _ _ _ e] at h
+        rw [upd_ne _ _ _ _ e]
+        exact List.mem_cons_of_mem _ (inv b k h)
+    · have lenN : (logs L ++ [t]).length = (logs L).length + 1 := by
+        rw [List.length_append, List.length_cons, List.length_nil]
+      intro P Q mP mQ el eq
+      cases List.mem_cons.mp mP with
+      | inl eP =>
+        cases List.mem_cons.mp mQ with
+        | inl eQ => rw [eP, eQ]
+        | inr kQ =>
+          rw [eP, lastD_snoc] at eq
+          rw [eP, lenN] at el
+          exact (fresh Q kQ el.symm eq.symm).elim
+      | inr kP =>
+        cases List.mem_cons.mp mQ with
+        | inl eQ =>
+          rw [eQ, lastD_snoc] at eq
+          rw [eQ, lenN] at el
+          exact (fresh P kP el eq).elim
+        | inr kQ => exact fn P Q kP kQ el eq
+  | @replicate logs H L F i j _ hij hj hi chk ih =>
+    obtain ⟨inv, fn⟩ := ih
+    refine ⟨?_, fn⟩
+    have same : pre i (logs F) = pre i (logs L) := by
+      cases i with
+      | zero => rw [pre_zero, pre_zero]
+      | succ i' =>
+        have c : nth (logs F) i' = nth (logs L) i' := by
+          cases chk with
+          | inl z => omega
+          | inr x => exact x
+        exact match_pre H fn _ _ i' (by omega) (by omega) (inv F i' (by omega)) (inv L i' (by omega)) c
+    have newF : pre i (logs F) ++ pre (j - i) (suf i (logs L)) = pre j (logs L) := by
+      rw [same, pre_app_slice i j (logs L) hij]
+    intro b k h
+    by_cases e : b = F
+    · rw [e, upd_eq, newF] at h
+      rw [e, upd_eq, newF]
+      rw [pre_len j (logs L) hj] at h
+      rw [pre_pre (k + 1) j (logs L) (by omega)]
+      exact inv L k (by omega)
+    · rw [upd_ne _ _ _ _ e] at h
+      rw [upd_ne _ _ _ _ e]
+      exact inv b k h
+
+/-- **Log Matching**: an entry with the same index and term means identical logs up to it. -/
+theorem log_matching {logs : Nat → Log} {H : List Log} (r : Reach logs H) (a b k : Nat)
+    (ha : k < (logs a).length) (hb : k < (logs b).length) (e : nth (logs a) k = nth (logs b) k) :
+    pre (k + 1) (logs a) = pre (k + 1) (logs b) := by
+  obtain ⟨inv, fn⟩ := reach_inv r
+  exact match_pre H fn _ _ k ha hb (inv a k ha) (inv b k hb) e
+
+end Raft
+end Leecs

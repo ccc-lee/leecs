@@ -123,6 +123,7 @@ lee test         # 執行 tests/
 | `Leecs.Parsing.LL1` | LL(1) 剖析 | FIRST/FOLLOW、預測表、剖析器可靠性 |
 | `Leecs.Algo.EditDistance` | 編輯距離 | 最便宜的編輯腳本，表格證明等於規格 |
 | `Leecs.Compiler.RegAlloc` | 暫存器配置 | 圖著色；尊重干擾的改名保持結果 |
+| `Leecs.Distributed.Raft` | Raft | 日誌匹配性質（不變式） |
 | `Leecs.Grammar.CFG` | 上下文無關文法、推導樹語意 | `S → aSb \| ε` 恰好產生 aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | 無限制文法、喬姆斯基層級、BFS 產生器 | 算出的改寫都是推導步；產生的字都在語言中 |
 | `Leecs.Grammar.Examples` | aⁿbᵐ、aⁿbⁿ、回文、括號、aⁿbⁿcⁿ、a^(2^k) | 短字上文法 = 辨識器（測試） |

@@ -123,6 +123,7 @@ lee test         # run tests/
 | `Leecs.Parsing.LL1` | LL(1) parsing | FIRST/FOLLOW, predictive table, parser soundness |
 | `Leecs.Algo.EditDistance` | edit distance | cheapest edit script, row table proved equal to the spec |
 | `Leecs.Compiler.RegAlloc` | register allocation | graph coloring; renaming that respects interference preserves results |
+| `Leecs.Distributed.Raft` | Raft | Log Matching property as an invariant |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

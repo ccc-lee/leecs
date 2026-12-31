@@ -1,0 +1,229 @@
+/-! # Virtual memory: page tables and the TLB
+
+Pages have `P` words: a virtual address `va` is page `va / P` at offset
+`va % P`, and maps to `frame · P + offset`.
+- two-level page tables: a directory indexed by `vpn / E` points to tables
+  indexed by `vpn % E`; **`set2_spec`**: updating one entry changes the
+  lookup of that page only (`split_eq`: the two indices determine the page);
+- **`isolation`**: processes whose page tables use disjoint frames never share
+  a physical address (`phys_inj`: frame and offset are recovered from the
+  physical address);
+- a TLB caches `(page, frame)` pairs. **`tlb_correct`**: when the TLB agrees
+  with the page table, translating through it gives the page-table result,
+  and the refilled TLB still agrees;
+- **`remap_ok`**: changing a mapping and invalidating that page's TLB entry
+  keeps the TLB consistent (the test shows the stale translation without the
+  invalidation). -/
+import Std.Arith
+
+namespace Leecs
+namespace VM
+
+abbrev PT := Nat → Option Nat
+
+def phys (P f va : Nat) : Nat := f * P + va % P
+
+def oBind (o : Option (Nat → Option Nat)) (lo : Nat) : Option Nat :=
+  match o with
+  | some t => t lo
+  | none => none
+
+theorem oBind_some (t : Nat → Option Nat) (lo : Nat) : oBind (some t) lo = t lo := by rw [oBind]
+theorem oBind_none (lo : Nat) : oBind none lo = none := by rw [oBind]
+
+/-- Translate through the page table. -/
+def walk (P : Nat) (pt : PT) (va : Nat) : Option Nat :=
+  match pt (va / P) with
+  | some f => some (phys P f va)
+  | none => none
+
+theorem walk_some (P : Nat) (pt : PT) (va f : Nat) (h : pt (va / P) = some f) : walk P pt va = some (phys P f va) := by
+  rw [walk, h]
+theorem walk_none (P : Nat) (pt : PT) (va : Nat) (h : pt (va / P) = none) : walk P pt va = none := by rw [walk, h]
+
+/-! ## Two-level tables -/
+
+abbrev Dir := Nat → Option (Nat → Option Nat)
+
+def look2 (E : Nat) (d : Dir) (vpn : Nat) : Option Nat := oBind (d (vpn / E)) (vpn % E)
+
+def updF (t : Nat → Option Nat) (i : Nat) (v : Option Nat) : Nat → Option Nat := fun j => if j = i then v else t j
+def updD (d : Dir) (i : Nat) (t : Nat → Option Nat) : Dir := fun j => if j = i then some t else d j
+
+def tableOf (d : Dir) (i : Nat) : Nat → Option Nat :=
+  match d i with
+  | some t => t
+  | none => fun _ => none
+
+/-- Set the entry of page `v` (allocating its table if needed). -/
+def set2 (E : Nat) (d : Dir) (v : Nat) (f : Option Nat) : Dir := updD d (v / E) (updF (tableOf d (v / E)) (v % E) f)
+
+theorem split_eq (E v w : Nat) (h1 : w / E = v / E) (h2 : w % E = v % E) : w = v := by
+  have a := Nat.div_add_mod w E
+  have b := Nat.div_add_mod v E
+  rw [h1, h2] at a
+  omega
+
+theorem tableOf_look (E : Nat) (d : Dir) (w : Nat) : oBind (some (tableOf d (w / E))) (w % E) = look2 E d w
+    unfolding look2 := by
+  rw [oBind_some]
+  show tableOf d (w / E) (w % E) = oBind (d (w / E)) (w % E)
+  cases h : d (w / E) with
+  | none => rw [tableOf, h, oBind_none]
+  | some t => rw [tableOf, h, oBind_some]
+
+/-- **Updating one page-table entry changes that page only.** -/
+theorem set2_spec (E : Nat) (d : Dir) (v : Nat) (f : Option Nat) (w : Nat) :
+    look2 E (set2 E d v f) w = if w = v then f else look2 E d w unfolding look2 set2 updD updF := by
+  show oBind (if w / E = v / E then some (updF (tableOf d (v / E)) (v % E) f) else d (w / E)) (w % E) =
+    if w = v then f else oBind (d (w / E)) (w % E)
+  by_cases e : w = v
+  · rw [if_pos e, e, if_pos rfl, oBind_some]
+    show (if v % E = v % E then f else tableOf d (v / E) (v % E)) = f
+    rw [if_pos rfl]
+  · rw [if_neg e]
+    by_cases h1 : w / E = v / E
+    · rw [if_pos h1, oBind_some]
+      have h2 : ¬ w % E = v % E := fun h2 => e (split_eq E v w h1 h2)
+      show (if w % E = v % E then f else tableOf d (v / E) (w % E)) = oBind (d (w / E)) (w % E)
+      rw [if_neg h2, ← h1]
+      have := tableOf_look E d w
+      rw [oBind_some] at this
+      exact this
+    · rw [if_neg h1]
+
+/-! ## Isolation -/
+
+theorem phys_inj (P f1 f2 va1 va2 : Nat) (hP : 1 ≤ P) (h : phys P f1 va1 = phys P f2 va2) :
+    f1 = f2 ∧ va1 % P = va2 % P unfolding phys := by
+  have l1 := Nat.mod_lt va1 P hP
+  have l2 := Nat.mod_lt va2 P hP
+  have h' : f1 * P + va1 % P = f2 * P + va2 % P := h
+  have d1 := Nat.div_unique (f1 * P + va1 % P) P f1 hP (by rw [Nat.mul_comm P f1]; omega) (by rw [Nat.mul_comm P f1]; omega)
+  have d2 := Nat.div_unique (f2 * P + va2 % P) P f2 hP (by rw [Nat.mul_comm P f2]; omega) (by rw [Nat.mul_comm P f2]; omega)
+  rw [h'] at d1
+  have ef : f1 = f2 := d1.symm.trans d2
+  rw [ef] at h'
+  exact ⟨ef, by omega⟩
+
+/-- **Disjoint frames, disjoint memory.** -/
+theorem isolation (P : Nat) (hP : 1 ≤ P) (pt1 pt2 : PT) (disj : ∀ v w f, pt1 v = some f → pt2 w = some f → False)
+    (va1 va2 a1 a2 : Nat) (h1 : walk P pt1 va1 = some a1) (h2 : walk P pt2 va2 = some a2) : a1 ≠ a2 := by
+  intro e
+  cases c1 : pt1 (va1 / P) with
+  | none => rw [walk_none P pt1 va1 c1] at h1; cases h1
+  | some f1 =>
+    cases c2 : pt2 (va2 / P) with
+    | none => rw [walk_none P pt2 va2 c2] at h2; cases h2
+    | some f2 =>
+      rw [walk_some P pt1 va1 f1 c1] at h1
+      rw [walk_some P pt2 va2 f2 c2] at h2
+      cases h1; cases h2
+      have := (phys_inj P f1 f2 va1 va2 hP e).1
+      rw [this] at c1
+      exact disj _ _ f2 c1 c2
+
+/-! ## The TLB -/
+
+abbrev TLB := List (Nat × Nat)
+
+abbrev Agrees (pt : PT) (tlb : TLB) : Prop := ∀ v f, (v, f) ∈ tlb → pt v = some f
+
+def tlbLook (v : Nat) : TLB → Option Nat
+  | [] => none
+  | (w, f) :: t => if w = v then some f else tlbLook v t
+
+def trunc : Nat → TLB → TLB
+  | 0, _ => []
+  | _ + 1, [] => []
+  | k + 1, e :: t => e :: trunc k t
+
+/-- Translate `va`: a TLB hit, or a walk that refills the TLB (keeping `cap` entries). -/
+def translate (P cap : Nat) (pt : PT) (tlb : TLB) (va : Nat) : Option Nat × TLB :=
+  match tlbLook (va / P) tlb with
+  | some f => (some (phys P f va), tlb)
+  | none =>
+    match pt (va / P) with
+    | some f => (some (phys P f va), trunc cap ((va / P, f) :: tlb))
+    | none => (none, tlb)
+
+theorem tlbLook_sound (pt : PT) (v : Nat) : (tlb : TLB) → Agrees pt tlb → ∀ f, tlbLook v tlb = some f → pt v = some f
+  | [], _, f, h => by rw [tlbLook] at h; cases h
+  | (w, g) :: t, ag, f, h => by
+    rw [tlbLook] at h
+    by_cases e : w = v
+    · rw [if_pos e] at h
+      cases h
+      rw [← e]; exact ag w g (List.mem_cons_self _ _)
+    · rw [if_neg e] at h
+      exact tlbLook_sound pt v t (fun a b m => ag a b (List.mem_cons_of_mem _ m)) f h
+
+theorem trunc_sub : (k : Nat) → (t : TLB) → ∀ e, e ∈ trunc k t → e ∈ t
+  | 0, t, e, m => by rw [trunc] at m; cases m
+  | k + 1, [], e, m => by rw [trunc] at m; cases m
+  | k + 1, x :: t, e, m => by
+    rw [trunc] at m
+    cases List.mem_cons.mp m with
+    | inl h => rw [h]; exact List.mem_cons_self _ _
+    | inr h => exact List.mem_cons_of_mem _ (trunc_sub k t e h)
+
+/-- **A consistent TLB translates like the page table, and stays consistent.** -/
+theorem tlb_correct (P cap : Nat) (pt : PT) (tlb : TLB) (ag : Agrees pt tlb) (va : Nat) :
+    (translate P cap pt tlb va).1 = walk P pt va ∧ Agrees pt (translate P cap pt tlb va).2 := by
+  cases hl : tlbLook (va / P) tlb with
+  | some f =>
+    have hp := tlbLook_sound pt _ tlb ag f hl
+    rw [translate, hl, walk_some P pt va f hp]
+    exact ⟨rfl, ag⟩
+  | none =>
+    cases hp : pt (va / P) with
+    | some f =>
+      rw [translate, hl, hp, walk_some P pt va f hp]
+      refine ⟨rfl, fun v g m => ?_⟩
+      cases List.mem_cons.mp (trunc_sub cap _ _ m) with
+      | inl e => cases e; exact hp
+      | inr k => exact ag v g k
+    | none =>
+      rw [translate, hl, hp, walk_none P pt va hp]
+      exact ⟨rfl, ag⟩
+
+/-! ## Changing a mapping -/
+
+def remap (pt : PT) (v : Nat) (f : Option Nat) : PT := fun w => if w = v then f else pt w
+
+def invalidate (v : Nat) : TLB → TLB
+  | [] => []
+  | (a, b) :: t => if (a == v) = false then (a, b) :: invalidate v t else invalidate v t
+
+theorem inval_nil (v : Nat) : invalidate v [] = [] := by rw [invalidate]
+theorem inval_cons (v a b : Nat) (t : TLB) :
+    invalidate v ((a, b) :: t) = if (a == v) = false then (a, b) :: invalidate v t else invalidate v t := by
+  rw [invalidate]
+
+theorem inval_mem (v : Nat) : (tlb : TLB) → ∀ w f, (w, f) ∈ invalidate v tlb → (w, f) ∈ tlb ∧ ¬ w = v
+  | [], w, f, m => by rw [inval_nil] at m; cases m
+  | (a, b) :: t, w, f, m => by
+    have ih := inval_mem v t w f
+    rw [inval_cons] at m
+    by_cases c : (a == v) = false
+    · rw [if_pos c] at m
+      cases List.mem_cons.mp m with
+      | inl q =>
+        cases q
+        refine ⟨List.mem_cons_self _ _, fun q => ?_⟩
+        rw [q, Nat.beq_refl] at c; cases c
+      | inr q => exact ⟨List.mem_cons_of_mem _ (ih q).1, (ih q).2⟩
+    · rw [if_neg c] at m
+      exact ⟨List.mem_cons_of_mem _ (ih m).1, (ih m).2⟩
+
+/-- **Remap, then invalidate: the TLB stays consistent.** -/
+theorem remap_ok (pt : PT) (tlb : TLB) (ag : Agrees pt tlb) (v : Nat) (f : Option Nat) :
+    Agrees (remap pt v f) (invalidate v tlb) unfolding remap := by
+  intro w g m
+  have k := inval_mem v tlb w g m
+  show (if w = v then f else pt w) = some g
+  rw [if_neg k.2]
+  exact ag w g k.1
+
+end VM
+end Leecs

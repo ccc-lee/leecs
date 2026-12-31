@@ -131,6 +131,7 @@ lee test         # run tests/
 | `Leecs.Distributed.VectorClock` | vector clocks | strong clock condition: happens-before iff vector ≤ |
 | `Leecs.Algo.MillerRabin` | Miller–Rabin | primes always pass (square roots of 1 are ±1); Carmichael numbers caught |
 | `Leecs.Compiler.CSE` | CSE | available expressions on basic blocks; semantics preserved |
+| `Leecs.OS.VM` | virtual memory | two-level page tables, TLB consistency, isolation |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

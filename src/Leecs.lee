@@ -129,3 +129,4 @@ import Leecs.Coding.CRC
 import Leecs.Distributed.VectorClock
 import Leecs.Algo.MillerRabin
 import Leecs.Compiler.CSE
+import Leecs.OS.VM

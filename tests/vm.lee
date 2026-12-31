@@ -1,0 +1,33 @@
+-- Page tables and a TLB: translations, a two-level table, and the stale entry a missing invalidation leaves.
+import Leecs.OS.VM
+
+open Leecs Leecs.VM
+
+def P : Nat := 256
+def pt0 : PT := fun v => if v = 0 then some 7 else if v = 1 then some 3 else if v = 5 then some 9 else none
+
+def tr (pt : PT) (tlb : TLB) (va : Nat) : Option Nat × TLB := translate P 4 pt tlb va
+
+def r1 := tr pt0 [] 300         -- page 1, offset 44: miss, refill
+def r2 := tr pt0 r1.2 301       -- hit
+def pt1 : PT := remap pt0 1 (some 12)
+def stale := tr pt1 r2.2 301                      -- old TLB: still frame 3
+def fresh := tr pt1 (invalidate 1 r2.2) 301        -- invalidated: frame 12
+
+def E : Nat := 16
+def d0 : Dir := fun _ => none
+def d1 : Dir := set2 E (set2 E (set2 E d0 3 (some 40)) 35 (some 41)) 19 (some 42)
+
+def lines : List String :=
+  [s!"va 300 → {r1.1} (miss), va 301 → {r2.1} (hit), TLB {r2.2}",
+   s!"after remapping page 1 to frame 12: stale TLB gives {stale.1}, walk gives {walk P pt1 301}, with invalidation {fresh.1}",
+   s!"two-level table, pages 3, 35, 19, 4: {[3, 35, 19, 4].map (look2 E d1)}",
+   s!"unmapped va 1000 → {(tr pt0 [] 1000).1}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: va 300 → (some 812) (miss), va 301 → (some 813) (hit), TLB [(1, 3)]
+-- expect: after remapping page 1 to frame 12: stale TLB gives (some 813), walk gives (some 3117), with invalidation (some 3117)
+-- expect: two-level table, pages 3, 35, 19, 4: [(some 40), (some 41), (some 42), none]
+-- expect: unmapped va 1000 → none

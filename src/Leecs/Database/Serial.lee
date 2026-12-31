@@ -1,0 +1,258 @@
+/-! # Conflict serializability
+
+A schedule is a list of operations, each a read or a write of an item by a
+transaction. Two operations conflict when they belong to different
+transactions, touch the same item and one of them writes. The precedence
+graph has an edge `Tᵢ → Tⱼ` when an operation of `Tᵢ` comes before a
+conflicting operation of `Tⱼ`.
+- `edges_complete`: every conflicting pair in the schedule gives an edge;
+- `prec_of_ordered`: a topological order (`Algo.Topo`) puts the source of
+  each edge first;
+- **`serializable`**: when Kahn's algorithm orders the precedence graph, the
+  serial schedule running the transactions in that order contains every
+  operation, keeps every conflicting pair and each transaction's own order:
+  it is conflict-equivalent to the original. A cycle (Kahn fails) is shown
+  in the test to come from a non-serializable schedule. -/
+import Std.Arith
+import Std.List
+import Std.ListLemmas
+import Leecs.Algo.Topo
+
+namespace Leecs
+namespace Serial
+
+open Leecs.Topo (Edges hasEdge Edge Ordered topo topo_ordered topo_mem topo_distinct Distinct)
+
+structure Op where
+  id : Nat
+  txn : Nat
+  write : Bool
+  item : Nat
+
+def conflict (a b : Op) : Bool := decide (a.txn ≠ b.txn) && (decide (a.item = b.item) && (a.write || b.write))
+
+theorem conflict_ne (a b : Op) (c : conflict a b = true) : a.txn ≠ b.txn unfolding conflict := by
+  intro x
+  have c' : (decide (a.txn ≠ b.txn) && (decide (a.item = b.item) && (a.write || b.write))) = true := c
+  rw [x] at c'
+  have d : decide (b.txn ≠ b.txn) = false := by
+    cases hd : decide (b.txn ≠ b.txn) with
+    | false => rfl
+    | true => exact ((of_decide_eq_true hd) rfl).elim
+  rw [d] at c'
+  exact Bool.false_ne_true c'
+
+/-- `a` occurs before `b` in `L`. -/
+def Prec {α : Type} (L : List α) (a b : α) : Prop := ∃ u v, L = u ++ v ∧ a ∈ u ∧ b ∈ v
+
+theorem prec_cons {α : Type} (x : α) (L : List α) (a b : α) (h : Prec L a b) : Prec (x :: L) a b unfolding Prec := by
+  obtain ⟨u, v, e, ma, mb⟩ := h
+  exact ⟨x :: u, v, by rw [e, List.cons_append], List.mem_cons_of_mem x ma, mb⟩
+
+theorem prec_head {α : Type} (x : α) (L : List α) (b : α) (h : b ∈ L) : Prec (x :: L) x b unfolding Prec :=
+  ⟨[x], L, by rw [List.cons_append, List.nil_append], List.mem_cons_self x [], h⟩
+
+theorem prec_left {α : Type} (L M : List α) (a b : α) (h : Prec L a b) : Prec (L ++ M) a b unfolding Prec := by
+  obtain ⟨u, v, e, ma, mb⟩ := h
+  exact ⟨u, v ++ M, by rw [e, List.append_assoc], ma, List.mem_append_left M mb⟩
+
+theorem prec_right {α : Type} (M L : List α) (a b : α) (h : Prec L a b) : Prec (M ++ L) a b unfolding Prec := by
+  obtain ⟨u, v, e, ma, mb⟩ := h
+  exact ⟨M ++ u, v, by rw [e, List.append_assoc], List.mem_append_right M ma, mb⟩
+
+theorem prec_split {α : Type} (L M : List α) (a b : α) (ha : a ∈ L) (hb : b ∈ M) : Prec (L ++ M) a b unfolding Prec :=
+  ⟨L, M, rfl, ha, hb⟩
+
+/-- Inversion: an earlier pair in `x :: L` starts at `x` or lies in `L`. -/
+theorem prec_inv {α : Type} (x : α) (L : List α) (a b : α) (h : Prec (x :: L) a b) :
+    (a = x ∧ b ∈ L) ∨ Prec L a b unfolding Prec := by
+  obtain ⟨u, v, e, ma, mb⟩ := h
+  cases u with
+  | nil => cases ma
+  | cons y u =>
+    rw [List.cons_append] at e
+    cases e
+    cases List.mem_cons.mp ma with
+    | inl k => exact Or.inl ⟨k, List.mem_append_right u mb⟩
+    | inr k => exact Or.inr ⟨u, v, rfl, k, mb⟩
+
+/-! ## The precedence graph -/
+
+def edges : List Op → Edges
+  | [] => []
+  | a :: S => (S.filter (conflict a)).map (fun b => (a.txn, b.txn)) ++ edges S
+
+theorem edges_nil : edges [] = [] := by rw [edges]
+theorem edges_cons (a : Op) (S : List Op) :
+    edges (a :: S) = (S.filter (conflict a)).map (fun b => (a.txn, b.txn)) ++ edges S := by rw [edges]
+
+theorem edges_complete : (S : List Op) → (a b : Op) → Prec S a b → conflict a b = true → (a.txn, b.txn) ∈ edges S
+  | [], a, b, h, _ => by
+    unfold Prec at h
+    obtain ⟨u, v, e, ma, _⟩ := h
+    cases u with
+    | nil => cases ma
+    | cons y u => rw [List.cons_append] at e; cases e
+  | x :: S, a, b, h, c => by
+    rw [edges_cons]
+    cases prec_inv x S a b h with
+    | inl k =>
+      rw [k.1] at c ⊢
+      exact List.mem_append_left _ (List.mem_map.mpr ⟨b, List.mem_filter.mpr ⟨k.2, c⟩, rfl⟩)
+    | inr k => exact List.mem_append_right _ (edges_complete S a b k c)
+
+theorem hasEdge_of_mem : (E : Edges) → (a b : Nat) → (a, b) ∈ E → Edge E a b
+  | [], a, b, m => by cases m
+  | e :: E, a, b, m => by
+    show hasEdge (e :: E) a b = true
+    rw [hasEdge]
+    by_cases c : e.1 = a ∧ e.2 = b
+    · rw [if_pos c]
+    · rw [if_neg c]
+      cases List.mem_cons.mp m with
+      | inl k => rw [← k] at c; exact (c ⟨rfl, rfl⟩).elim
+      | inr k => exact hasEdge_of_mem E a b k
+
+theorem ordered_cons (E : Edges) (x : Nat) (L : List Nat) (h : Ordered E (x :: L)) :
+    (∀ y, y ∈ L → ¬ Edge E y x) ∧ Ordered E L := by
+  rw [Ordered] at h
+  exact h
+
+/-- In a topological order the source of an edge comes first. -/
+theorem prec_of_ordered (E : Edges) : (L : List Nat) → Ordered E L → (a b : Nat) → Edge E a b → a ∈ L → b ∈ L →
+    a ≠ b → Prec L a b
+  | [], _, a, b, _, ma, _, _ => by cases ma
+  | x :: L, ho, a, b, he, ma, mb, ne => by
+    have k := ordered_cons E x L ho
+    by_cases xa : a = x
+    · rw [xa]
+      cases List.mem_cons.mp mb with
+      | inl e => rw [xa] at ne; exact (ne e.symm).elim
+      | inr m => exact prec_head x L b m
+    · by_cases xb : b = x
+      · cases List.mem_cons.mp ma with
+        | inl e => exact (xa e).elim
+        | inr m => rw [xb] at he; exact (k.1 a m he).elim
+      · cases List.mem_cons.mp ma with
+        | inl e => exact (xa e).elim
+        | inr m =>
+          cases List.mem_cons.mp mb with
+          | inl e => exact (xb e).elim
+          | inr m2 => exact prec_cons x L a b (prec_of_ordered E L k.2 a b he m m2 ne)
+
+/-! ## The serial schedule -/
+
+abbrev block (S : List Op) (t : Nat) : List Op := S.filter (fun o => decide (o.txn = t))
+
+def serial (S : List Op) : List Nat → List Op
+  | [] => []
+  | t :: ord => block S t ++ serial S ord
+
+theorem serial_nil (S : List Op) : serial S [] = [] := by rw [serial]
+theorem serial_cons (S : List Op) (t : Nat) (ord : List Nat) : serial S (t :: ord) = block S t ++ serial S ord := by
+  rw [serial]
+
+theorem dec_true {p : Prop} [d : Decidable p] (h : p) : decide p = true := by
+  cases d with
+  | isTrue _ => rfl
+  | isFalse n => exact (n h).elim
+
+theorem mem_block (S : List Op) (a : Op) (h : a ∈ S) : a ∈ block S a.txn :=
+  List.mem_filter.mpr ⟨h, dec_true rfl⟩
+
+theorem mem_serial (S : List Op) (a : Op) (h : a ∈ S) : (ord : List Nat) → a.txn ∈ ord → a ∈ serial S ord
+  | [], m => by cases m
+  | t :: ord, m => by
+    rw [serial_cons]
+    cases List.mem_cons.mp m with
+    | inl e => rw [← e]; exact List.mem_append_left _ (mem_block S a h)
+    | inr k => exact List.mem_append_right _ (mem_serial S a h ord k)
+
+theorem block_txn (S : List Op) (t : Nat) (a : Op) (h : a ∈ block S t) : a.txn = t :=
+  of_decide_eq_true (List.mem_filter.mp h).2
+
+/-- Operations of an earlier transaction come first. -/
+theorem serial_prec (S : List Op) (a b : Op) (ha : a ∈ S) (hb : b ∈ S) :
+    (ord : List Nat) → Prec ord a.txn b.txn → Prec (serial S ord) a b
+  | [], h => by
+    unfold Prec at h
+    obtain ⟨u, v, e, ma, _⟩ := h
+    cases u with
+    | nil => cases ma
+    | cons y u => rw [List.cons_append] at e; cases e
+  | t :: ord, h => by
+    rw [serial_cons]
+    cases prec_inv t ord _ _ h with
+    | inl k =>
+      rw [← k.1]
+      exact prec_split _ _ a b (mem_block S a ha) (mem_serial S b hb ord k.2)
+    | inr k => exact prec_right _ _ a b (serial_prec S a b ha hb ord k)
+
+theorem prec_filter (p : Op → Bool) : (S : List Op) → (a b : Op) → Prec S a b → p a = true → p b = true →
+    Prec (S.filter p) a b
+  | [], a, b, h, _, _ => by
+    unfold Prec at h
+    obtain ⟨u, v, e, ma, _⟩ := h
+    cases u with
+    | nil => cases ma
+    | cons y u => rw [List.cons_append] at e; cases e
+  | x :: S, a, b, h, pa, pb => by
+    cases prec_inv x S a b h with
+    | inl k =>
+      rw [k.1] at pa ⊢
+      rw [List.filter_cons_of_pos S pa]
+      exact prec_head x _ b (List.mem_filter.mpr ⟨k.2, pb⟩)
+    | inr k =>
+      have ih := prec_filter p S a b k pa pb
+      cases hx : p x with
+      | true => rw [List.filter_cons_of_pos S hx]; exact prec_cons x _ a b ih
+      | false =>
+        have nx : ¬ p x = true := by rw [hx]; exact Bool.false_ne_true
+        rw [List.filter_cons_of_neg S nx]
+        exact ih
+
+theorem distinct_cons (t : Nat) (ord : List Nat) (h : Distinct (t :: ord)) : ¬ t ∈ ord ∧ Distinct ord := by
+  rw [Distinct] at h
+  exact h
+
+/-- Each transaction keeps its own order. -/
+theorem serial_same (S : List Op) (a b : Op) (h : Prec S a b) (e : a.txn = b.txn) :
+    (ord : List Nat) → Distinct ord → a.txn ∈ ord → Prec (serial S ord) a b
+  | [], _, m => by cases m
+  | t :: ord, d, m => by
+    rw [serial_cons]
+    have dk := distinct_cons t ord d
+    by_cases ta : a.txn = t
+    · refine prec_left _ _ a b ?_
+      exact prec_filter _ S a b h (dec_true ta) (dec_true (by rw [← e]; exact ta))
+    · cases List.mem_cons.mp m with
+      | inl k => exact (ta k).elim
+      | inr k => exact prec_right _ _ a b (serial_same S a b h e ord dk.2 k)
+
+/-! ## The test -/
+
+abbrev txns (S : List Op) : List Nat := S.map Op.txn
+
+/-- **Conflict serializability**: when the precedence graph has a topological
+order, the serial schedule in that order is conflict-equivalent. -/
+theorem serializable (S : List Op) (ord : List Nat) (h : topo (edges S) (txns S) = some ord) :
+    (∀ a, a ∈ S → a ∈ serial S ord) ∧
+    (∀ a b, Prec S a b → conflict a b = true → Prec (serial S ord) a b) ∧
+    (∀ a b, Prec S a b → a.txn = b.txn → Prec (serial S ord) a b) := by
+  have inOrd : ∀ a, a ∈ S → a.txn ∈ ord := fun a m =>
+    (topo_mem _ _ _ h a.txn).mpr (List.mem_map.mpr ⟨a, m, rfl⟩)
+  have mems : ∀ a b, Prec S a b → a ∈ S ∧ b ∈ S := fun a b p => by
+    unfold Prec at p
+    obtain ⟨u, v, e, ma, mb⟩ := p
+    rw [e]
+    exact ⟨List.mem_append_left v ma, List.mem_append_right u mb⟩
+  refine ⟨fun a m => mem_serial S a m ord (inOrd a m), fun a b p c => ?_, fun a b p e => ?_⟩
+  · have k := mems a b p
+    have ne := conflict_ne a b c
+    exact serial_prec S a b k.1 k.2 ord
+      (prec_of_ordered _ ord (topo_ordered _ _ _ h) _ _ (hasEdge_of_mem _ _ _ (edges_complete S a b p c))
+        (inOrd a k.1) (inOrd b k.2) ne)
+  · exact serial_same S a b p e ord (topo_distinct _ _ _ h) (inOrd a (mems a b p).1)
+
+end Serial
+end Leecs

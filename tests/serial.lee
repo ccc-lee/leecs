@@ -1,0 +1,35 @@
+-- Conflict serializability by the precedence graph.
+import Leecs.Database.Serial
+
+open Leecs Leecs.Serial Leecs.Topo
+
+def r (i t x : Nat) : Op := ⟨i, t, false, x⟩
+def w (i t x : Nat) : Op := ⟨i, t, true, x⟩
+
+def showOp (o : Op) : String := s!"{if o.write then "w" else "r"}{o.txn}({["A", "B", "C"].getD o.item "?"})"
+def showS (S : List Op) : String := String.intercalate " " (S.map showOp)
+
+def report (name : String) (S : List Op) : List String :=
+  let E := edges S
+  match topo E (txns S) with
+  | some ord => [s!"{name}: {showS S}", s!"  edges {E.eraseDups}; serial order {ord}: {showS (serial S ord)}"]
+  | none => [s!"{name}: {showS S}", s!"  edges {E.eraseDups}: cycle, not conflict-serializable"]
+
+/-- r1(A) w1(A) r2(A) w2(A) r1(B) w1(B) r2(B) w2(B): serializable as T1, T2. -/
+def s1 : List Op := [r 0 1 0, w 1 1 0, r 2 2 0, w 3 2 0, r 4 1 1, w 5 1 1, r 6 2 1, w 7 2 1]
+/-- Lost update: r1(A) r2(A) w1(A) w2(A): cycle. -/
+def s2 : List Op := [r 0 1 0, r 1 2 0, w 2 1 0, w 3 2 0]
+/-- Three transactions: T2 → T1 on A, T1 → T3 on B. -/
+def s3 : List Op := [r 0 3 2, w 1 3 2, w 2 2 0, r 3 1 0, w 4 1 1, r 5 3 1]
+
+def lines : List String := report "S1" s1 ++ report "S2" s2 ++ report "S3" s3
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: S1: r1(A) w1(A) r2(A) w2(A) r1(B) w1(B) r2(B) w2(B)
+-- expect:   edges [(1, 2)]; serial order [1, 2]: r1(A) w1(A) r1(B) w1(B) r2(A) w2(A) r2(B) w2(B)
+-- expect: S2: r1(A) r2(A) w1(A) w2(A)
+-- expect:   edges [(1, 2), (2, 1)]: cycle, not conflict-serializable
+-- expect: S3: r3(C) w3(C) w2(A) r1(A) w1(B) r3(B)
+-- expect:   edges [(2, 1), (1, 3)]; serial order [2, 1, 3]: w2(A) r1(A) w1(B) r3(C) w3(C) r3(B)

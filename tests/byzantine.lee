@@ -1,0 +1,40 @@
+-- Byzantine generals: OM(1) with four generals against every single-traitor strategy.
+import Leecs.Distributed.Byzantine
+
+open Leecs Leecs.Byzantine
+
+def bools : List Bool := [false, true]
+
+/-- All runs: (traitor, order, send, relay). -/
+def runs : List (Nat × Bool × (Nat → Bool) × (Nat → Nat → Bool)) :=
+  -- traitorous commander: any three messages
+  (bools.flatMap fun a => bools.flatMap fun b => bools.map fun c =>
+    let s : Nat → Bool := fun i => if i == 1 then a else if i == 2 then b else c
+    (0, true, s, fun i _ => s i)) ++
+  -- traitorous lieutenant t: any relays to its two colleagues
+  ([1, 2, 3].flatMap fun t => bools.flatMap fun v => bools.flatMap fun x => bools.map fun y =>
+    (t, v, fun _ => v, fun i j => if i == t then (if j == o1 t then x else y) else v))
+
+def lts : List Nat := [1, 2, 3]
+
+def ok (r : Nat × Bool × (Nat → Bool) × (Nat → Nat → Bool)) : Bool :=
+  let t := r.1
+  let v := r.2.1
+  let d := decide4 r.2.2.1 r.2.2.2
+  let loyal := lts.filter (fun i => i != t)
+  let ic2 := t == 0 || loyal.all (fun i => d i == v)
+  let ic1 := loyal.all (fun i => loyal.all (fun j => d i == d j))
+  ic1 && ic2
+
+/-- Three generals, each lieutenant obeying the commander's message (`f a b = a`). -/
+def obey (a _ : Bool) : Bool := a
+
+def lines : List String :=
+  [s!"OM(1), four generals: {runs.length} traitor strategies, {(runs.filter ok).length} satisfy IC1 and IC2",
+   s!"three generals, rule \"obey the commander\": a traitorous commander sending true/false gives decisions {obey true false} and {obey false true}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: OM(1), four generals: 32 traitor strategies, 32 satisfy IC1 and IC2
+-- expect: three generals, rule "obey the commander": a traitorous commander sending true/false gives decisions true and false

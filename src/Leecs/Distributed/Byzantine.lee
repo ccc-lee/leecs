@@ -1,0 +1,159 @@
+/-! # The Byzantine generals (Lamport, Shostak and Pease 1982)
+
+A commander (general 0) sends an order `v : Bool` to the lieutenants; one
+general may be a traitor and send anything. In the oral-messages algorithm
+OM(1) each lieutenant relays what it got to the others and takes the
+majority of the three values it holds.
+
+With four generals (`send i`: the commander's message to lieutenant `i`;
+`relay i j`: what lieutenant `i` tells lieutenant `j`), against any single
+traitor:
+- **`om1_validity`**: if the commander is loyal, every loyal lieutenant obeys
+  its order (IC2);
+- **`om1_agreement`**: all loyal lieutenants decide the same (IC1).
+
+With three generals no one-round rule works:
+- **`three_impossible`**: whatever rules `f₁`, `f₂` the two lieutenants use to
+  decide from the commander's message and the other's relay, some single
+  traitor makes them break IC1 or IC2 (two loyal-commander scenarios fix the
+  rules, a third with a traitorous commander splits the lieutenants).
+The general bound `n > 3m` for arbitrary protocols is not proved here. -/
+import Std.Arith
+
+namespace Leecs
+namespace Byzantine
+
+def maj3 : Bool → Bool → Bool → Bool
+  | true, true, _ => true
+  | false, false, _ => false
+  | _, _, c => c
+
+theorem maj_aax (a x : Bool) : maj3 a a x = a := by cases a <;> cases x <;> decide
+theorem maj_axa (a x : Bool) : maj3 a x a = a := by cases a <;> cases x <;> decide
+theorem maj_bac (a b c : Bool) : maj3 b a c = maj3 a b c := by cases a <;> cases b <;> cases c <;> decide
+theorem maj_cab (a b c : Bool) : maj3 c a b = maj3 a b c := by cases a <;> cases b <;> cases c <;> decide
+
+/-! ## OM(1) with four generals -/
+
+/-- The two other lieutenants of lieutenant `i` (lieutenants are 1, 2, 3). -/
+def o1 : Nat → Nat
+  | 1 => 2
+  | _ => 1
+def o2 : Nat → Nat
+  | 3 => 2
+  | _ => 3
+
+/-- Lieutenant `i` decides the majority of its own message and the two relays. -/
+def decide4 (send : Nat → Bool) (relay : Nat → Nat → Bool) (i : Nat) : Bool :=
+  maj3 (send i) (relay (o1 i) i) (relay (o2 i) i)
+
+abbrev Lt (i : Nat) : Prop := i = 1 ∨ i = 2 ∨ i = 3
+
+/-- The traitor is `t` (or nobody, when `t` is not a general): every other
+    general follows the protocol. -/
+structure Honest (t : Nat) (v : Bool) (send : Nat → Bool) (relay : Nat → Nat → Bool) : Prop where
+  cmd : ¬ t = 0 → ∀ i, send i = v
+  lt : ∀ i, ¬ i = t → ∀ j, relay i j = send i
+
+theorem o1_1 : o1 1 = 2 := by decide
+theorem o1_2 : o1 2 = 1 := by decide
+theorem o1_3 : o1 3 = 1 := by decide
+theorem o2_1 : o2 1 = 3 := by decide
+theorem o2_2 : o2 2 = 3 := by decide
+theorem o2_3 : o2 3 = 2 := by decide
+
+/-- **IC2**: a loyal commander is obeyed by every loyal lieutenant. -/
+theorem om1_validity (t : Nat) (v : Bool) (send : Nat → Bool) (relay : Nat → Nat → Bool)
+    (H : Honest t v send relay) (ht : ¬ t = 0) (i : Nat) (hi : Lt i) (li : ¬ i = t) :
+    decide4 send relay i = v unfolding decide4 := by
+  show maj3 (send i) (relay (o1 i) i) (relay (o2 i) i) = v
+  have sv := H.cmd ht
+  -- the two other lieutenants are distinct, so one of them is loyal
+  have key : ∀ j k, ¬ j = k → maj3 (send i) (relay j i) (relay k i) = v := by
+    intro j k ne
+    rw [sv i]
+    by_cases hj : j = t
+    · have hk : ¬ k = t := fun e => ne (hj.trans e.symm)
+      rw [H.lt k hk i, sv k, maj_axa]
+    · rw [H.lt j hj i, sv j, maj_aax]
+  cases hi with
+  | inl e => rw [e] at key ⊢; rw [o1_1, o2_1]; exact key 2 3 (by omega)
+  | inr h =>
+    cases h with
+    | inl e => rw [e] at key ⊢; rw [o1_2, o2_2]; exact key 1 3 (by omega)
+    | inr e => rw [e] at key ⊢; rw [o1_3, o2_3]; exact key 1 2 (by omega)
+
+/-- With a traitorous commander and loyal lieutenants, all three take the same majority. -/
+theorem all_loyal (send : Nat → Bool) (relay : Nat → Nat → Bool) (L : ∀ i j, Lt i → relay i j = send i)
+    (i : Nat) (hi : Lt i) : decide4 send relay i = maj3 (send 1) (send 2) (send 3) unfolding decide4 := by
+  show maj3 (send i) (relay (o1 i) i) (relay (o2 i) i) = maj3 (send 1) (send 2) (send 3)
+  have l1 := L 1 i (Or.inl rfl)
+  have l2 := L 2 i (Or.inr (Or.inl rfl))
+  have l3 := L 3 i (Or.inr (Or.inr rfl))
+  cases hi with
+  | inl e => rw [e, o1_1, o2_1]; rw [e] at l2 l3; rw [l2, l3]
+  | inr h =>
+    cases h with
+    | inl e => rw [e, o1_2, o2_2]; rw [e] at l1 l3; rw [l1, l3, maj_bac]
+    | inr e => rw [e, o1_3, o2_3]; rw [e] at l1 l2; rw [l1, l2, maj_cab]
+
+theorem lt_zero : ¬ Lt 0 := fun h =>
+  h.elim (fun e => by omega) (fun h2 => h2.elim (fun e => by omega) (fun e => by omega))
+
+/-- **IC1**: all loyal lieutenants agree. -/
+theorem om1_agreement (t : Nat) (v : Bool) (send : Nat → Bool) (relay : Nat → Nat → Bool)
+    (H : Honest t v send relay) (i j : Nat) (hi : Lt i) (hj : Lt j) (li : ¬ i = t) (lj : ¬ j = t) :
+    decide4 send relay i = decide4 send relay j := by
+  by_cases ht : t = 0
+  · have L : ∀ a b, Lt a → relay a b = send a := fun a b ha => H.lt a (fun e => by
+      rw [e, ht] at ha; exact lt_zero ha) b
+    rw [all_loyal send relay L i hi, all_loyal send relay L j hj]
+  · rw [om1_validity t v send relay H ht i hi li, om1_validity t v send relay H ht j hj lj]
+
+/-! ## Three generals: no one-round rule works -/
+
+/-- Lieutenants 1 and 2 decide by rules `f₁`, `f₂` from (commander's message, the other's relay). -/
+abbrev Correct3 (f₁ f₂ : Bool → Bool → Bool) : Prop :=
+  ∀ (t : Nat) (v : Bool) (send : Nat → Bool) (relay : Nat → Nat → Bool), Honest t v send relay →
+    (¬ t = 0 → (¬ t = 1 → f₁ (send 1) (relay 2 1) = v) ∧ (¬ t = 2 → f₂ (send 2) (relay 1 2) = v)) ∧
+    (¬ t = 1 → ¬ t = 2 → f₁ (send 1) (relay 2 1) = f₂ (send 2) (relay 1 2))
+
+/-- A commander that sends `a` to lieutenant 1 and `b` to lieutenant 2. -/
+def split (a b : Bool) (i : Nat) : Bool := if i = 1 then a else b
+/-- Every lieutenant relays honestly, except `t`, which relays `x`. -/
+def rel (t : Nat) (x : Bool) (send : Nat → Bool) (i _ : Nat) : Bool := if i = t then x else send i
+
+theorem honest_rel (t : Nat) (v x : Bool) (ht : ¬ t = 0) :
+    Honest t v (fun _ => v) (rel t x (fun _ => v)) unfolding rel :=
+  ⟨fun _ _ => rfl, fun i hi j => by show (if i = t then x else v) = v; rw [if_neg hi]⟩
+
+theorem honest_split (a b : Bool) : Honest 0 a (split a b) (rel 0 a (split a b)) unfolding rel :=
+  ⟨fun h => (h rfl).elim, fun i hi j => by show (if i = 0 then a else split a b i) = split a b i; rw [if_neg hi]⟩
+
+theorem rel_t (t : Nat) (x : Bool) (s : Nat → Bool) (j : Nat) : rel t x s t j = x unfolding rel := by
+  show (if t = t then x else s t) = x; rw [if_pos rfl]
+theorem rel_o (t i : Nat) (x : Bool) (s : Nat → Bool) (j : Nat) (h : ¬ i = t) : rel t x s i j = s i unfolding rel := by
+  show (if i = t then x else s i) = s i; rw [if_neg h]
+theorem split_1 (a b : Bool) : split a b 1 = a unfolding split := by
+  show (if 1 = 1 then a else b) = a; rw [if_pos rfl]
+theorem split_2 (a b : Bool) : split a b 2 = b unfolding split := by
+  show (if 2 = 1 then a else b) = b; rw [if_neg (by omega)]
+
+/-- **No one-round rule tolerates a traitor among three generals.** -/
+theorem three_impossible (f₁ f₂ : Bool → Bool → Bool) : ¬ Correct3 f₁ f₂ := by
+  intro C
+  -- loyal commander says true, traitor 2 relays false: lieutenant 1 obeys
+  have e1 : f₁ true false = true := by
+    have k := ((C 2 true _ _ (honest_rel 2 true false (by omega))).1 (by omega)).1 (by omega)
+    rw [rel_t] at k; exact k
+  -- loyal commander says false, traitor 1 relays true: lieutenant 2 obeys
+  have e2 : f₂ false true = false := by
+    have k := ((C 1 false _ _ (honest_rel 1 false true (by omega))).1 (by omega)).2 (by omega)
+    rw [rel_t] at k; exact k
+  -- traitorous commander tells 1 "true" and 2 "false": they must still agree
+  have e3 := (C 0 true _ _ (honest_split true false)).2 (by omega) (by omega)
+  rw [rel_o 0 2 true _ 1 (by omega), rel_o 0 1 true _ 2 (by omega), split_1, split_2, e1, e2] at e3
+  exact Bool.false_ne_true e3.symm
+
+end Byzantine
+end Leecs

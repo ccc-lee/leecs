@@ -98,6 +98,7 @@ lee test         # 執行 tests/
 | `Leecs.Compiler.SmallStep` | 小步語意 | IMP 小步與大步語意等價；progress 與確定性 |
 | `Leecs.Database.Decompose` | 無損連接分解 | 屬性閉包測試精確（滿足 F 的關係皆無損，否則有反例） |
 | `Leecs.Crypto.OTP` | 一次性密碼本 | 完美保密；Shannon：完美保密需要不少於明文數的金鑰 |
+| `Leecs.Distributed.Byzantine` | 拜占庭將軍 | 四人 OM(1) 正確；三人無單輪規則可行 |
 | `Leecs.Grammar.CFG` | 上下文無關文法、推導樹語意 | `S → aSb \| ε` 恰好產生 aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | 無限制文法、喬姆斯基層級、BFS 產生器 | 算出的改寫都是推導步；產生的字都在語言中 |
 | `Leecs.Grammar.Examples` | aⁿbᵐ、aⁿbⁿ、回文、括號、aⁿbⁿcⁿ、a^(2^k) | 短字上文法 = 辨識器（測試） |

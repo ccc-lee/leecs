@@ -98,6 +98,7 @@ lee test         # run tests/
 | `Leecs.Compiler.SmallStep` | small-step semantics | IMP's small-step and big-step semantics agree; progress and determinism |
 | `Leecs.Database.Decompose` | lossless-join decomposition | the attribute-closure test is exact (lossless for all relations satisfying F, else a lossy instance) |
 | `Leecs.Crypto.OTP` | one-time pad | perfect secrecy; Shannon: perfect secrecy needs as many keys as messages |
+| `Leecs.Distributed.Byzantine` | Byzantine generals | OM(1) with four generals is correct; no one-round rule works for three |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

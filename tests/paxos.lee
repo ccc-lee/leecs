@@ -1,0 +1,43 @@
+-- Paxos: a leader must re-propose the value voted in the highest earlier ballot.
+import Leecs.Distributed.Paxos
+
+open Leecs Leecs.Paxos
+
+/-- The leader's choice for ballot `b` from the reports of quorum `Q`: the value
+    of the highest-ballot vote below `b` among them, or its own proposal. -/
+def leaderValue (votes : List Vote) (Q : List Nat) (b own : Nat) : Nat :=
+  let rs := votes.filter (fun x => Q.contains x.acc && x.bal < b)
+  match rs.foldl (fun (best : Option Vote) x => match best with
+      | some y => if y.bal < x.bal then some x else some y
+      | none => some x) none with
+  | some y => y.val
+  | none => own
+
+def chosenIn (votes : List Vote) (b : Nat) : List Nat :=
+  ((votes.filter (fun x => x.bal == b)).map Vote.val).eraseDups.filter
+    (fun v => 2 * ((votes.filter (fun x => x.bal == b && x.val == v)).map Vote.acc).eraseDups.length > 3)
+
+def showV (votes : List Vote) : String :=
+  String.intercalate ", " (votes.reverse.map (fun x => s!"a{x.acc}:b{x.bal}={x.val}"))
+
+def run : List String :=
+  -- ballot 1: the leader proposes 7; only acceptor 0 votes before the leader fails
+  let v1 : List Vote := [⟨0, 1, 7⟩]
+  -- ballot 2: a leader hears from {1, 2}, who never voted: free to propose its own 8; acceptor 2 votes
+  let x2 := leaderValue v1 [1, 2] 2 8
+  let v2 := ⟨2, 2, x2⟩ :: v1
+  -- ballot 3: a leader hears from {0, 2}: the highest earlier vote is acceptor 2's 8 in ballot 2
+  let x3 := leaderValue v2 [0, 2] 3 9
+  let v3 := ⟨1, 3, x3⟩ :: ⟨0, 3, x3⟩ :: v2
+  [s!"ballot 2 leader (reports from 1, 2) proposes {x2}",
+   s!"ballot 3 leader (reports from 0, 2) proposes {x3}",
+   s!"votes: {showV v3}",
+   s!"chosen in ballot 1: {chosenIn v3 1}, ballot 2: {chosenIn v3 2}, ballot 3: {chosenIn v3 3}"]
+
+def main : IO Unit := do
+  for l in run do
+    IO.println l
+-- expect: ballot 2 leader (reports from 1, 2) proposes 8
+-- expect: ballot 3 leader (reports from 0, 2) proposes 8
+-- expect: votes: a0:b1=7, a2:b2=8, a0:b3=8, a1:b3=8
+-- expect: chosen in ballot 1: [], ballot 2: [], ballot 3: [8]

@@ -102,6 +102,7 @@ lee test         # run tests/
 | `Leecs.RBTree` | red-black trees | Okasaki insertion keeps order and the red-black invariants; height ≤ 2 log₂(n+1) |
 | `Leecs.Crypto.Merkle` | Merkle trees | membership proofs: complete, sound and binding under a collision-free hash |
 | `Leecs.Database.WAL` | write-ahead logging | crash recovery (redo then undo) gives exactly the committed state; idempotent |
+| `Leecs.Distributed.Paxos` | Paxos | safety of Lamport's voting algorithm: two chosen values are equal |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

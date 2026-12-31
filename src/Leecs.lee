@@ -100,3 +100,4 @@ import Leecs.Distributed.Byzantine
 import Leecs.RBTree
 import Leecs.Crypto.Merkle
 import Leecs.Database.WAL
+import Leecs.Distributed.Paxos

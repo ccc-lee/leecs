@@ -1,0 +1,315 @@
+/-! # Paxos: the safety of voting with ballots (Lamport)
+
+Acceptors `0 … n-1` vote for values in numbered ballots; a quorum is a
+strict majority. A value is *chosen* in ballot `b` when a quorum voted for
+it there. This is the abstract algorithm behind single-decree Paxos:
+- `inc a b` (phase 1b): acceptor `a` promises not to vote below `b`;
+- `vote a b v` (phase 2b): `a` votes for `v` in `b ≥ maxBal a`, provided all
+  votes in `b` are for `v` (one leader per ballot) and some quorum `Q`
+  shows `v` safe (`ShowsSafe`, what the leader checks from the phase-1b
+  reports): every member promised `b`, and either none of them voted below
+  `b`, or `v` was voted in the highest ballot `c < b` where one of them voted.
+
+Proved:
+- `quorum_meet`: two quorums share an acceptor (pigeonhole);
+- `safe_mono`: `SafeAt b v` (no other value is or can be chosen in a ballot
+  below `b`) stays true in every step;
+- `shows_safe`: what the leader checks implies `SafeAt`;
+- `reach_inv`: every reachable state satisfies the invariant (votes at most
+  `maxBal`, one value per ballot, every vote safe);
+- **`agreement`**: two chosen values are equal.
+Liveness (a leader eventually succeeds) is not addressed. -/
+import Std.Arith
+import Std.List
+import Leecs.Algo.StableMatching
+
+namespace Leecs
+namespace Paxos
+
+open Leecs.LowerBound (Nodup nodup_nil nodup_cons nodup_append keys keys_length keys_lt)
+open Leecs.StableMatching (pigeon mem_keys)
+
+/-! ## Quorums -/
+
+abbrev Quorum (n : Nat) (Q : List Nat) : Prop := Nodup Q ∧ (∀ a, a ∈ Q → a < n) ∧ n < 2 * Q.length
+
+def memB (x : Nat) : List Nat → Bool
+  | [] => false
+  | y :: l => (y == x) || memB x l
+
+theorem memB_true (x : Nat) : (l : List Nat) → memB x l = true → x ∈ l
+  | [], h => by rw [memB] at h; exact (Bool.false_ne_true h).elim
+  | y :: l, h => by
+    rw [memB] at h
+    cases hy : (y == x) with
+    | true => rw [Nat.eq_of_beq_eq_true _ _ hy]; exact List.mem_cons_self x l
+    | false => rw [hy] at h; exact List.mem_cons_of_mem y (memB_true x l h)
+
+theorem memB_false (x : Nat) : (l : List Nat) → memB x l = false → ¬ x ∈ l
+  | [], _, m => by cases m
+  | y :: l, h, m => by
+    rw [memB] at h
+    cases hy : (y == x) with
+    | true => rw [hy] at h; exact Bool.false_ne_true h.symm
+    | false =>
+      rw [hy] at h
+      cases List.mem_cons.mp m with
+      | inl e => rw [e, Nat.beq_refl] at hy; exact Bool.false_ne_true hy.symm
+      | inr k => exact memB_false x l h k
+
+/-- A common element, if any. -/
+def common (B : List Nat) : List Nat → Option Nat
+  | [] => none
+  | x :: A => if memB x B = true then some x else common B A
+
+theorem common_some (B : List Nat) : (A : List Nat) → (x : Nat) → common B A = some x → x ∈ A ∧ x ∈ B
+  | [], x, h => by rw [common] at h; cases h
+  | y :: A, x, h => by
+    rw [common] at h
+    by_cases hy : memB y B = true
+    · rw [if_pos hy] at h
+      cases h
+      exact ⟨List.mem_cons_self _ A, memB_true _ B hy⟩
+    · rw [if_neg hy] at h
+      have k := common_some B A x h
+      exact ⟨List.mem_cons_of_mem y k.1, k.2⟩
+
+theorem common_none (B : List Nat) : (A : List Nat) → common B A = none → ∀ x, x ∈ A → ¬ x ∈ B
+  | [], _, x, m => by cases m
+  | y :: A, h, x, m => by
+    rw [common] at h
+    by_cases hy : memB y B = true
+    · rw [if_pos hy] at h; cases h
+    · rw [if_neg hy] at h
+      cases List.mem_cons.mp m with
+      | inl e =>
+        rw [e]
+        cases hb : memB y B with
+        | false => exact memB_false y B hb
+        | true => exact (hy hb).elim
+      | inr k => exact common_none B A h x k
+
+/-- **Two quorums meet.** -/
+theorem quorum_meet (n : Nat) (Q₁ Q₂ : List Nat) (h₁ : Quorum n Q₁) (h₂ : Quorum n Q₂) : ∃ a, a ∈ Q₁ ∧ a ∈ Q₂ := by
+  cases hc : common Q₂ Q₁ with
+  | some a => exact ⟨a, (common_some Q₂ Q₁ a hc).1, (common_some Q₂ Q₁ a hc).2⟩
+  | none =>
+    have d := nodup_append Q₁ Q₂ h₁.1 h₂.1 (common_none Q₂ Q₁ hc)
+    have le := Leecs.StableMatching.pigeon (Q₁ ++ Q₂) (keys n) d (fun x m => by
+      cases List.mem_append.mp m with
+      | inl k => exact mem_keys n x (h₁.2.1 x k)
+      | inr k => exact mem_keys n x (h₂.2.1 x k))
+    rw [List.length_append, keys_length] at le
+    have := h₁.2.2
+    have := h₂.2.2
+    omega
+
+theorem quorum_ne (n : Nat) (Q : List Nat) (h : Quorum n Q) : ∃ a, a ∈ Q := by
+  cases Q with
+  | nil => have := h.2.2; rw [List.length_nil] at this; omega
+  | cons a l => exact ⟨a, List.mem_cons_self a l⟩
+
+/-! ## States and the algorithm -/
+
+structure Vote where
+  acc : Nat
+  bal : Nat
+  val : Nat
+
+structure St where
+  votes : List Vote
+  maxBal : Nat → Nat
+
+def upd (f : Nat → Nat) (a b : Nat) : Nat → Nat := fun x => if x = a then b else f x
+
+theorem upd_same (f : Nat → Nat) (a b : Nat) : upd f a b a = b unfolding upd := by
+  show (if a = a then b else f a) = b; rw [if_pos rfl]
+theorem upd_other (f : Nat → Nat) (a b x : Nat) (h : ¬ x = a) : upd f a b x = f x unfolding upd := by
+  show (if x = a then b else f x) = f x; rw [if_neg h]
+
+abbrev VotedFor (s : St) (a c v : Nat) : Prop := ⟨a, c, v⟩ ∈ s.votes
+abbrev DidNotVote (s : St) (a c : Nat) : Prop := ∀ v, ¬ VotedFor s a c v
+abbrev CannotVote (s : St) (a c : Nat) : Prop := c < s.maxBal a ∧ DidNotVote s a c
+
+/-- No value other than `v` is or can be chosen in a ballot below `b`. -/
+abbrev SafeAt (n : Nat) (s : St) (b v : Nat) : Prop :=
+  ∀ c, c < b → ∃ Q, Quorum n Q ∧ ∀ a, a ∈ Q → VotedFor s a c v ∨ CannotVote s a c
+
+/-- What the leader of ballot `b` checks from a quorum's reports. -/
+abbrev ShowsSafe (s : St) (Q : List Nat) (b v : Nat) : Prop :=
+  (∀ a, a ∈ Q → b ≤ s.maxBal a) ∧
+  ((∀ a, a ∈ Q → ∀ d, d < b → DidNotVote s a d) ∨
+   ∃ c, c < b ∧ (∃ a, a ∈ Q ∧ VotedFor s a c v) ∧ ∀ a, a ∈ Q → ∀ d, c < d → d < b → DidNotVote s a d)
+
+inductive Reach (n : Nat) : St → Prop where
+  | init : Reach n ⟨[], fun _ => 0⟩
+  | inc {s : St} (a b : Nat) : Reach n s → s.maxBal a < b → Reach n ⟨s.votes, upd s.maxBal a b⟩
+  | vote {s : St} (a b v : Nat) (Q : List Nat) : Reach n s → s.maxBal a ≤ b →
+      (∀ a' w, VotedFor s a' b w → w = v) → Quorum n Q → ShowsSafe s Q b v →
+      Reach n ⟨⟨a, b, v⟩ :: s.votes, upd s.maxBal a b⟩
+
+abbrev Chosen (n : Nat) (s : St) (b v : Nat) : Prop := ∃ Q, Quorum n Q ∧ ∀ a, a ∈ Q → VotedFor s a b v
+
+/-! ## Stability -/
+
+/-- A step only adds votes and raises `maxBal`, and never adds a vote below an acceptor's `maxBal`. -/
+abbrev Grows (s s' : St) : Prop :=
+  (∀ a c v, VotedFor s a c v → VotedFor s' a c v) ∧ (∀ a, s.maxBal a ≤ s'.maxBal a) ∧
+  (∀ a c v, VotedFor s' a c v → ¬ VotedFor s a c v → s.maxBal a ≤ c)
+
+theorem safe_mono (n : Nat) (s s' : St) (g : Grows s s') (b v : Nat) (h : SafeAt n s b v) : SafeAt n s' b v := by
+  intro c hc
+  obtain ⟨Q, hq, hQ⟩ := h c hc
+  refine ⟨Q, hq, fun a m => ?_⟩
+  cases hQ a m with
+  | inl k => exact Or.inl (g.1 a c v k)
+  | inr k =>
+    refine Or.inr ⟨by have := g.2.1 a; have := k.1; omega, fun w vw => ?_⟩
+    have := g.2.2 a c w vw (k.2 w)
+    have := k.1
+    omega
+
+theorem vote_inj {a b v a' b' v' : Nat} (e : (⟨a, b, v⟩ : Vote) = ⟨a', b', v'⟩) : a = a' ∧ b = b' ∧ v = v' :=
+  ⟨congrArg Vote.acc e, congrArg Vote.bal e, congrArg Vote.val e⟩
+
+theorem grows_inc (s : St) (a b : Nat) (h : s.maxBal a < b) : Grows s ⟨s.votes, upd s.maxBal a b⟩ := by
+  refine ⟨fun _ _ _ k => k, fun x => ?_, fun _ _ _ k nk => (nk k).elim⟩
+  show s.maxBal x ≤ upd s.maxBal a b x
+  by_cases e : x = a
+  · rw [e, upd_same]; omega
+  · rw [upd_other _ a b x e]; omega
+
+theorem grows_vote (s : St) (a b v : Nat) (h : s.maxBal a ≤ b) : Grows s ⟨⟨a, b, v⟩ :: s.votes, upd s.maxBal a b⟩ := by
+  refine ⟨fun _ _ _ k => List.mem_cons_of_mem _ k, fun x => ?_, fun x c w k nk => ?_⟩
+  · show s.maxBal x ≤ upd s.maxBal a b x
+    by_cases e : x = a
+    · rw [e, upd_same]; exact h
+    · rw [upd_other _ a b x e]; omega
+  · cases List.mem_cons.mp k with
+    | inl e =>
+      have q := vote_inj e
+      rw [q.1, q.2.1]; exact h
+    | inr k2 => exact (nk k2).elim
+
+/-! ## The invariant -/
+
+structure Inv (n : Nat) (s : St) : Prop where
+  le : ∀ a c v, VotedFor s a c v → c ≤ s.maxBal a
+  one : ∀ a a' c v w, VotedFor s a c v → VotedFor s a' c w → v = w
+  safe : ∀ a c v, VotedFor s a c v → SafeAt n s c v
+
+/-- Look up `a`'s vote in ballot `c`. -/
+def voteAt (a c : Nat) : List Vote → Option Nat
+  | [] => none
+  | x :: l => if x.acc = a ∧ x.bal = c then some x.val else voteAt a c l
+
+theorem voteAt_some (a c w : Nat) : (l : List Vote) → voteAt a c l = some w → ⟨a, c, w⟩ ∈ l
+  | [], h => by rw [voteAt] at h; cases h
+  | x :: l, h => by
+    rw [voteAt] at h
+    by_cases hx : x.acc = a ∧ x.bal = c
+    · rw [if_pos hx] at h
+      cases h
+      have e : x = ⟨a, c, x.val⟩ := by
+        cases x with
+        | mk p q r => rw [← hx.1, ← hx.2]
+      rw [← e]; exact List.mem_cons_self x l
+    · rw [if_neg hx] at h; exact List.mem_cons_of_mem x (voteAt_some a c w l h)
+
+theorem voteAt_none (a c : Nat) : (l : List Vote) → voteAt a c l = none → ∀ w, ¬ (⟨a, c, w⟩ : Vote) ∈ l
+  | [], _, w, m => by cases m
+  | x :: l, h, w, m => by
+    rw [voteAt] at h
+    by_cases hx : x.acc = a ∧ x.bal = c
+    · rw [if_pos hx] at h; cases h
+    · rw [if_neg hx] at h
+      cases List.mem_cons.mp m with
+      | inl e => rw [← e] at hx; exact hx ⟨rfl, rfl⟩
+      | inr k => exact voteAt_none a c l h w k
+
+/-- **What the leader checks is enough.** -/
+theorem shows_safe (n : Nat) (s : St) (I : Inv n s) (Q : List Nat) (hq : Quorum n Q) (b v : Nat)
+    (h : ShowsSafe s Q b v) : SafeAt n s b v := by
+  intro c hc
+  cases h.2 with
+  | inl none =>
+    exact ⟨Q, hq, fun a m => Or.inr ⟨by have := h.1 a m; omega, none a m c hc⟩⟩
+  | inr some =>
+    obtain ⟨c₀, hc₀, ⟨a₀, m₀, v₀⟩, quiet⟩ := some
+    by_cases lt : c < c₀
+    · exact I.safe a₀ c₀ v v₀ c lt
+    · by_cases eq : c = c₀
+      · rw [eq]
+        refine ⟨Q, hq, fun a m => ?_⟩
+        cases hv : voteAt a c₀ s.votes with
+        | some w =>
+          have vw := voteAt_some a c₀ w s.votes hv
+          rw [I.one a a₀ c₀ w v vw v₀] at vw
+          exact Or.inl vw
+        | none => exact Or.inr ⟨by have := h.1 a m; omega, voteAt_none a c₀ s.votes hv⟩
+      · exact ⟨Q, hq, fun a m => Or.inr ⟨by have := h.1 a m; omega, quiet a m c (by omega) hc⟩⟩
+
+/-- **Every reachable state satisfies the invariant.** -/
+theorem reach_inv (n : Nat) (s : St) (r : Reach n s) : Inv n s := by
+  induction r with
+  | init => exact ⟨fun _ _ _ k => by cases k, fun _ _ _ _ _ k => by cases k, fun _ _ _ k => by cases k⟩
+  | @inc s a b r hb I =>
+    have g := grows_inc s a b hb
+    exact ⟨fun x c v k => by have := I.le x c v k; have := g.2.1 x; omega,
+      fun x y c v w k1 k2 => I.one x y c v w k1 k2,
+      fun x c v k => safe_mono n s _ g c v (I.safe x c v k)⟩
+  | @vote s a b v Q r hb one hq sh I =>
+    have g := grows_vote s a b v hb
+    have newsafe := safe_mono n s _ g b v (shows_safe n s I Q hq b v sh)
+    refine ⟨fun x c w k => ?_, fun x y c w u k1 k2 => ?_, fun x c w k => ?_⟩
+    · cases List.mem_cons.mp k with
+      | inl e =>
+        have q := vote_inj e
+        show c ≤ upd s.maxBal a b x
+        rw [← q.1, ← q.2.1, upd_same]; omega
+      | inr k2 => have := I.le x c w k2; have := g.2.1 x; omega
+    · cases List.mem_cons.mp k1 with
+      | inl e1 =>
+        have q1 := vote_inj e1
+        cases List.mem_cons.mp k2 with
+        | inl e2 => have q2 := vote_inj e2; exact q1.2.2.trans q2.2.2.symm
+        | inr k3 => rw [q1.2.1] at k3; exact q1.2.2.trans (one y u k3).symm
+      | inr k3 =>
+        cases List.mem_cons.mp k2 with
+        | inl e2 => have q2 := vote_inj e2; rw [q2.2.1] at k3; exact (one x w k3).trans q2.2.2.symm
+        | inr k4 => exact I.one x y c w u k3 k4
+    · cases List.mem_cons.mp k with
+      | inl e => have q := vote_inj e; rw [q.2.1, q.2.2]; exact newsafe
+      | inr k2 => exact safe_mono n s _ g c w (I.safe x c w k2)
+
+/-! ## Agreement -/
+
+theorem agree_lt (n : Nat) (s : St) (I : Inv n s) (b₁ b₂ v w : Nat) (lt : b₁ < b₂)
+    (c₁ : Chosen n s b₁ v) (c₂ : Chosen n s b₂ w) : v = w := by
+  obtain ⟨Q₁, h₁, v₁⟩ := c₁
+  obtain ⟨Q₂, h₂, v₂⟩ := c₂
+  obtain ⟨a₂, m₂⟩ := quorum_ne n Q₂ h₂
+  obtain ⟨Q, hq, hQ⟩ := I.safe a₂ b₂ w (v₂ a₂ m₂) b₁ lt
+  obtain ⟨a, ma₁, ma⟩ := quorum_meet n Q₁ Q h₁ hq
+  cases hQ a ma with
+  | inl k => exact I.one a a b₁ v w (v₁ a ma₁) k
+  | inr k => exact (k.2 v (v₁ a ma₁)).elim
+
+/-- **Agreement**: in any reachable state, two chosen values are equal. -/
+theorem agreement (n : Nat) (s : St) (r : Reach n s) (b₁ b₂ v w : Nat)
+    (c₁ : Chosen n s b₁ v) (c₂ : Chosen n s b₂ w) : v = w := by
+  have I := reach_inv n s r
+  by_cases lt : b₁ < b₂
+  · exact agree_lt n s I b₁ b₂ v w lt c₁ c₂
+  · by_cases gt : b₂ < b₁
+    · exact (agree_lt n s I b₂ b₁ w v gt c₂ c₁).symm
+    · have e : b₁ = b₂ := by omega
+      obtain ⟨Q₁, h₁, v₁⟩ := c₁
+      obtain ⟨Q₂, h₂, v₂⟩ := c₂
+      obtain ⟨a, m₁, m₂⟩ := quorum_meet n Q₁ Q₂ h₁ h₂
+      have k := v₁ a m₁
+      rw [e] at k
+      exact I.one a a b₂ v w k (v₂ a m₂)
+
+end Paxos
+end Leecs

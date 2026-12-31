@@ -176,7 +176,7 @@ theorem shannon (K M : List Nat) (k₀ m₀ : Nat) (hk : k₀ ∈ K) (hm : m₀ 
     have eb := (sp b mb).2
     rw [e] at ea
     exact dec _ a b (sp b mb).1 ma mb (ea.trans eb.symm)
-  have le := pigeon (M.map (fun m => pick E m (E k₀ m₀) K)) K (nodup_map _ M nd inj) (fun x mx => by
+  have le := Leecs.StableMatching.pigeon (M.map (fun m => pick E m (E k₀ m₀) K)) K (nodup_map _ M nd inj) (fun x mx => by
     obtain ⟨y, my, e⟩ := List.mem_map.mp mx
     rw [← e]; exact (sp y my).1)
   rw [List.length_map] at le

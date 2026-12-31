@@ -1,0 +1,263 @@
+/-! # Semaphores: the bounded buffer
+
+A producer and a consumer share a buffer of `N` slots, guarded by three
+semaphores (Dijkstra 1965): `empty` (free slots, starts at `N`), `full`
+(filled slots, starts at 0) and `mutex` (starts at 1). `P` waits while the
+counter is 0, then decrements it; `V` increments it.
+
+    producer: P(empty) P(mutex) put V(mutex) V(full)
+    consumer: P(full)  P(mutex) take V(mutex) V(empty)
+
+The producer puts `0, 1, 2, …`; the consumer appends what it takes to `out`.
+Any interleaving of the two is a `Step`; `Reach N` is the reachable set.
+- `inv_step`: four counting invariants hold in every reachable state;
+- **`safe`**: the buffer never holds more than `N` items, `take` never finds
+  it empty, the two critical sections never overlap, and `out ++ buf` is
+  `0, 1, …, next-1` (nothing lost, duplicated or reordered);
+- **`no_deadlock`**: with `N ≥ 1` some process can always move. -/
+import Std.Arith
+import Std.List
+
+namespace Leecs
+namespace Semaphore
+
+structure St where
+  empty : Nat
+  full : Nat
+  mutex : Nat
+  pc : Nat
+  pq : Nat
+  buf : List Nat
+  next : Nat
+  out : List Nat
+
+def upto : Nat → List Nat
+  | 0 => []
+  | n + 1 => upto n ++ [n]
+
+/-- Producer holds a slot it has not filled yet (between `P(empty)` and `put`). -/
+def a12 : Nat → Nat
+  | 1 => 1
+  | 2 => 1
+  | _ => 0
+/-- Inside the critical section. -/
+def a23 : Nat → Nat
+  | 2 => 1
+  | 3 => 1
+  | _ => 0
+/-- Producer filled a slot not yet announced (between `put` and `V(full)`). -/
+def a34 : Nat → Nat
+  | 3 => 1
+  | 4 => 1
+  | _ => 0
+
+inductive Step : St → St → Prop where
+  | pEmpty {s : St} : s.pc = 0 → 0 < s.empty →
+      Step s ⟨s.empty - 1, s.full, s.mutex, 1, s.pq, s.buf, s.next, s.out⟩
+  | pMutex {s : St} : s.pc = 1 → 0 < s.mutex → Step s ⟨s.empty, s.full, s.mutex - 1, 2, s.pq, s.buf, s.next, s.out⟩
+  | pPut {s : St} : s.pc = 2 → Step s ⟨s.empty, s.full, s.mutex, 3, s.pq, s.buf ++ [s.next], s.next + 1, s.out⟩
+  | pUnlock {s : St} : s.pc = 3 → Step s ⟨s.empty, s.full, s.mutex + 1, 4, s.pq, s.buf, s.next, s.out⟩
+  | pFull {s : St} : s.pc = 4 → Step s ⟨s.empty, s.full + 1, s.mutex, 0, s.pq, s.buf, s.next, s.out⟩
+  | cFull {s : St} : s.pq = 0 → 0 < s.full → Step s ⟨s.empty, s.full - 1, s.mutex, s.pc, 1, s.buf, s.next, s.out⟩
+  | cMutex {s : St} : s.pq = 1 → 0 < s.mutex → Step s ⟨s.empty, s.full, s.mutex - 1, s.pc, 2, s.buf, s.next, s.out⟩
+  | cTake {s : St} {x : Nat} {rest : List Nat} : s.pq = 2 → s.buf = x :: rest →
+      Step s ⟨s.empty, s.full, s.mutex, s.pc, 3, rest, s.next, s.out ++ [x]⟩
+  | cUnlock {s : St} : s.pq = 3 → Step s ⟨s.empty, s.full, s.mutex + 1, s.pc, 4, s.buf, s.next, s.out⟩
+  | cEmpty {s : St} : s.pq = 4 → Step s ⟨s.empty + 1, s.full, s.mutex, s.pc, 0, s.buf, s.next, s.out⟩
+
+def init (N : Nat) : St := ⟨N, 0, 1, 0, 0, [], 0, []⟩
+
+inductive Reach (N : Nat) : St → Prop where
+  | init : Reach N (init N)
+  | step {s t : St} : Reach N s → Step s t → Reach N t
+
+/-- The invariants; `pc`, `pq` stay below 5. -/
+abbrev Inv (N : Nat) (s : St) : Prop :=
+  s.mutex + a23 s.pc + a23 s.pq = 1 ∧
+  s.empty + s.buf.length + a12 s.pc + a34 s.pq = N ∧
+  s.full + a34 s.pc + a12 s.pq = s.buf.length ∧
+  s.out ++ s.buf = upto s.next ∧ s.pc < 5 ∧ s.pq < 5
+
+theorem a12_0 : a12 0 = 0 := by decide
+theorem a12_1 : a12 1 = 1 := by decide
+theorem a12_2 : a12 2 = 1 := by decide
+theorem a12_3 : a12 3 = 0 := by decide
+theorem a12_4 : a12 4 = 0 := by decide
+theorem a23_0 : a23 0 = 0 := by decide
+theorem a23_1 : a23 1 = 0 := by decide
+theorem a23_2 : a23 2 = 1 := by decide
+theorem a23_3 : a23 3 = 1 := by decide
+theorem a23_4 : a23 4 = 0 := by decide
+theorem a34_0 : a34 0 = 0 := by decide
+theorem a34_1 : a34 1 = 0 := by decide
+theorem a34_2 : a34 2 = 0 := by decide
+theorem a34_3 : a34 3 = 1 := by decide
+theorem a34_4 : a34 4 = 1 := by decide
+
+theorem upto_succ (n : Nat) : upto (n + 1) = upto n ++ [n] := by rw [upto]
+
+theorem inv_init (N : Nat) : Inv N (init N) unfolding init := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+  · show 1 + a23 0 + a23 0 = 1; rw [a23_0] <;> omega
+  · show N + ([] : List Nat).length + a12 0 + a34 0 = N; rw [a12_0, a34_0, List.length_nil] <;> omega
+  · show 0 + a34 0 + a12 0 = ([] : List Nat).length; rw [a12_0, a34_0, List.length_nil] <;> omega
+  · show ([] : List Nat) ++ [] = upto 0; rw [upto, List.nil_append]
+  · show 0 < 5; omega
+  · show 0 < 5; omega
+
+theorem inv_step (N : Nat) {s t : St} (h : Step s t) (iv : Inv N s) : Inv N t := by
+  obtain ⟨i1, i2, i3, i4, i5, i6⟩ := iv
+  induction h with
+  | @pEmpty s hp he =>
+    simp only [hp, a23_0, a12_0, a34_0] at i1 i2 i3
+    refine ⟨?_, ?_, ?_, i4, by show 1 < 5; omega, i6⟩
+    · show s.mutex + a23 1 + a23 s.pq = 1; rw [a23_1] <;> omega
+    · show s.empty - 1 + s.buf.length + a12 1 + a34 s.pq = N; rw [a12_1] <;> omega
+    · show s.full + a34 1 + a12 s.pq = s.buf.length; rw [a34_1] <;> omega
+  | @pMutex s hp hm =>
+    simp only [hp, a23_1, a12_1, a34_1] at i1 i2 i3
+    refine ⟨?_, ?_, ?_, i4, by show 2 < 5; omega, i6⟩
+    · show s.mutex - 1 + a23 2 + a23 s.pq = 1; rw [a23_2] <;> omega
+    · show s.empty + s.buf.length + a12 2 + a34 s.pq = N; rw [a12_2] <;> omega
+    · show s.full + a34 2 + a12 s.pq = s.buf.length; rw [a34_2] <;> omega
+  | @pPut s hp =>
+    simp only [hp, a23_2, a12_2, a34_2] at i1 i2 i3
+    refine ⟨?_, ?_, ?_, ?_, by show 3 < 5; omega, i6⟩
+    · show s.mutex + a23 3 + a23 s.pq = 1; rw [a23_3] <;> omega
+    · show s.empty + (s.buf ++ [s.next]).length + a12 3 + a34 s.pq = N
+      rw [a12_3, List.length_append, List.length_cons, List.length_nil] <;> omega
+    · show s.full + a34 3 + a12 s.pq = (s.buf ++ [s.next]).length
+      rw [a34_3, List.length_append, List.length_cons, List.length_nil] <;> omega
+    · show s.out ++ (s.buf ++ [s.next]) = upto (s.next + 1)
+      rw [upto_succ, ← List.append_assoc, i4]
+  | @pUnlock s hp =>
+    simp only [hp, a23_3, a12_3, a34_3] at i1 i2 i3
+    refine ⟨?_, ?_, ?_, i4, by show 4 < 5; omega, i6⟩
+    · show s.mutex + 1 + a23 4 + a23 s.pq = 1; rw [a23_4] <;> omega
+    · show s.empty + s.buf.length + a12 4 + a34 s.pq = N; rw [a12_4] <;> omega
+    · show s.full + a34 4 + a12 s.pq = s.buf.length; rw [a34_4] <;> omega
+  | @pFull s hp =>
+    simp only [hp, a23_4, a12_4, a34_4] at i1 i2 i3
+    refine ⟨?_, ?_, ?_, i4, by show 0 < 5; omega, i6⟩
+    · show s.mutex + a23 0 + a23 s.pq = 1; rw [a23_0] <;> omega
+    · show s.empty + s.buf.length + a12 0 + a34 s.pq = N; rw [a12_0] <;> omega
+    · show s.full + 1 + a34 0 + a12 s.pq = s.buf.length; rw [a34_0] <;> omega
+  | @cFull s hq hf =>
+    simp only [hq, a23_0, a12_0, a34_0] at i1 i2 i3
+    refine ⟨?_, ?_, ?_, i4, i5, by show 1 < 5; omega⟩
+    · show s.mutex + a23 s.pc + a23 1 = 1; rw [a23_1] <;> omega
+    · show s.empty + s.buf.length + a12 s.pc + a34 1 = N; rw [a34_1] <;> omega
+    · show s.full - 1 + a34 s.pc + a12 1 = s.buf.length; rw [a12_1] <;> omega
+  | @cMutex s hq hm =>
+    simp only [hq, a23_1, a12_1, a34_1] at i1 i2 i3
+    refine ⟨?_, ?_, ?_, i4, i5, by show 2 < 5; omega⟩
+    · show s.mutex - 1 + a23 s.pc + a23 2 = 1; rw [a23_2] <;> omega
+    · show s.empty + s.buf.length + a12 s.pc + a34 2 = N; rw [a34_2] <;> omega
+    · show s.full + a34 s.pc + a12 2 = s.buf.length; rw [a12_2] <;> omega
+  | @cTake s x rest hq hb =>
+    simp only [hq, a23_2, a12_2, a34_2] at i1 i2 i3
+    rw [hb, List.length_cons] at i2 i3
+    rw [hb] at i4
+    refine ⟨?_, ?_, ?_, ?_, i5, by show 3 < 5; omega⟩
+    · show s.mutex + a23 s.pc + a23 3 = 1; rw [a23_3] <;> omega
+    · show s.empty + rest.length + a12 s.pc + a34 3 = N; rw [a34_3] <;> omega
+    · show s.full + a34 s.pc + a12 3 = rest.length; rw [a12_3] <;> omega
+    · show s.out ++ [x] ++ rest = upto s.next
+      rw [List.append_assoc, List.cons_append, List.nil_append]; exact i4
+  | @cUnlock s hq =>
+    simp only [hq, a23_3, a12_3, a34_3] at i1 i2 i3
+    refine ⟨?_, ?_, ?_, i4, i5, by show 4 < 5; omega⟩
+    · show s.mutex + 1 + a23 s.pc + a23 4 = 1; rw [a23_4] <;> omega
+    · show s.empty + s.buf.length + a12 s.pc + a34 4 = N; rw [a34_4] <;> omega
+    · show s.full + a34 s.pc + a12 4 = s.buf.length; rw [a12_4] <;> omega
+  | @cEmpty s hq =>
+    simp only [hq, a23_4, a12_4, a34_4] at i1 i2 i3
+    refine ⟨?_, ?_, ?_, i4, i5, by show 0 < 5; omega⟩
+    · show s.mutex + a23 s.pc + a23 0 = 1; rw [a23_0] <;> omega
+    · show s.empty + 1 + s.buf.length + a12 s.pc + a34 0 = N; rw [a34_0] <;> omega
+    · show s.full + a34 s.pc + a12 0 = s.buf.length; rw [a12_0] <;> omega
+
+theorem reach_inv (N : Nat) {s : St} (h : Reach N s) : Inv N s := by
+  induction h with
+  | init => exact inv_init N
+  | step _ st ih => exact inv_step N st ih
+
+theorem a23_one (k : Nat) (hk : k < 5) (h : a23 k = 1) : k = 2 ∨ k = 3 := by
+  by_cases h0 : k = 0
+  · rw [h0, a23_0] at h; omega
+  · by_cases h1 : k = 1
+    · rw [h1, a23_1] at h; omega
+    · by_cases h4 : k = 4
+      · rw [h4, a23_4] at h; omega
+      · omega
+
+/-- **Safety of the bounded buffer.** -/
+theorem safe (N : Nat) {s : St} (h : Reach N s) :
+    s.buf.length ≤ N ∧ (s.pq = 2 → s.buf ≠ []) ∧ ¬ ((s.pc = 2 ∨ s.pc = 3) ∧ (s.pq = 2 ∨ s.pq = 3)) ∧
+    s.out ++ s.buf = upto s.next := by
+  obtain ⟨i1, i2, i3, i4, i5, i6⟩ := reach_inv N h
+  refine ⟨by omega, fun hq e => ?_, fun ⟨c1, c2⟩ => ?_, i4⟩
+  · rw [hq, a12_2, e, List.length_nil] at i3; omega
+  · have x : a23 s.pc = 1 := by
+      cases c1 with
+      | inl e => rw [e, a23_2]
+      | inr e => rw [e, a23_3]
+    have y : a23 s.pq = 1 := by
+      cases c2 with
+      | inl e => rw [e, a23_2]
+      | inr e => rw [e, a23_3]
+    omega
+
+theorem take_ok (s : St) (hq : s.pq = 2) (hb : s.buf ≠ []) : ∃ t, Step s t := by
+  cases e : s.buf with
+  | nil => exact (hb e).elim
+  | cons x rest => exact ⟨_, Step.cTake hq e⟩
+
+/-- Some consumer move is possible when the producer is stuck at `pc = 0` or `pc = 1`. -/
+theorem consumer_moves (N : Nat) (s : St) (iv : Inv N s) (hN : 1 ≤ N) (hp : s.pc = 0 ∨ s.pc = 1)
+    (stuck : (s.pc = 0 → s.empty = 0) ∧ (s.pc = 1 → s.mutex = 0)) : ∃ t, Step s t := by
+  obtain ⟨i1, i2, i3, i4, i5, i6⟩ := iv
+  have hb : s.pq = 2 → s.buf ≠ [] := fun hq e => by rw [hq, a12_2, e, List.length_nil] at i3; omega
+  by_cases q0 : s.pq = 0
+  · simp only [q0, a34_0, a12_0, a23_0] at i1 i2 i3
+    cases hp with
+    | inl p0 =>
+      simp only [p0, a12_0, a34_0] at i1 i2 i3
+      have := stuck.1 p0
+      exact ⟨_, Step.cFull q0 (by omega)⟩
+    | inr p1 =>
+      rw [p1, a23_1] at i1
+      have := stuck.2 p1
+      omega
+  · by_cases q1 : s.pq = 1
+    · rw [q1, a23_1] at i1
+      cases hp with
+      | inl p0 => rw [p0, a23_0] at i1; exact ⟨_, Step.cMutex q1 (by omega)⟩
+      | inr p1 => rw [p1, a23_1] at i1; have := stuck.2 p1; omega
+    · by_cases q2 : s.pq = 2
+      · exact take_ok s q2 (hb q2)
+      · by_cases q3 : s.pq = 3
+        · exact ⟨_, Step.cUnlock q3⟩
+        · exact ⟨_, Step.cEmpty (by omega)⟩
+
+/-- **No deadlock**: with at least one slot, some process can always move. -/
+theorem no_deadlock (N : Nat) (hN : 1 ≤ N) {s : St} (h : Reach N s) : ∃ t, Step s t := by
+  have iv := reach_inv N h
+  have i5 := iv.2.2.2.2.1
+  by_cases p2 : s.pc = 2
+  · exact ⟨_, Step.pPut p2⟩
+  · by_cases p3 : s.pc = 3
+    · exact ⟨_, Step.pUnlock p3⟩
+    · by_cases p4 : s.pc = 4
+      · exact ⟨_, Step.pFull p4⟩
+      · by_cases p0 : s.pc = 0
+        · by_cases e : 0 < s.empty
+          · exact ⟨_, Step.pEmpty p0 e⟩
+          · exact consumer_moves N s iv hN (Or.inl p0) ⟨fun _ => by omega, fun q => by omega⟩
+        · have p1 : s.pc = 1 := by omega
+          by_cases m : 0 < s.mutex
+          · exact ⟨_, Step.pMutex p1 m⟩
+          · exact consumer_moves N s iv hN (Or.inr p1) ⟨fun q => by omega, fun _ => by omega⟩
+
+end Semaphore
+end Leecs

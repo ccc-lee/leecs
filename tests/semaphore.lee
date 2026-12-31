@@ -1,0 +1,47 @@
+-- Bounded buffer with semaphores: random interleavings, buffer within bounds, FIFO output, never stuck.
+import Leecs.OS.Semaphore
+
+open Leecs Leecs.Semaphore
+
+def prodMove (s : St) : Option St :=
+  if s.pc = 0 then (if 0 < s.empty then some ⟨s.empty - 1, s.full, s.mutex, 1, s.pq, s.buf, s.next, s.out⟩ else none)
+  else if s.pc = 1 then (if 0 < s.mutex then some ⟨s.empty, s.full, s.mutex - 1, 2, s.pq, s.buf, s.next, s.out⟩ else none)
+  else if s.pc = 2 then some ⟨s.empty, s.full, s.mutex, 3, s.pq, s.buf ++ [s.next], s.next + 1, s.out⟩
+  else if s.pc = 3 then some ⟨s.empty, s.full, s.mutex + 1, 4, s.pq, s.buf, s.next, s.out⟩
+  else some ⟨s.empty, s.full + 1, s.mutex, 0, s.pq, s.buf, s.next, s.out⟩
+
+def consMove (s : St) : Option St :=
+  if s.pq = 0 then (if 0 < s.full then some ⟨s.empty, s.full - 1, s.mutex, s.pc, 1, s.buf, s.next, s.out⟩ else none)
+  else if s.pq = 1 then (if 0 < s.mutex then some ⟨s.empty, s.full, s.mutex - 1, s.pc, 2, s.buf, s.next, s.out⟩ else none)
+  else if s.pq = 2 then (match s.buf with
+    | x :: rest => some ⟨s.empty, s.full, s.mutex, s.pc, 3, rest, s.next, s.out ++ [x]⟩
+    | [] => none)
+  else if s.pq = 3 then some ⟨s.empty, s.full, s.mutex + 1, s.pc, 4, s.buf, s.next, s.out⟩
+  else some ⟨s.empty + 1, s.full, s.mutex, s.pc, 0, s.buf, s.next, s.out⟩
+
+/-- Run `k` steps; the scheduler prefers the producer when `seed` says so; counts stuck states and the largest buffer. -/
+def sim : Nat → Nat → St → Nat → Nat → St × Nat × Nat
+  | 0, _, s, stuck, mx => (s, stuck, mx)
+  | k + 1, seed, s, stuck, mx =>
+    let first := if (seed / 7) % 3 == 0 then consMove s else prodMove s
+    let other := if (seed / 7) % 3 == 0 then prodMove s else consMove s
+    let seed' := (seed * 1103515245 + 12345) % 2147483648
+    match first with
+    | some t => sim k seed' t stuck (if mx < t.buf.length then t.buf.length else mx)
+    | none => match other with
+      | some t => sim k seed' t stuck (if mx < t.buf.length then t.buf.length else mx)
+      | none => sim k seed' s (stuck + 1) mx
+
+def r := sim 2000 42 (init 3) 0 0
+
+def lines : List String :=
+  [s!"N = 3, 2000 steps: produced {r.1.next}, consumed {r.1.out.length}, largest buffer {r.2.2}, stuck states {r.2.1}",
+   s!"output is 0, 1, 2, … in order: {r.1.out ++ r.1.buf == upto r.1.next}",
+   s!"first ten taken: {r.1.out.take 10}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: N = 3, 2000 steps: produced 201, consumed 199, largest buffer 3, stuck states 0
+-- expect: output is 0, 1, 2, … in order: true
+-- expect: first ten taken: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]

@@ -8,7 +8,9 @@ A family of hash functions `hs : List (Nat → Nat)` maps items to cells.
 - **Count–Min** (Cormode, Muthukrishnan 2005): one row of counters per hash
   function; `estimate` takes the minimum over the rows. **`cm_upper`**: the
   estimate is at least the true count; **`cm_exact`**: when no other item
-  collides with `x` in some row, the estimate equals the count. -/
+  collides with `x` in some row, the estimate equals the count.
+`Algo.Hashing` has the same structures with hashes reduced modulo the table
+size; this module takes the cells directly and adds `cm_exact`. -/
 import Std.Arith
 import Std.List
 

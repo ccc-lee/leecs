@@ -1,0 +1,25 @@
+-- Amortized costs: a binary counter and a batched queue.
+import Leecs.Algo.Amortized
+
+open Leecs Leecs.Amortized
+
+def bits (c : List Bool) : String := String.join (c.reverse.map (fun b => if b then "1" else "0"))
+
+def maxFlip (k : Nat) : Nat := ((List.range k).map (fun i => flips (ctr i))).foldl Nat.max 0
+
+/-- Push 1..n, then pop everything, repeated twice. -/
+def ops (n : Nat) : List (Option Nat) :=
+  let one := (List.range n).map some ++ (List.range n).map (fun _ => none)
+  one ++ one
+
+def lines : List String :=
+  [s!"counter after 1000 increments: {bits (ctr 1000)} = {val (ctr 1000)}",
+   s!"total flips for 1000 increments: {total 1000} (bound 2000), worst single increment: {maxFlip 1000}",
+   s!"queue: {(ops 50).length} operations cost {(runQ Queue.empty (ops 50) 0).2} (bound {2 * (ops 50).length})"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: counter after 1000 increments: 1111101000 = 1000
+-- expect: total flips for 1000 increments: 1994 (bound 2000), worst single increment: 10
+-- expect: queue: 200 operations cost 300 (bound 400)

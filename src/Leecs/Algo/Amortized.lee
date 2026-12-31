@@ -1,0 +1,199 @@
+/-! # Amortized analysis with potential functions
+
+**Binary counter** (least significant bit first). An increment flips the
+trailing ones and one zero; its cost is the number of flipped bits.
+- `val_inc`: an increment adds one; `val_ctr`: `k` increments from zero give `k`;
+- `inc_amortized`: cost + Φ(after) = Φ(before) + 2, with Φ = number of ones;
+- **`counter_total`**: `k` increments from zero cost at most `2k` bit flips
+  in total, though a single one may cost `log k`.
+
+**Batched queue** (`Leecs.Queue`): push costs 1; pop costs 1, plus the length
+of the back list when it must be reversed.
+- `step_state`: the cost model follows `Queue.push`/`Queue.pop?`;
+- `step_amortized`: cost + Φ(after) ≤ Φ(before) + 2, with Φ = length of the back list;
+- **`queue_total`**: any `m` operations from the empty queue cost at most `2m`. -/
+import Std.Arith
+import Std.List
+import Leecs.Queue
+
+namespace Leecs
+namespace Amortized
+
+/-! ## Binary counter -/
+
+def inc : List Bool → List Bool
+  | [] => [true]
+  | false :: c => true :: c
+  | true :: c => false :: inc c
+
+def flips : List Bool → Nat
+  | [] => 1
+  | false :: _ => 1
+  | true :: c => flips c + 1
+
+def ones : List Bool → Nat
+  | [] => 0
+  | false :: c => ones c
+  | true :: c => ones c + 1
+
+def bit : Bool → Nat
+  | false => 0
+  | true => 1
+
+def val : List Bool → Nat
+  | [] => 0
+  | b :: c => bit b + 2 * val c
+
+theorem inc_nil : inc [] = [true] unfolding inc := rfl
+theorem inc_f (c : List Bool) : inc (false :: c) = true :: c unfolding inc := rfl
+theorem inc_t (c : List Bool) : inc (true :: c) = false :: inc c unfolding inc := rfl
+theorem flips_nil : flips [] = 1 unfolding flips := rfl
+theorem flips_f (c : List Bool) : flips (false :: c) = 1 unfolding flips := rfl
+theorem flips_t (c : List Bool) : flips (true :: c) = flips c + 1 unfolding flips := rfl
+theorem ones_nil : ones [] = 0 unfolding ones := rfl
+theorem ones_f (c : List Bool) : ones (false :: c) = ones c unfolding ones := rfl
+theorem ones_t (c : List Bool) : ones (true :: c) = ones c + 1 unfolding ones := rfl
+theorem val_nil : val [] = 0 := by rw [val]
+theorem val_cons (b : Bool) (c : List Bool) : val (b :: c) = bit b + 2 * val c := by rw [val]
+theorem bit_f : bit false = 0 := by rw [bit]
+theorem bit_t : bit true = 1 := by rw [bit]
+
+theorem val_inc : (c : List Bool) → val (inc c) = val c + 1
+  | [] => by rw [inc_nil, val_cons, val_nil, bit_t]; omega
+  | false :: c => by rw [inc_f, val_cons, val_cons, bit_t, bit_f]; omega
+  | true :: c => by rw [inc_t, val_cons, val_cons, bit_t, bit_f, val_inc c]; omega
+
+theorem inc_amortized : (c : List Bool) → flips c + ones (inc c) = ones c + 2
+  | [] => by rw [inc_nil, flips_nil, ones_t, ones_nil]; omega
+  | false :: c => by rw [inc_f, flips_f, ones_t, ones_f]; omega
+  | true :: c => by
+    rw [inc_t, flips_t, ones_f, ones_t]
+    have := inc_amortized c
+    omega
+
+/-- The counter after `k` increments. -/
+def ctr : Nat → List Bool
+  | 0 => []
+  | k + 1 => inc (ctr k)
+
+/-- The total number of flips for the first `k` increments. -/
+def total : Nat → Nat
+  | 0 => 0
+  | k + 1 => total k + flips (ctr k)
+
+theorem val_ctr : (k : Nat) → val (ctr k) = k
+  | 0 => by rw [ctr, val_nil]
+  | k + 1 => by rw [ctr, val_inc, val_ctr k]
+
+theorem total_ones : (k : Nat) → total k + ones (ctr k) = 2 * k
+  | 0 => by rw [total, ctr, ones_nil]; omega
+  | k + 1 => by
+    rw [total, ctr]
+    have := inc_amortized (ctr k)
+    have := total_ones k
+    omega
+
+/-- **`k` increments cost at most `2k` flips.** -/
+theorem counter_total (k : Nat) : total k ≤ 2 * k := by
+  have := total_ones k
+  omega
+
+/-! ## Batched queue -/
+
+variable {α : Type}
+
+/-- One operation (`some x` pushes `x`, `none` pops) and its cost. -/
+def stepQ (q : Queue α) : Option α → Queue α × Nat
+  | some x => (q.push x, 1)
+  | none =>
+    match q.front with
+    | _ :: f => (⟨f, q.back⟩, 1)
+    | [] =>
+      match q.back.reverse with
+      | [] => (q, 1)
+      | _ :: f => (⟨f, []⟩, 1 + q.back.length)
+
+theorem step_amortized (q : Queue α) (o : Option α) :
+    (stepQ q o).2 + (stepQ q o).1.back.length ≤ q.back.length + 2 unfolding stepQ Queue.push := by
+  cases o with
+  | some x => show 1 + (x :: q.back).length ≤ q.back.length + 2; rw [List.length_cons]; omega
+  | none =>
+    cases hf : q.front with
+    | cons y f =>
+      show (stepQ q none).2 + (stepQ q none).1.back.length ≤ q.back.length + 2
+      rw [stepQ, hf]
+      show 1 + q.back.length ≤ q.back.length + 2
+      omega
+    | nil =>
+      rw [stepQ, hf]
+      cases hr : q.back.reverse with
+      | nil => show 1 + q.back.length ≤ q.back.length + 2; omega
+      | cons y f => show 1 + q.back.length + ([] : List α).length ≤ q.back.length + 2; rw [List.length_nil]; omega
+
+/-- The model agrees with the library queue. -/
+theorem step_state (q q' : Queue α) (x : α) (h : q.pop? = some (x, q')) : (stepQ q none).1 = q'
+    unfolding stepQ Queue.pop? := by
+  revert h
+  cases hf : q.front with
+  | cons y f =>
+    intro h
+    show (match q.front with
+      | _ :: f => ((⟨f, q.back⟩ : Queue α), 1)
+      | [] => match q.back.reverse with
+        | [] => (q, 1)
+        | _ :: f => (⟨f, []⟩, 1 + q.back.length)).1 = q'
+    rw [hf]
+    have h' : (match q.front with
+      | x :: f => some (x, (⟨f, q.back⟩ : Queue α))
+      | [] => match q.back.reverse with
+        | [] => none
+        | x :: f => some (x, ⟨f, []⟩)) = some (x, q') := h
+    rw [hf] at h'
+    cases h'
+    rfl
+  | nil =>
+    intro h
+    have h' : (match q.front with
+      | x :: f => some (x, (⟨f, q.back⟩ : Queue α))
+      | [] => match q.back.reverse with
+        | [] => none
+        | x :: f => some (x, ⟨f, []⟩)) = some (x, q') := h
+    rw [hf] at h'
+    show (match q.front with
+      | _ :: f => ((⟨f, q.back⟩ : Queue α), 1)
+      | [] => match q.back.reverse with
+        | [] => (q, 1)
+        | _ :: f => (⟨f, []⟩, 1 + q.back.length)).1 = q'
+    rw [hf]
+    cases hr : q.back.reverse with
+    | nil => rw [hr] at h'; cases h'
+    | cons y f => rw [hr] at h'; cases h'; rfl
+
+/-- Run operations from cost `acc`; the final queue and the total cost. -/
+def runQ : Queue α → List (Option α) → Nat → Queue α × Nat
+  | q, [], acc => (q, acc)
+  | q, o :: os, acc => runQ (stepQ q o).1 os (acc + (stepQ q o).2)
+
+theorem runQ_nil (q : Queue α) (acc : Nat) : runQ q [] acc = (q, acc) := by rw [runQ]
+theorem runQ_cons (q : Queue α) (o : Option α) (os : List (Option α)) (acc : Nat) :
+    runQ q (o :: os) acc = runQ (stepQ q o).1 os (acc + (stepQ q o).2) := by rw [runQ]
+
+theorem runQ_bound : (os : List (Option α)) → (q : Queue α) → (acc : Nat) →
+    (runQ q os acc).2 + (runQ q os acc).1.back.length ≤ acc + q.back.length + 2 * os.length
+  | [], q, acc => by rw [runQ_nil, List.length_nil]; show acc + q.back.length ≤ acc + q.back.length + 2 * 0; omega
+  | o :: os, q, acc => by
+    rw [runQ_cons, List.length_cons]
+    have k1 := step_amortized q o
+    have k2 := runQ_bound os (stepQ q o).1 (acc + (stepQ q o).2)
+    omega
+
+/-- **`m` queue operations from empty cost at most `2m`.** -/
+theorem queue_total (os : List (Option α)) : (runQ Queue.empty os 0).2 ≤ 2 * os.length unfolding Queue.empty := by
+  have k := runQ_bound os Queue.empty 0
+  have e : (Queue.empty : Queue α).back.length = 0 := by
+    show ([] : List α).length = 0
+    rw [List.length_nil]
+  omega
+
+end Amortized
+end Leecs

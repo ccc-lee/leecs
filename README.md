@@ -81,6 +81,7 @@ lee test         # run tests/
 | `Leecs.Crypto.PublicKey` | Diffie–Hellman and ElGamal | key agreement and decryption correctness modulo a prime |
 | `Leecs.Database.FD` | functional dependencies | attribute closure decides implication (Armstrong relation); keys and BCNF |
 | `Leecs.Info.Kolmogorov` | incompressible strings | counting: some word of every length has no shorter description; no lossless compressor shrinks all |
+| `Leecs.Algo.Amortized` | amortized analysis | potential functions: binary counter 2k flips, batched queue 2m cost |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

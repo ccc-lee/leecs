@@ -92,6 +92,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.59 | 密碼學：Diffie–Hellman 金鑰一致、ElGamal 解密正確 | ✅ |
 | v0.60 | 資料庫：函數相依的屬性閉包判定蘊含（Armstrong 關係） | ✅ |
 | v0.61 | 資訊理論：不可壓縮字串（計數論證），無損壓縮不能縮短所有字串 | ✅ |
+| v0.62 | 演算法：攤銷分析（位勢函數）— 二進位計數器與批次佇列 | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -604,6 +605,11 @@ Hamming(7,4)：**`hamming_corrects`**（任一單一位元翻轉或無錯，症�
 
 `Info.Kolmogorov`：解壓器是任意函數 `D : List Bool → List Bool`。`count_cover`（涵蓋所有長度 n 的字串需要 2ⁿ 個條目）、`shorts`（較短字串共 2ⁿ−1 個）；
 **`incompressible`**（任何解壓器、任何 n，都有長度 n 的字串沒有更短的描述，`firstOut` 找出它）、**`no_compressor`**（沒有無損壓縮器能縮短所有長度 n 的字串）。
+
+## 攤銷分析（v0.62 已完成）
+
+`Algo.Amortized`：二進位計數器（`val_inc`、`inc_amortized`：成本 + Φ(後) = Φ(前) + 2，Φ = 1 的個數；**`counter_total`**：k 次遞增總共至多 2k 次翻轉）；
+批次佇列（`step_state`：成本模型對應 `Queue.pop?`；`step_amortized`：Φ = 後串列長度；**`queue_total`**：從空佇列起 m 個操作總成本至多 2m）。
 
 ## 尚未做的主題（截至 v0.30）
 

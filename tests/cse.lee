@@ -1,0 +1,33 @@
+-- Common subexpression elimination on a basic block: fewer operations, same final state.
+import Leecs.Compiler.CSE
+
+open Leecs Leecs.CSE Leecs.CSE.Ins
+
+-- t = a+b; u = a+b; v = t*u; w = a+b; a = 1; x = a+b (a changed: not reused); y = t*u
+def blk : List Ins :=
+  [bin 0 2 0 1, bin 0 3 0 1, bin 1 4 2 3, bin 0 5 0 1, const 0 1, bin 0 6 0 1, bin 1 7 2 3]
+
+def showI : Ins → String
+  | bin op x y z => s!"v{x} := v{y} {if op == 0 then "+" else if op == 1 then "*" else "-"} v{z}"
+  | const x n => s!"v{x} := {n}"
+  | mov x y => s!"v{x} := v{y}"
+
+def s0 : St := fun v => if v = 0 then 6 else if v = 1 then 7 else 0
+
+def lines : List String :=
+  (cse blk).map showI ++
+  [s!"operations: {ops blk} → {ops (cse blk)}",
+   s!"final states agree on v0..v7: {(List.range 8).all (fun v => exec s0 (cse blk) v == exec s0 blk v)}; v7 = {exec s0 (cse blk) 7}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: v2 := v0 + v1
+-- expect: v3 := v2
+-- expect: v4 := v2 * v3
+-- expect: v5 := v3
+-- expect: v0 := 1
+-- expect: v6 := v0 + v1
+-- expect: v7 := v4
+-- expect: operations: 6 → 3
+-- expect: final states agree on v0..v7: true; v7 = 169

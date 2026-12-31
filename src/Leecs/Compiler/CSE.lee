@@ -1,0 +1,176 @@
+/-! # Common subexpression elimination
+
+Basic blocks of `x := y ⊕ z`, `x := n` and copies `x := y`. A table of
+*available expressions* lists entries `(op, y, z, w)`: variable `w` holds
+`y ⊕ z`. An instruction whose expression is available becomes a copy; an
+assignment to `x` kills every entry that mentions `x` (Cocke 1970, local
+value numbering).
+- `Valid T s`: every entry of `T` is true in state `s`;
+- `kill_valid`, `gen_valid`: the table update keeps it valid;
+- **`cse_correct`**: from a state where the table is valid, the optimized
+  block computes the same final state as the original;
+- `cse` starts from the empty table, so **`cse_sound`**: `exec s (cse p) = exec s p`. -/
+import Std.Arith
+import Std.List
+import Std.ListLemmas
+
+namespace Leecs
+namespace CSE
+
+inductive Ins where
+  | bin (op x y z : Nat)
+  | const (x n : Nat)
+  | mov (x y : Nat)
+
+open Ins
+
+def opv : Nat → Nat → Nat → Nat
+  | 0, a, b => a + b
+  | 1, a, b => a * b
+  | _, a, b => a - b
+
+abbrev St := Nat → Nat
+
+def upd (s : St) (x v : Nat) : St := fun y => if y = x then v else s y
+
+def step (s : St) : Ins → St
+  | bin op x y z => upd s x (opv op (s y) (s z))
+  | const x n => upd s x n
+  | mov x y => upd s x (s y)
+
+def exec (s : St) : List Ins → St
+  | [] => s
+  | i :: p => exec (step s i) p
+
+structure Entry where
+  op : Nat
+  y : Nat
+  z : Nat
+  w : Nat
+
+abbrev Valid (T : List Entry) (s : St) : Prop := ∀ e, e ∈ T → s e.w = opv e.op (s e.y) (s e.z)
+
+def mentions (x : Nat) (e : Entry) : Bool := e.y == x || e.z == x || e.w == x
+
+theorem mentions_def (x : Nat) (e : Entry) : mentions x e = (e.y == x || e.z == x || e.w == x) unfolding mentions := rfl
+
+def kill (x : Nat) (T : List Entry) : List Entry := T.filter (fun e => !(mentions x e))
+
+def look (op y z : Nat) : List Entry → Option Nat
+  | [] => none
+  | e :: T => if e.op = op ∧ e.y = y ∧ e.z = z then some e.w else look op y z T
+
+def pick (op x y z : Nat) : Option Nat → Ins
+  | some w => mov x w
+  | none => bin op x y z
+
+/-- Rewrite one instruction and update the table. -/
+def rw1 (T : List Entry) : Ins → Ins × List Entry
+  | bin op x y z =>
+    (pick op x y z (look op y z T), if x = y ∨ x = z then kill x T else ⟨op, y, z, x⟩ :: kill x T)
+  | const x n => (const x n, kill x T)
+  | mov x y => (mov x y, kill x T)
+
+theorem rw1_bin (T : List Entry) (op x y z : Nat) : rw1 T (bin op x y z) =
+    (pick op x y z (look op y z T), if x = y ∨ x = z then kill x T else ⟨op, y, z, x⟩ :: kill x T) := by rw [rw1]
+theorem rw1_const (T : List Entry) (x n : Nat) : rw1 T (const x n) = (const x n, kill x T) := by rw [rw1]
+theorem rw1_mov (T : List Entry) (x y : Nat) : rw1 T (mov x y) = (mov x y, kill x T) := by rw [rw1]
+
+def cseT (T : List Entry) : List Ins → List Ins
+  | [] => []
+  | i :: p => (rw1 T i).1 :: cseT (rw1 T i).2 p
+
+def cse (p : List Ins) : List Ins := cseT [] p
+
+theorem exec_nil (s : St) : exec s [] = s unfolding exec := rfl
+theorem exec_cons (s : St) (i : Ins) (p : List Ins) : exec s (i :: p) = exec (step s i) p unfolding exec := rfl
+theorem cseT_nil (T : List Entry) : cseT T [] = [] := by rw [cseT]
+theorem cseT_cons (T : List Entry) (i : Ins) (p : List Ins) : cseT T (i :: p) = (rw1 T i).1 :: cseT (rw1 T i).2 p := by
+  rw [cseT]
+
+theorem upd_eq (s : St) (x v : Nat) : upd s x v x = v unfolding upd := by
+  show (if x = x then v else s x) = v; rw [if_pos rfl]
+theorem upd_ne (s : St) (x v y : Nat) (h : ¬ y = x) : upd s x v y = s y unfolding upd := by
+  show (if y = x then v else s y) = s y; rw [if_neg h]
+
+theorem not_or_l {a b : Bool} (h : (a || b) = false) : a = false := by cases a <;> cases b <;> first | rfl | cases h
+theorem not_or_r {a b : Bool} (h : (a || b) = false) : b = false := by cases a <;> cases b <;> first | rfl | cases h
+theorem ne_of_beq {a b : Nat} (h : (a == b) = false) : ¬ a = b := fun e => by rw [e, Nat.beq_refl] at h; cases h
+
+/-- Killing `x` leaves only entries that do not mention it; they survive any write to `x`. -/
+theorem kill_valid (T : List Entry) (s : St) (x v : Nat) (h : Valid T s) : Valid (kill x T) (upd s x v) unfolding kill := by
+  intro e m
+  have m' := List.mem_filter.mp m
+  have nm : mentions x e = false := by
+    cases c : mentions x e with
+    | false => rfl
+    | true => rw [c] at m'; cases m'.2
+  rw [mentions_def] at nm
+  have hy := ne_of_beq (not_or_l nm)
+  have hz := ne_of_beq (not_or_l (not_or_r nm))
+  have hw := ne_of_beq (not_or_r (not_or_r nm))
+  rw [upd_ne _ _ _ _ hw, upd_ne _ _ _ _ hy, upd_ne _ _ _ _ hz]
+  exact h e m'.1
+
+theorem look_valid (op y z : Nat) (s : St) : (T : List Entry) → Valid T s → ∀ w, look op y z T = some w →
+    s w = opv op (s y) (s z)
+  | [], _, w, h => by rw [look] at h; cases h
+  | e :: T, v, w, h => by
+    rw [look] at h
+    by_cases c : e.op = op ∧ e.y = y ∧ e.z = z
+    · rw [if_pos c] at h
+      cases h
+      have := v e (List.mem_cons_self _ _)
+      rw [c.1, c.2.1, c.2.2] at this
+      exact this
+    · rw [if_neg c] at h
+      exact look_valid op y z s T (fun e' m => v e' (List.mem_cons_of_mem _ m)) w h
+
+/-- The rewritten instruction has the same effect, and the new table is valid afterwards. -/
+theorem rw1_ok (T : List Entry) (s : St) (v : Valid T s) (i : Ins) :
+    step s (rw1 T i).1 = step s i ∧ Valid (rw1 T i).2 (step s i) := by
+  cases i with
+  | bin op x y z =>
+    have eff : step s (pick op x y z (look op y z T)) = step s (bin op x y z) := by
+      cases e : look op y z T with
+      | none => rw [pick]
+      | some w =>
+        rw [pick, step, step]
+        rw [look_valid op y z s T v w e]
+    rw [rw1_bin]
+    refine ⟨eff, ?_⟩
+    show Valid (if x = y ∨ x = z then kill x T else ⟨op, y, z, x⟩ :: kill x T) (upd s x (opv op (s y) (s z)))
+    by_cases c : x = y ∨ x = z
+    · rw [if_pos c]; exact kill_valid T s x _ v
+    · rw [if_neg c]
+      intro e m
+      cases List.mem_cons.mp m with
+      | inl ee =>
+        rw [ee]
+        show upd s x (opv op (s y) (s z)) x = opv op (upd s x (opv op (s y) (s z)) y) (upd s x (opv op (s y) (s z)) z)
+        have hy : ¬ y = x := fun q => c (Or.inl q.symm)
+        have hz : ¬ z = x := fun q => c (Or.inr q.symm)
+        rw [upd_eq, upd_ne _ _ _ _ hy, upd_ne _ _ _ _ hz]
+      | inr k => exact kill_valid T s x _ v e k
+  | const x n => rw [rw1_const]; exact ⟨rfl, kill_valid T s x n v⟩
+  | mov x y => rw [rw1_mov]; exact ⟨rfl, kill_valid T s x (s y) v⟩
+
+/-- **CSE preserves the meaning of a block** from any state where the table holds. -/
+theorem cse_correct : (p : List Ins) → (T : List Entry) → (s : St) → Valid T s → exec s (cseT T p) = exec s p
+  | [], T, s, _ => by rw [cseT_nil]
+  | i :: p, T, s, v => by
+    have k := rw1_ok T s v i
+    rw [cseT_cons, exec_cons, exec_cons, k.1]
+    exact cse_correct p _ _ k.2
+
+theorem cse_sound (p : List Ins) (s : St) : exec s (cse p) = exec s p unfolding cse :=
+  cse_correct p [] s (fun e m => by cases m)
+
+/-- Count the arithmetic instructions. -/
+def ops : List Ins → Nat
+  | [] => 0
+  | bin _ _ _ _ :: p => ops p + 1
+  | _ :: p => ops p
+
+end CSE
+end Leecs

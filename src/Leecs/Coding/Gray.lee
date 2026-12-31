@@ -1,0 +1,295 @@
+/-! # The reflected binary Gray code
+
+`gray (k+1)` is `0·gray k` followed by `1·(gray k reversed)` (Gray 1953);
+`rgray k` is the reversed list, built by the mirrored rule so that no list
+reversal is needed in the proofs.
+- **`gray_adj`**: consecutive codewords differ in exactly one bit
+  (Hamming distance 1, `Coding.Hamming.dist`), and **`gray_cyclic`**: so do the
+  last and the first (`k ≥ 1`), so the code is a Hamiltonian cycle of the
+  hypercube;
+- **`gray_perm`**: the `2^k` codewords are distinct words of length `k`, and every
+  word of length `k` occurs: the code lists `{0,1}^k` exactly once;
+- the test checks `gray k` against the formula `n xor (n >> 1)`. -/
+import Std.Arith
+import Std.Nat
+import Std.List
+import Leecs.Algo.LowerBound
+import Leecs.Coding.Hamming
+
+namespace Leecs
+namespace Gray
+
+open Leecs.LowerBound (Nodup nodup_nil nodup_cons nodup_append)
+open Leecs.Hamming (dist dist_cons dist_nil_l diff diff_self)
+
+abbrev W := List Bool
+
+def pre (c : Bool) : List W → List W
+  | [] => []
+  | u :: l => (c :: u) :: pre c l
+
+def zeros : Nat → W
+  | 0 => []
+  | k + 1 => false :: zeros k
+
+def gr : Nat → List W × List W
+  | 0 => ([[]], [[]])
+  | k + 1 => (pre false (gr k).1 ++ pre true (gr k).2, pre true (gr k).1 ++ pre false (gr k).2)
+
+/-- The Gray code and its reversal. -/
+def gray (k : Nat) : List W := (gr k).1
+def rgray (k : Nat) : List W := (gr k).2
+
+theorem gray_zero : gray 0 = [[]] unfolding gray gr := rfl
+theorem rgray_zero : rgray 0 = [[]] unfolding rgray gr := rfl
+theorem gray_succ (k : Nat) : gray (k + 1) = pre false (gray k) ++ pre true (rgray k) unfolding gray rgray gr := rfl
+theorem rgray_succ (k : Nat) : rgray (k + 1) = pre true (gray k) ++ pre false (rgray k) unfolding gray rgray gr := rfl
+
+theorem pre_nil (c : Bool) : pre c [] = [] := by rw [pre]
+theorem pre_cons (c : Bool) (u : W) (l : List W) : pre c (u :: l) = (c :: u) :: pre c l := by rw [pre]
+
+/-! ## Adjacency -/
+
+def Adj : List W → Prop
+  | [] => True
+  | [_] => True
+  | a :: b :: l => dist a b = 1 ∧ Adj (b :: l)
+
+theorem adj_nil : Adj [] := by rw [Adj]; trivial
+theorem adj_one (a : W) : Adj [a] := by rw [Adj]; trivial
+theorem adj_cons2 (a b : W) (l : List W) : Adj (a :: b :: l) ↔ dist a b = 1 ∧ Adj (b :: l) := by rw [Adj]
+
+def headW : List W → W
+  | [] => []
+  | a :: _ => a
+
+def lastW : List W → W
+  | [] => []
+  | [a] => a
+  | _ :: b :: l => lastW (b :: l)
+
+theorem lastW_one (a : W) : lastW [a] = a unfolding lastW := rfl
+theorem lastW_cons2 (a b : W) (l : List W) : lastW (a :: b :: l) = lastW (b :: l) unfolding lastW := rfl
+
+theorem adj_append : (A B : List W) → Adj A → Adj B → (A ≠ [] → B ≠ [] → dist (lastW A) (headW B) = 1) → Adj (A ++ B)
+  | [], B, _, hb, _ => by rw [List.nil_append]; exact hb
+  | [a], [], _, _, _ => by rw [List.append_nil]; exact adj_one a
+  | [a], b :: B, _, hb, j => by
+    rw [List.cons_append, List.nil_append]
+    exact (adj_cons2 a b B).mpr ⟨by have := j (fun e => by cases e) (fun e => by cases e); rw [lastW_one, headW] at this; exact this, hb⟩
+  | a :: b :: A, B, ha, hb, j => by
+    rw [List.cons_append, List.cons_append]
+    have ha' := (adj_cons2 a b A).mp ha
+    have ih := adj_append (b :: A) B ha'.2 hb (fun _ nb => by
+      have := j (fun e => by cases e) nb; rw [lastW_cons2] at this; exact this)
+    rw [List.cons_append] at ih
+    exact (adj_cons2 a b _).mpr ⟨ha'.1, ih⟩
+
+theorem dist_pre (c : Bool) (u v : W) : dist (c :: u) (c :: v) = dist u v := by
+  rw [dist_cons, diff_self]; omega
+
+theorem adj_pre (c : Bool) : (l : List W) → Adj l → Adj (pre c l)
+  | [], _ => by rw [pre_nil]; exact adj_nil
+  | [a], _ => by rw [pre_cons, pre_nil]; exact adj_one _
+  | a :: b :: l, h => by
+    have h' := (adj_cons2 a b l).mp h
+    have ih := adj_pre c (b :: l) h'.2
+    rw [pre_cons] at ih
+    rw [pre_cons, pre_cons]
+    exact (adj_cons2 _ _ _).mpr ⟨by rw [dist_pre]; exact h'.1, ih⟩
+
+theorem head_pre (c : Bool) (l : List W) (h : l ≠ []) : headW (pre c l) = c :: headW l := by
+  cases l with
+  | nil => exact (h rfl).elim
+  | cons a l => rw [pre_cons, headW, headW]
+
+theorem last_pre (c : Bool) : (l : List W) → l ≠ [] → lastW (pre c l) = c :: lastW l
+  | [], h => (h rfl).elim
+  | [a], _ => by rw [pre_cons, pre_nil, lastW_one, lastW_one]
+  | a :: b :: l, _ => by
+    rw [pre_cons, pre_cons, lastW_cons2, lastW_cons2, ← pre_cons]
+    exact last_pre c (b :: l) (fun e => by cases e)
+
+theorem pre_ne (c : Bool) (l : List W) (h : l ≠ []) : pre c l ≠ [] := by
+  cases l with
+  | nil => exact (h rfl).elim
+  | cons a l => rw [pre_cons]; exact fun e => by cases e
+
+/-- The word `1 0 0 … 0`. -/
+def top : Nat → W
+  | 0 => []
+  | k + 1 => true :: zeros k
+
+theorem diff_ft : diff false true = 1 unfolding diff := by decide
+
+theorem dist_ft (u : W) : dist (false :: u) (true :: u) = 1 := by
+  rw [dist_cons, Leecs.Hamming.dist_self, diff_ft]; omega
+
+theorem app_ne (A B : List W) (h : A ≠ []) : A ++ B ≠ [] := by
+  cases A with
+  | nil => exact (h rfl).elim
+  | cons a A => rw [List.cons_append]; exact fun e => by cases e
+
+theorem ends : (k : Nat) → gray k ≠ [] ∧ rgray k ≠ [] ∧ headW (gray k) = zeros k ∧ lastW (gray k) = top k ∧
+    headW (rgray k) = top k ∧ lastW (rgray k) = zeros k
+  | 0 => by
+    rw [gray_zero, rgray_zero]
+    exact ⟨fun e => by cases e, fun e => by cases e, by rw [headW, zeros], by rw [lastW_one, top],
+      by rw [headW, top], by rw [lastW_one, zeros]⟩
+  | k + 1 => by
+    obtain ⟨g1, r1, g2, g3, r2, r3⟩ := ends k
+    rw [gray_succ, rgray_succ]
+    have pg := pre_ne false _ g1
+    have pr := pre_ne true _ r1
+    have pg' := pre_ne true _ g1
+    have pr' := pre_ne false _ r1
+    refine ⟨app_ne _ _ pg, app_ne _ _ pg', ?_, ?_, ?_, ?_⟩
+    · rw [headA _ _ pg, head_pre _ _ g1, g2, zeros]
+    · rw [lastA _ _ pr, last_pre _ _ r1, r3, top]
+    · rw [headA _ _ pg', head_pre _ _ g1, g2, top]
+    · rw [lastA _ _ pr', last_pre _ _ r1, r3, zeros]
+where
+  headA : (A B : List W) → A ≠ [] → headW (A ++ B) = headW A
+    | [], _, h => (h rfl).elim
+    | a :: A, B, _ => by rw [List.cons_append, headW, headW]
+  lastA : (A B : List W) → B ≠ [] → lastW (A ++ B) = lastW B
+    | [], B, _ => by rw [List.nil_append]
+    | [a], b :: B, _ => by rw [List.cons_append, List.nil_append, lastW_cons2]
+    | [a], [], h => (h rfl).elim
+    | a :: c :: A, B, h => by
+      rw [List.cons_append, List.cons_append, lastW_cons2, ← List.cons_append]
+      exact lastA (c :: A) B h
+
+theorem adj_both : (k : Nat) → Adj (gray k) ∧ Adj (rgray k)
+  | 0 => by rw [gray_zero, rgray_zero]; exact ⟨adj_one _, adj_one _⟩
+  | k + 1 => by
+    obtain ⟨ag, ar⟩ := adj_both k
+    obtain ⟨g1, r1, g2, g3, r2, r3⟩ := ends k
+    rw [gray_succ, rgray_succ]
+    refine ⟨adj_append _ _ (adj_pre _ _ ag) (adj_pre _ _ ar) (fun _ _ => ?_),
+      adj_append _ _ (adj_pre _ _ ag) (adj_pre _ _ ar) (fun _ _ => ?_)⟩
+    · rw [last_pre _ _ g1, head_pre _ _ r1, g3, r2]; exact dist_ft _
+    · rw [last_pre _ _ g1, head_pre _ _ r1, g3, r2, Leecs.Hamming.dist_comm]; exact dist_ft _
+
+/-- **Consecutive Gray codewords differ in exactly one bit.** -/
+theorem gray_adj (k : Nat) : Adj (gray k) := (adj_both k).1
+
+/-- **The last and first codewords differ in one bit too.** -/
+theorem gray_cyclic (k : Nat) (hk : 1 ≤ k) : dist (lastW (gray k)) (headW (gray k)) = 1 := by
+  obtain ⟨_, _, g2, g3, _, _⟩ := ends k
+  rw [g2, g3]
+  cases k with
+  | zero => omega
+  | succ k => rw [top, zeros, Leecs.Hamming.dist_comm]; exact dist_ft _
+
+/-! ## Every word exactly once -/
+
+theorem mem_pre (c : Bool) (x : W) : (l : List W) → (x ∈ pre c l ↔ ∃ u, u ∈ l ∧ x = c :: u)
+  | [] => by rw [pre_nil]; exact ⟨fun h => by cases h, fun ⟨_, h, _⟩ => by cases h⟩
+  | u :: l => by
+    rw [pre_cons]
+    constructor
+    · intro h
+      cases List.mem_cons.mp h with
+      | inl e => exact ⟨u, List.mem_cons_self u l, e⟩
+      | inr e =>
+        obtain ⟨v, hv, ev⟩ := (mem_pre c x l).mp e
+        exact ⟨v, List.mem_cons_of_mem u hv, ev⟩
+    · intro ⟨v, hv, ev⟩
+      cases List.mem_cons.mp hv with
+      | inl e => rw [ev, e]; exact List.mem_cons_self _ _
+      | inr e => exact List.mem_cons_of_mem _ ((mem_pre c x l).mpr ⟨v, e, ev⟩)
+
+theorem nodup_pre (c : Bool) : (l : List W) → Nodup l → Nodup (pre c l)
+  | [], _ => by rw [pre_nil]; exact nodup_nil
+  | u :: l, h => by
+    rw [pre_cons]
+    have h' := (nodup_cons u l).mp h
+    refine (nodup_cons _ _).mpr ⟨fun m => ?_, nodup_pre c l h'.2⟩
+    obtain ⟨v, hv, ev⟩ := (mem_pre c _ l).mp m
+    have : u = v := by cases ev; rfl
+    exact h'.1 (by rw [this]; exact hv)
+
+theorem len_pre (c : Bool) : (l : List W) → (pre c l).length = l.length
+  | [] => by rw [pre_nil]
+  | u :: l => by rw [pre_cons, List.length_cons, List.length_cons, len_pre c l]
+
+theorem disj_pre (A B : List W) (x : W) (ha : x ∈ pre false A) (hb : x ∈ pre true B) : False := by
+  obtain ⟨u, _, eu⟩ := (mem_pre _ _ A).mp ha
+  obtain ⟨v, _, ev⟩ := (mem_pre _ _ B).mp hb
+  rw [eu] at ev
+  cases ev
+
+theorem disj_pre' (A B : List W) (x : W) (ha : x ∈ pre true A) (hb : x ∈ pre false B) : False :=
+  disj_pre B A x hb ha
+
+abbrev Full (k : Nat) (l : List W) : Prop :=
+  Nodup l ∧ l.length = 2 ^ k ∧ (∀ w, w ∈ l → w.length = k) ∧ (∀ w : W, w.length = k → w ∈ l)
+
+theorem full_both : (k : Nat) → Full k (gray k) ∧ Full k (rgray k)
+  | 0 => by
+    rw [gray_zero, rgray_zero]
+    have m0 : ∀ w, w ∈ ([[]] : List W) → w.length = 0 := by
+      intro w m
+      cases List.mem_cons.mp m with
+      | inl e => rw [e, List.length_nil]
+      | inr e => cases e
+    have c0 : ∀ w : W, w.length = 0 → w ∈ ([[]] : List W) := by
+      intro w hw
+      cases w with
+      | nil => exact List.mem_cons_self _ _
+      | cons a w => rw [List.length_cons] at hw; omega
+    have f : Full 0 [[]] := ⟨(nodup_cons _ _).mpr ⟨fun h => by cases h, nodup_nil⟩, by rw [Nat.pow_zero, List.length_cons, List.length_nil], m0, c0⟩
+    exact ⟨f, f⟩
+  | k + 1 => by
+    obtain ⟨⟨gn, gl, gw, gc⟩, ⟨rn, rl, rw', rc⟩⟩ := full_both k
+    rw [gray_succ, rgray_succ]
+    have pw : ∀ c (l : List W), (∀ w, w ∈ l → w.length = k) → ∀ w, w ∈ pre c l → w.length = k + 1 := by
+      intro c l h w m
+      obtain ⟨u, hu, eu⟩ := (mem_pre _ _ l).mp m
+      rw [eu, List.length_cons, h u hu]
+    have mw : ∀ (A B : List W) w, w ∈ A ++ B → w ∈ A ∨ w ∈ B := fun A B w m => List.mem_append.mp m
+    have comp : ∀ (A B : List W), (∀ w : W, w.length = k → w ∈ A) → (∀ w : W, w.length = k → w ∈ B) →
+        (∀ w : W, w.length = k + 1 → w ∈ pre false A ++ pre true B) ∧
+        (∀ w : W, w.length = k + 1 → w ∈ pre true A ++ pre false B) := by
+      intro A B hA hB
+      constructor
+      · intro w hw
+        cases w with
+        | nil => rw [List.length_nil] at hw; omega
+        | cons a u =>
+          rw [List.length_cons] at hw
+          cases a with
+          | false => exact List.mem_append.mpr (Or.inl ((mem_pre _ _ A).mpr ⟨u, hA u (by omega), rfl⟩))
+          | true => exact List.mem_append.mpr (Or.inr ((mem_pre _ _ B).mpr ⟨u, hB u (by omega), rfl⟩))
+      · intro w hw
+        cases w with
+        | nil => rw [List.length_nil] at hw; omega
+        | cons a u =>
+          rw [List.length_cons] at hw
+          cases a with
+          | false => exact List.mem_append.mpr (Or.inr ((mem_pre _ _ B).mpr ⟨u, hB u (by omega), rfl⟩))
+          | true => exact List.mem_append.mpr (Or.inl ((mem_pre _ _ A).mpr ⟨u, hA u (by omega), rfl⟩))
+    have two : 2 ^ (k + 1) = 2 ^ k + 2 ^ k := by rw [Nat.pow_succ_eq]; omega
+    have lenG : ∀ w, w ∈ pre false (gray k) ++ pre true (rgray k) → w.length = k + 1 := by
+      intro w m
+      cases mw _ _ w m with
+      | inl e => exact pw false _ gw w e
+      | inr e => exact pw true _ rw' w e
+    have lenR : ∀ w, w ∈ pre true (gray k) ++ pre false (rgray k) → w.length = k + 1 := by
+      intro w m
+      cases mw _ _ w m with
+      | inl e => exact pw true _ gw w e
+      | inr e => exact pw false _ rw' w e
+    refine ⟨⟨nodup_append _ _ (nodup_pre _ _ gn) (nodup_pre _ _ rn) (fun x a b => disj_pre _ _ x a b), ?_,
+        lenG, (comp _ _ gc rc).1⟩,
+      ⟨nodup_append _ _ (nodup_pre _ _ gn) (nodup_pre _ _ rn) (fun x a b => disj_pre' _ _ x a b), ?_,
+        lenR, (comp _ _ gc rc).2⟩⟩
+    · rw [List.length_append, len_pre, len_pre, gl, rl, two]
+    · rw [List.length_append, len_pre, len_pre, gl, rl, two]
+
+/-- **The Gray code lists every word of length `k` exactly once.** -/
+theorem gray_perm (k : Nat) : Full k (gray k) := (full_both k).1
+
+end Gray
+end Leecs

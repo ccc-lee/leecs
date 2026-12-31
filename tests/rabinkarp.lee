@@ -1,0 +1,24 @@
+-- Rabin–Karp with a small modulus (many collisions) and a large one; both exact.
+import Leecs.Algo.RabinKarp
+
+open Leecs Leecs.RabinKarp
+
+def txt : List Nat := [1, 2, 1, 2, 1, 3, 1, 2, 1, 2, 1, 2, 3, 1, 2, 1]
+def pat : List Nat := [1, 2, 1]
+def at (l : List Nat) (i : Nat) : Nat := l.getD i 0
+
+/-- Count the windows whose hash equals the pattern's (verifications). -/
+def hits (B Q m : Nat) (t p : Nat → Nat) (n : Nat) : Nat :=
+  ((List.range (n - m)).filter (fun i => W B t i (m + 1) % Q == W B p 0 (m + 1) % Q)).length
+
+def lines : List String :=
+  [s!"pattern {pat} in {txt}",
+   s!"  modulus 1000003: occurrences {rk 4 1000003 (at txt) (at pat) 16 2}, hash hits {hits 4 1000003 2 (at txt) (at pat) 16}",
+   s!"  modulus 2: occurrences {rk 4 2 (at txt) (at pat) 16 2}, hash hits {hits 4 2 2 (at txt) (at pat) 16} (collisions only cost checks)"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: pattern [1, 2, 1] in [1, 2, 1, 2, 1, 3, 1, 2, 1, 2, 1, 2, 3, 1, 2, 1]
+-- expect:   modulus 1000003: occurrences [0, 2, 6, 8, 13], hash hits 5
+-- expect:   modulus 2: occurrences [0, 2, 6, 8, 13], hash hits 9 (collisions only cost checks)

@@ -117,3 +117,4 @@ import Leecs.Automata.Minimize
 import Leecs.Algo.FloydWarshall
 import Leecs.Security.BLP
 import Leecs.Database.RelAlg
+import Leecs.Algo.RabinKarp

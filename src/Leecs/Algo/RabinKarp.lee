@@ -1,0 +1,204 @@
+/-! # Rabin–Karp string matching
+
+Text `t` and pattern `p` are read as functions from positions to symbols;
+the pattern has length `m + 1`. A window is read as a number in base `B`:
+`W t i k = t i · B^(k-1) + … + t (i+k-1)`. The matcher keeps the window's
+value modulo `Q` and slides it in constant time,
+`h' = ((h + Q - t i · B^m mod Q) · B + t (i+m+1)) mod Q`, comparing the
+symbols only when the hash equals the pattern's (Karp, Rabin 1987).
+- `W_left`: dropping the first symbol of a window;
+- **`roll_ok`**: the rolled hash is the next window's value modulo `Q`;
+- **`rk_spec`**: the matcher reports exactly the positions where the pattern
+  occurs (hash collisions cost time, never correctness). -/
+import Std.Arith
+import Leecs.Algo.NumTheory
+
+namespace Leecs
+namespace RabinKarp
+
+open Leecs.NumTheory (mul_mod mod_mod)
+
+variable (B Q : Nat)
+
+/-- The window of length `k` at `i`, in base `B`. -/
+def W (t : Nat → Nat) (i : Nat) : Nat → Nat
+  | 0 => 0
+  | k + 1 => W t i k * B + t (i + k)
+
+theorem W_zero (t : Nat → Nat) (i : Nat) : W B t i 0 = 0 := by rw [W]
+theorem W_succ (t : Nat → Nat) (i k : Nat) : W B t i (k + 1) = W B t i k * B + t (i + k) := by rw [W]
+
+/-- Dropping the first symbol. -/
+theorem W_left (t : Nat → Nat) (i : Nat) : (k : Nat) → W B t i (k + 1) = t i * B ^ k + W B t (i + 1) k
+  | 0 => by rw [W_succ, W_zero, W_zero, Nat.pow_zero_eq, show i + 0 = i by omega]; ring
+  | k + 1 => by
+    rw [W_succ, W_left t i k, W_succ, Nat.pow_succ_eq, show i + (k + 1) = i + 1 + k by omega]
+    ring
+
+/-- Windows with the same symbols have the same value. -/
+theorem W_congr (t p : Nat → Nat) (i : Nat) : (k : Nat) → (∀ j, j < k → t (i + j) = p j) → W B t i k = W B p 0 k
+  | 0, _ => by rw [W_zero, W_zero]
+  | k + 1, h => by
+    rw [W_succ, W_succ, W_congr t p i k (fun j hj => h j (by omega)), h k (by omega), Nat.zero_add]
+
+/-! ## Modular facts -/
+
+theorem add_cancel_mod (hQ : 1 ≤ Q) (a b c : Nat) (h : (a + c) % Q = (b + c) % Q) : a % Q = b % Q := by
+  have e : ∀ x, (x + c + (Q - c % Q)) % Q = x % Q := fun x => by
+    have hc := Nat.div_add_mod c Q
+    have lt := Nat.mod_lt c Q hQ
+    have : x + c + (Q - c % Q) = Q * (c / Q + 1) + x := by
+      have : Q * (c / Q + 1) = Q * (c / Q) + Q := by ring
+      omega
+    rw [this, Nat.mod_add_mul_left x _ Q hQ]
+  rw [← e a, ← e b, ← Nat.mod_add_mod (a + c) _ Q hQ, h, Nat.mod_add_mod (b + c) _ Q hQ]
+
+theorem cong_add (hQ : 1 ≤ Q) {a a' b b' : Nat} (ha : a % Q = a' % Q) (hb : b % Q = b' % Q) :
+    (a + b) % Q = (a' + b') % Q := by
+  have e : ∀ x y, (x + y) % Q = (x % Q + y % Q) % Q := fun x y => by
+    rw [Nat.mod_add_mod x (y % Q) Q hQ, Nat.add_comm x (y % Q), Nat.mod_add_mod y x Q hQ, Nat.add_comm y x]
+  rw [e a b, e a' b', ha, hb]
+
+theorem cong_mul (hQ : 1 ≤ Q) {a a' b b' : Nat} (ha : a % Q = a' % Q) (hb : b % Q = b' % Q) :
+    (a * b) % Q = (a' * b') % Q := by
+  rw [mul_mod a b Q hQ, mul_mod a' b' Q hQ, ha, hb]
+
+/-! ## Rolling -/
+
+/-- Slide the window of length `m + 1` at `i` one step, given `bm = B^m mod Q`. -/
+def roll (t : Nat → Nat) (m bm i h : Nat) : Nat := ((h + Q - t i % Q * bm % Q) * B + t (i + m + 1)) % Q
+
+/-- **The rolled hash is the next window's value.** -/
+theorem roll_ok (hQ : 1 ≤ Q) (t : Nat → Nat) (m bm i h : Nat) (hh : h = W B t i (m + 1) % Q) (hb : bm = B ^ m % Q) :
+    roll B Q t m bm i h = W B t (i + 1) (m + 1) % Q unfolding roll := by
+  have dlt : t i % Q * bm % Q < Q := Nat.mod_lt _ Q hQ
+  have dcong : (t i % Q * bm % Q) % Q = (t i * B ^ m) % Q := by
+    rw [mod_mod _ Q hQ, hb, ← mul_mod (t i) (B ^ m) Q hQ]
+  have c1 : (h + Q - t i % Q * bm % Q) % Q = W B t (i + 1) m % Q := by
+    apply add_cancel_mod Q hQ _ _ (t i % Q * bm % Q)
+    have e1 : h + Q - t i % Q * bm % Q + t i % Q * bm % Q = h + Q := by omega
+    have hq : (h + Q) % Q = h % Q := by
+      have := Nat.mod_add_mul_left h 1 Q hQ
+      rw [Nat.mul_one, Nat.add_comm] at this
+      exact this
+    rw [e1, hq, hh, mod_mod _ Q hQ, W_left, Nat.add_comm]
+    exact cong_add Q hQ rfl dcong.symm
+  show ((h + Q - t i % Q * bm % Q) * B + t (i + m + 1)) % Q = W B t (i + 1) (m + 1) % Q
+  rw [W_succ, show i + 1 + m = i + m + 1 by omega]
+  exact cong_add Q hQ (cong_mul Q hQ c1 rfl) rfl
+
+/-! ## The matcher -/
+
+/-- Compare `k` symbols at `i`. -/
+def verify (t p : Nat → Nat) (i : Nat) : Nat → Bool
+  | 0 => true
+  | k + 1 => (t (i + k) == p k) && verify t p i k
+
+theorem and_tt {a b : Bool} (h : (a && b) = true) : a = true ∧ b = true := by
+  cases a <;> cases b <;> first | exact ⟨rfl, rfl⟩ | exact (Bool.false_ne_true h).elim
+
+theorem verify_iff (t p : Nat → Nat) (i : Nat) : (k : Nat) → (verify t p i k = true ↔ ∀ j, j < k → t (i + j) = p j)
+  | 0 => by rw [verify]; exact ⟨fun _ j h => by omega, fun _ => rfl⟩
+  | k + 1 => by
+    rw [verify]
+    constructor
+    · intro h j hj
+      have h' := and_tt h
+      by_cases e : j = k
+      · rw [e]; exact Nat.eq_of_beq_eq_true _ _ h'.1
+      · exact (verify_iff t p i k).mp h'.2 j (by omega)
+    · intro h
+      have a : (t (i + k) == p k) = true := by rw [h k (by omega)]; exact Nat.beq_refl _
+      rw [a, (verify_iff t p i k).mpr (fun j hj => h j (by omega))]
+
+/-- The pattern (length `m + 1`) occurs at `i`. -/
+abbrev Occ (t p : Nat → Nat) (m i : Nat) : Prop := ∀ j, j < m + 1 → t (i + j) = p j
+
+/-- Report `i` if the hash matches and the symbols agree. -/
+def here (t p : Nat → Nat) (m hp i h : Nat) : List Nat := if ((h == hp) && verify t p i (m + 1)) = true then [i] else []
+
+/-- Windows `i, i+1, …, i+f`. -/
+def scan (t p : Nat → Nat) (m bm hp : Nat) : Nat → Nat → Nat → List Nat
+  | 0, i, h => here t p m hp i h
+  | f + 1, i, h => here t p m hp i h ++ scan t p m bm hp f (i + 1) (roll B Q t m bm i h)
+
+theorem scan_zero (t p : Nat → Nat) (m bm hp i h : Nat) : scan B Q t p m bm hp 0 i h = here t p m hp i h := by rw [scan]
+theorem scan_succ (t p : Nat → Nat) (m bm hp f i h : Nat) : scan B Q t p m bm hp (f + 1) i h =
+    here t p m hp i h ++ scan B Q t p m bm hp f (i + 1) (roll B Q t m bm i h) := by rw [scan]
+
+theorem here_pos (t p : Nat → Nat) (m hp i h : Nat) (c : ((h == hp) && verify t p i (m + 1)) = true) :
+    here t p m hp i h = [i] unfolding here := by
+  show (if ((h == hp) && verify t p i (m + 1)) = true then [i] else []) = [i]
+  rw [if_pos c]
+theorem here_neg (t p : Nat → Nat) (m hp i h : Nat) (c : ¬ ((h == hp) && verify t p i (m + 1)) = true) :
+    here t p m hp i h = [] unfolding here := by
+  show (if ((h == hp) && verify t p i (m + 1)) = true then [i] else []) = []
+  rw [if_neg c]
+
+theorem mem_here (hQ : 1 ≤ Q) (t p : Nat → Nat) (m i h j : Nat) (hh : h = W B t i (m + 1) % Q) :
+    j ∈ here t p m (W B p 0 (m + 1) % Q) i h ↔ j = i ∧ Occ t p m i := by
+  constructor
+  · intro mj
+    by_cases c : ((h == W B p 0 (m + 1) % Q) && verify t p i (m + 1)) = true
+    · rw [here_pos t p m _ i h c] at mj
+      have e : j = i := by
+        cases List.mem_cons.mp mj with
+        | inl x => exact x
+        | inr x => cases x
+      exact ⟨e, (verify_iff t p i (m + 1)).mp (and_tt c).2⟩
+    · rw [here_neg t p m _ i h c] at mj; cases mj
+  · intro ⟨e, o⟩
+    have hw : h = W B p 0 (m + 1) % Q := by rw [hh, W_congr B t p i (m + 1) o]
+    have c : ((h == W B p 0 (m + 1) % Q) && verify t p i (m + 1)) = true := by
+      rw [hw, Nat.beq_refl, (verify_iff t p i (m + 1)).mpr o]
+    rw [here_pos t p m _ i h c, e]
+    exact List.mem_cons_self i []
+
+theorem scan_spec (hQ : 1 ≤ Q) (t p : Nat → Nat) (m bm : Nat) (hb : bm = B ^ m % Q) :
+    (f i h : Nat) → h = W B t i (m + 1) % Q → ∀ j,
+    (j ∈ scan B Q t p m bm (W B p 0 (m + 1) % Q) f i h ↔ i ≤ j ∧ j ≤ i + f ∧ Occ t p m j)
+  | 0, i, h, hh, j => by
+    rw [scan_zero]
+    constructor
+    · intro mj
+      have ⟨e, o⟩ := (mem_here B Q hQ t p m i h j hh).mp mj
+      rw [e]; exact ⟨Nat.le_refl i, by omega, o⟩
+    · intro ⟨a, b, o⟩
+      have e : j = i := by omega
+      rw [e] at o
+      exact (mem_here B Q hQ t p m i h j hh).mpr ⟨e, o⟩
+  | f + 1, i, h, hh, j => by
+    rw [scan_succ]
+    have ih := scan_spec hQ t p m bm hb f (i + 1) _ (roll_ok B Q hQ t m bm i h hh hb) j
+    constructor
+    · intro mj
+      cases List.mem_append.mp mj with
+      | inl x =>
+        have ⟨e, o⟩ := (mem_here B Q hQ t p m i h j hh).mp x
+        rw [e]; exact ⟨Nat.le_refl i, by omega, o⟩
+      | inr x =>
+        have ⟨a, b, o⟩ := ih.mp x
+        exact ⟨by omega, by omega, o⟩
+    · intro ⟨a, b, o⟩
+      by_cases e : j = i
+      · rw [e] at o
+        exact List.mem_append.mpr (Or.inl ((mem_here B Q hQ t p m i h j hh).mpr ⟨e, o⟩))
+      · exact List.mem_append.mpr (Or.inr (ih.mpr ⟨by omega, by omega, o⟩))
+
+/-- Rabin–Karp on a text of length `n` and a pattern of length `m + 1 ≤ n`. -/
+def rk (t p : Nat → Nat) (n m : Nat) : List Nat :=
+  scan B Q t p m (B ^ m % Q) (W B p 0 (m + 1) % Q) (n - (m + 1)) 0 (W B t 0 (m + 1) % Q)
+
+/-- **Rabin–Karp reports exactly the occurrences.** -/
+theorem rk_spec (hQ : 1 ≤ Q) (t p : Nat → Nat) (n m j : Nat) (hn : m + 1 ≤ n) :
+    j ∈ rk B Q t p n m ↔ j + (m + 1) ≤ n ∧ Occ t p m j unfolding rk := by
+  have s := scan_spec B Q hQ t p m (B ^ m % Q) rfl (n - (m + 1)) 0 _ rfl j
+  constructor
+  · intro mj
+    have ⟨_, b, o⟩ := s.mp mj
+    exact ⟨by omega, o⟩
+  · intro ⟨a, o⟩
+    exact s.mpr ⟨Nat.zero_le j, by omega, o⟩
+
+end RabinKarp
+end Leecs

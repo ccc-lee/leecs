@@ -1,0 +1,26 @@
+-- The proved KMP against the naive matcher on all small texts and patterns over {0, 1}.
+import Leecs.Algo.KMP
+import Leecs.Algo.StringMatch
+
+open Leecs
+
+def words : Nat → List (List Nat)
+  | 0 => [[]]
+  | n + 1 => words n ++ ((words n).filter (fun w => w.length == n)).flatMap (fun w => [0 :: w, 1 :: w])
+
+def pats : List (List Nat) := (words 4).filter (fun w => 1 ≤ w.length)
+def texts : List (List Nat) := words 9
+
+def agree : Bool := pats.all (fun p => texts.all (fun t => KMP.kmp p t == StringMatch.naive p t))
+
+def lines : List String :=
+  [s!"patterns {pats.length}, texts {texts.length}: KMP = naive on all: {agree}",
+   s!"failure function of abacabab: {(List.range 9).map (KMP.fail [0, 1, 0, 2, 0, 1, 0, 1])}",
+   s!"occurrences of aa in aaaaa: {KMP.kmp [0, 0] [0, 0, 0, 0, 0]}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: patterns 30, texts 1023: KMP = naive on all: true
+-- expect: failure function of abacabab: [0, 0, 0, 1, 0, 1, 2, 3, 2]
+-- expect: occurrences of aa in aaaaa: [0, 1, 2, 3]

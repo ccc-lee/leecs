@@ -1,0 +1,274 @@
+/-! # Knuth–Morris–Pratt, proved
+
+Pattern `p` (length `m ≥ 1`) and text `t` are lists of `Nat`; `nth` reads a
+position. `Suf T k n`: the first `k` symbols of `p` end at position `n` of the
+text `T` (they are `T (n-k) … T (n-1)`). With `T = nth p` it says that a prefix
+of `p` is a suffix of a longer prefix: a *border*.
+- `FailOK f B`: `f q` is the longest proper border of `p[0..q)` for `1 ≤ q ≤ B`;
+- **`loop_spec`**: following failure links from `j` until a symbol matches
+  (or `j = 0`) finds the longest candidate extension (`suf_border`: two prefixes
+  ending at the same place are borders of each other; `suf_trans`);
+- `step_max`: so each scan step keeps the state equal to the longest prefix of
+  `p` ending at the current position;
+- **`fail_ok`**: the failure table, computed by the same loop run on the pattern
+  itself, satisfies `FailOK`;
+- **`kmp_spec`**: `kmp p t` lists exactly the positions where `p` occurs.
+(Amortized linear time, the reason to use KMP, is not proved; the test compares
+with the naive matcher.) -/
+import Std.Arith
+import Std.List
+import Std.ListLemmas
+
+namespace Leecs
+namespace KMP
+
+def nth : List Nat → Nat → Nat
+  | [], _ => 0
+  | x :: _, 0 => x
+  | _ :: l, k + 1 => nth l k
+
+theorem nth_zero (x : Nat) (l : List Nat) : nth (x :: l) 0 = x unfolding nth := rfl
+theorem nth_succ (x : Nat) (l : List Nat) (k : Nat) : nth (x :: l) (k + 1) = nth l k unfolding nth := rfl
+
+theorem nth_app_l : (l : List Nat) → (y k : Nat) → k < l.length → nth (l ++ [y]) k = nth l k
+  | [], y, k, h => by rw [List.length_nil] at h; omega
+  | x :: l, y, 0, _ => by rw [List.cons_append, nth_zero, nth_zero]
+  | x :: l, y, k + 1, h => by
+    rw [List.length_cons] at h
+    rw [List.cons_append, nth_succ, nth_succ, nth_app_l l y k (by omega)]
+
+theorem nth_app_r : (l : List Nat) → (y : Nat) → nth (l ++ [y]) l.length = y
+  | [], y => by rw [List.nil_append, List.length_nil, nth_zero]
+  | x :: l, y => by rw [List.cons_append, List.length_cons, nth_succ, nth_app_r l y]
+
+/-- The first `k` symbols of `p` end at position `n` of `T`. -/
+abbrev Suf (T : Nat → Nat) (p : List Nat) (k n : Nat) : Prop := k ≤ n ∧ ∀ i, i < k → T (n - k + i) = nth p i
+
+theorem suf_zero (T : Nat → Nat) (p : List Nat) (n : Nat) : Suf T p 0 n := ⟨by omega, fun i h => by omega⟩
+
+/-- Two prefixes ending at the same place: the shorter is a border of the longer. -/
+theorem suf_border (T : Nat → Nat) (p : List Nat) (a b n : Nat) (ha : Suf T p a n) (hb : Suf T p b n) (h : a ≤ b) :
+    Suf (nth p) p a b := by
+  refine ⟨h, fun i hi => ?_⟩
+  have e1 := hb.2 (b - a + i) (by omega)
+  have e2 := ha.2 i hi
+  have := hb.1
+  rw [show n - b + (b - a + i) = n - a + i by omega] at e1
+  rw [← e1, e2]
+
+theorem suf_trans (T : Nat → Nat) (p : List Nat) (a b n : Nat) (hab : Suf (nth p) p a b) (hb : Suf T p b n) :
+    Suf T p a n := by
+  refine ⟨by have := hab.1; have := hb.1; omega, fun i hi => ?_⟩
+  have e1 := hb.2 (b - a + i) (by have := hab.1; omega)
+  have e2 := hab.2 i hi
+  rw [show n - b + (b - a + i) = n - a + i by have := hab.1; have := hb.1; omega] at e1
+  rw [e1, e2]
+
+theorem suf_succ (T : Nat → Nat) (p : List Nat) (k n : Nat) (h : Suf T p (k + 1) (n + 1)) :
+    Suf T p k n ∧ nth p k = T n := by
+  refine ⟨⟨by have := h.1; omega, fun i hi => ?_⟩, ?_⟩
+  · have := h.2 i (by omega)
+    rw [show n + 1 - (k + 1) + i = n - k + i by have := h.1; omega] at this
+    exact this
+  · have := h.2 k (by omega)
+    rw [show n + 1 - (k + 1) + k = n by have := h.1; omega] at this
+    exact this.symm
+
+theorem suf_ext (T : Nat → Nat) (p : List Nat) (k n : Nat) (h : Suf T p k n) (hc : nth p k = T n) :
+    Suf T p (k + 1) (n + 1) := by
+  refine ⟨by have := h.1; omega, fun i hi => ?_⟩
+  by_cases e : i = k
+  · rw [e, show n + 1 - (k + 1) + k = n by have := h.1; omega, hc]
+  · have := h.2 i (by omega)
+    rw [show n + 1 - (k + 1) + i = n - k + i by have := h.1; omega]
+    exact this
+
+/-- `f q` is the longest proper border of `p[0..q)`, for `1 ≤ q ≤ B`. -/
+abbrev FailOK (p : List Nat) (f : Nat → Nat) (B : Nat) : Prop :=
+  ∀ q, 1 ≤ q → q ≤ B → f q < q ∧ Suf (nth p) p (f q) q ∧ ∀ k, k < q → Suf (nth p) p k q → k ≤ f q
+
+/-! ## Following failure links -/
+
+def loop (p : List Nat) (f : Nat → Nat) (c : Nat) : Nat → Nat → Nat
+  | 0, j => j
+  | fuel + 1, j => if j < p.length ∧ nth p j = c then j + 1 else if j = 0 then 0 else loop p f c fuel (f j)
+
+theorem loop_succ (p : List Nat) (f : Nat → Nat) (c fuel j : Nat) : loop p f c (fuel + 1) j =
+    if j < p.length ∧ nth p j = c then j + 1 else if j = 0 then 0 else loop p f c fuel (f j) := by rw [loop]
+
+/-- A candidate: prefix `k` ends at `n` and extends by the next symbol. -/
+abbrev Cand (T : Nat → Nat) (p : List Nat) (n k : Nat) : Prop := k < p.length ∧ Suf T p k n ∧ nth p k = T n
+
+/-- **The failure-link loop finds the longest extension.** -/
+theorem loop_spec (T : Nat → Nat) (p : List Nat) (f : Nat → Nat) (n B Bf : Nat) (hf : FailOK p f Bf) :
+    (fuel j : Nat) → j < fuel → j ≤ Bf → Suf T p j n → (∀ k, Cand T p n k → k < B → k ≤ j) →
+    Suf T p (loop p f (T n) fuel j) (n + 1) ∧ loop p f (T n) fuel j ≤ j + 1 ∧ loop p f (T n) fuel j ≤ p.length ∧
+      ∀ k, Cand T p n k → k < B → k + 1 ≤ loop p f (T n) fuel j
+  | 0, j, h, _, _, _ => by omega
+  | fuel + 1, j, _, hjB, hj, hc => by
+    rw [loop_succ]
+    by_cases m : j < p.length ∧ nth p j = T n
+    · rw [if_pos m]
+      exact ⟨suf_ext T p j n hj m.2, by omega, by omega, fun k ck kB => by have := hc k ck kB; omega⟩
+    · rw [if_neg m]
+      by_cases z : j = 0
+      · rw [if_pos z]
+        refine ⟨suf_zero T p (n + 1), by omega, by omega, fun k ck kB => ?_⟩
+        have := hc k ck kB
+        have k0 : k = 0 := by omega
+        rw [k0, ← z] at ck
+        exact (m ⟨ck.1, ck.2.2⟩).elim
+      · rw [if_neg z]
+        obtain ⟨lt, bd, _⟩ := hf j (by omega) hjB
+        have ih := loop_spec T p f n B Bf hf fuel (f j) (by omega) (by omega) (suf_trans T p (f j) j n bd hj)
+          (fun k ck kB => by
+            have kj := hc k ck kB
+            have kne : k ≠ j := fun e => by rw [e] at ck; exact m ⟨ck.1, ck.2.2⟩
+            exact (hf j (by omega) hjB).2.2 k (by omega) (suf_border T p k j n ck.2.1 hj (by omega)))
+        exact ⟨ih.1, by omega, ih.2.2.1, ih.2.2.2⟩
+
+/-! ## Scanning the text -/
+
+/-- `q` is the longest prefix of `p` ending at `n`. -/
+abbrev Max (T : Nat → Nat) (p : List Nat) (q n : Nat) : Prop :=
+  Suf T p q n ∧ q ≤ p.length ∧ ∀ k, k ≤ p.length → Suf T p k n → k ≤ q
+
+theorem max_zero (T : Nat → Nat) (p : List Nat) : Max T p 0 0 :=
+  ⟨suf_zero T p 0, by omega, fun k _ h => h.1⟩
+
+theorem step_max (T : Nat → Nat) (p : List Nat) (f : Nat → Nat) (hf : FailOK p f p.length) (q n : Nat)
+    (hq : Max T p q n) : Max T p (loop p f (T n) (p.length + 2) q) (n + 1) := by
+  have r := loop_spec T p f n p.length p.length hf (p.length + 2) q (by have := hq.2.1; omega) hq.2.1 hq.1
+    (fun k ck _ => hq.2.2 k (by have := ck.1; omega) ck.2.1)
+  refine ⟨r.1, r.2.2.1, fun k km hk => ?_⟩
+  cases k with
+  | zero => omega
+  | succ k' =>
+    have s := suf_succ T p k' n hk
+    exact r.2.2.2 k' ⟨by omega, s.1, s.2⟩ (by omega)
+
+def scanI (p : List Nat) (f : Nat → Nat) (t : List Nat) : Nat → Nat → Nat → List Nat
+  | _, _, 0 => []
+  | q, n, r + 1 =>
+    (if loop p f (nth t n) (p.length + 2) q = p.length then [n + 1 - p.length] else []) ++
+      scanI p f t (loop p f (nth t n) (p.length + 2) q) (n + 1) r
+
+theorem scanI_zero (p : List Nat) (f : Nat → Nat) (t : List Nat) (q n : Nat) : scanI p f t q n 0 = [] := by rw [scanI]
+theorem scanI_succ (p : List Nat) (f : Nat → Nat) (t : List Nat) (q n r : Nat) : scanI p f t q n (r + 1) =
+    (if loop p f (nth t n) (p.length + 2) q = p.length then [n + 1 - p.length] else []) ++
+      scanI p f t (loop p f (nth t n) (p.length + 2) q) (n + 1) r := by rw [scanI]
+
+theorem scan_spec (p : List Nat) (f : Nat → Nat) (hf : FailOK p f p.length) (t : List Nat) :
+    (r q n : Nat) → Max (nth t) p q n → ∀ x, (x ∈ scanI p f t q n r ↔
+      ∃ e, n < e ∧ e ≤ n + r ∧ p.length ≤ e ∧ x = e - p.length ∧ Suf (nth t) p p.length e)
+  | 0, q, n, _, x => by
+    rw [scanI_zero]
+    exact ⟨fun h => by cases h, fun ⟨e, h1, h2, _⟩ => by omega⟩
+  | r + 1, q, n, hq, x => by
+    rw [scanI_succ]
+    have hm := step_max (nth t) p f hf q n hq
+    have ih := scan_spec p f hf t r _ (n + 1) hm x
+    constructor
+    · intro h
+      cases List.mem_append.mp h with
+      | inl hh =>
+        by_cases c : loop p f (nth t n) (p.length + 2) q = p.length
+        · rw [if_pos c] at hh
+          have xe : x = n + 1 - p.length := by
+            cases List.mem_cons.mp hh with
+            | inl e => exact e
+            | inr k => cases k
+          have s := hm.1
+          rw [c] at s
+          exact ⟨n + 1, by omega, by omega, s.1, xe, s⟩
+        · rw [if_neg c] at hh; cases hh
+      | inr hh =>
+        obtain ⟨e, h1, h2, h3, h4, h5⟩ := ih.mp hh
+        exact ⟨e, by omega, by omega, h3, h4, h5⟩
+    · intro ⟨e, h1, h2, h3, h4, h5⟩
+      by_cases ee : e = n + 1
+      · rw [ee] at h5 h4
+        have le := hm.2.2 p.length (by omega) h5
+        have c : loop p f (nth t n) (p.length + 2) q = p.length := by have := hm.2.1; omega
+        refine List.mem_append.mpr (Or.inl ?_)
+        rw [if_pos c, h4]
+        exact List.mem_cons_self _ _
+      · exact List.mem_append.mpr (Or.inr (ih.mpr ⟨e, by omega, by omega, h3, h4, h5⟩))
+
+/-! ## The failure table -/
+
+/-- Entries for `q = 0, …, k + 1`. -/
+def failT (p : List Nat) : Nat → List Nat
+  | 0 => [0, 0]
+  | k + 1 => failT p k ++ [loop p (nth (failT p k)) (nth p (k + 1)) (p.length + 2) (nth (failT p k) (k + 1))]
+
+theorem failT_zero (p : List Nat) : failT p 0 = [0, 0] := by rw [failT]
+theorem failT_succ (p : List Nat) (k : Nat) : failT p (k + 1) =
+    failT p k ++ [loop p (nth (failT p k)) (nth p (k + 1)) (p.length + 2) (nth (failT p k) (k + 1))] := by rw [failT]
+
+theorem failT_len (p : List Nat) : (k : Nat) → (failT p k).length = k + 2
+  | 0 => by rw [failT_zero, List.length_cons, List.length_cons, List.length_nil]; omega
+  | k + 1 => by rw [failT_succ, List.length_append, failT_len p k, List.length_cons, List.length_nil]; omega
+
+/-- **The failure table is correct.** -/
+theorem fail_ok (p : List Nat) : (k : Nat) → k + 1 ≤ p.length → FailOK p (nth (failT p k)) (k + 1)
+  | 0, _ => by
+    intro q h1 h2
+    have q1 : q = 1 := by omega
+    rw [q1, failT_zero]
+    have e : nth [0, 0] 1 = 0 := by rw [nth_succ, nth_zero]
+    rw [e]
+    exact ⟨by omega, suf_zero _ p 1, fun k hk _ => by omega⟩
+  | k + 1, hk => by
+    have ih := fail_ok p k (by omega)
+    have len := failT_len p k
+    -- old entries are unchanged
+    have old : ∀ q, q ≤ k + 1 → nth (failT p (k + 1)) q = nth (failT p k) q := fun q hq => by
+      rw [failT_succ, nth_app_l _ _ q (by omega)]
+    have ihT : FailOK p (nth (failT p (k + 1))) (k + 1) := fun q h1 h2 => by
+      rw [old q h2]; exact ih q h1 h2
+    intro q h1 h2
+    by_cases qn : q ≤ k + 1
+    · exact ihT q h1 qn
+    · have qe : q = k + 2 := by omega
+      rw [qe]
+      have new : nth (failT p (k + 1)) (k + 2) =
+          loop p (nth (failT p k)) (nth p (k + 1)) (p.length + 2) (nth (failT p k) (k + 1)) := by
+        rw [failT_succ, ← len, nth_app_r]
+      rw [new]
+      obtain ⟨flt, fbd, fmax⟩ := ih (k + 1) (by omega) (by omega)
+      have r := loop_spec (nth p) p (nth (failT p k)) (k + 1) (k + 1) (k + 1) ih (p.length + 2)
+        (nth (failT p k) (k + 1)) (by omega) (by omega) fbd
+        (fun j cj jB => fmax j jB cj.2.1)
+      refine ⟨by have := r.2.1; omega, r.1, fun j hj bj => ?_⟩
+      cases j with
+      | zero => omega
+      | succ j' =>
+        have s := suf_succ (nth p) p j' (k + 1) bj
+        exact r.2.2.2 j' ⟨by omega, s.1, s.2⟩ (by omega)
+
+def fail (p : List Nat) : Nat → Nat := nth (failT p (p.length - 1))
+
+def kmp (p t : List Nat) : List Nat := scanI p (fail p) t 0 0 t.length
+
+/-- **KMP finds exactly the occurrences.** -/
+theorem kmp_spec (p t : List Nat) (hm : 1 ≤ p.length) (x : Nat) :
+    x ∈ kmp p t ↔ x + p.length ≤ t.length ∧ ∀ j, j < p.length → nth t (x + j) = nth p j unfolding kmp fail := by
+  have hf : FailOK p (nth (failT p (p.length - 1))) p.length := by
+    have := fail_ok p (p.length - 1) (by omega)
+    rw [show p.length - 1 + 1 = p.length by omega] at this
+    exact this
+  show x ∈ scanI p (nth (failT p (p.length - 1))) t 0 0 t.length ↔ _
+  refine (scan_spec p _ hf t t.length 0 0 (max_zero _ p) x).trans ⟨?_, ?_⟩
+  · intro ⟨e, h1, h2, h3, h4, h5⟩
+    refine ⟨by omega, fun j hj => ?_⟩
+    have := h5.2 j hj
+    rw [show e - p.length + j = x + j by omega] at this
+    exact this
+  · intro ⟨h1, h2⟩
+    refine ⟨x + p.length, by omega, by omega, by omega, by omega, ⟨by omega, fun i hi => ?_⟩⟩
+    rw [show x + p.length - p.length + i = x + i by omega]
+    exact h2 i hi
+
+end KMP
+end Leecs

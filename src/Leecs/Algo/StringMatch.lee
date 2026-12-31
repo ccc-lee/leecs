@@ -6,8 +6,8 @@ Texts and patterns are lists of `Nat` (character codes).
   pattern occurs (`t.drop i = p ++ u` for some `u`);
 - `kmp`: Knuth–Morris–Pratt, with the failure function computed from the
   pattern; the test checks it against `naive` on every text over a two-letter
-  alphabet up to length 9 and every pattern up to length 4 (its proof is not
-  done here). -/
+  alphabet up to length 9 and every pattern up to length 4 (a proved version
+  is `Algo.KMP`). -/
 import Std.Arith
 import Leecs.Prelude
 

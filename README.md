@@ -76,6 +76,7 @@ lee test         # run tests/
 | `Leecs.Compiler.Optimize` | verified optimizer | constant folding and dead-branch elimination for IMP preserve every run |
 | `Leecs.Complexity.VertexCover` | vertex cover 2-approximation | a maximal matching's endpoints cover at most twice the optimum |
 | `Leecs.OS.Schedule` | shortest job first | minimizes total completion time over every order |
+| `Leecs.Network.ABP` | alternating bit protocol | in-order delivery without loss or duplication over lossy, duplicating channels |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

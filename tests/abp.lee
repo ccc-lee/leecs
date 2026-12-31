@@ -1,0 +1,41 @@
+-- Alternating bit protocol: a schedule with lost and repeated frames.
+import Leecs.Network.ABP
+
+open Leecs Leecs.ABP
+
+def msg (k : Nat) : Nat := 100 + k
+
+/-- One action: s send, x lose data, r receive, y lose ack, a take ack.
+    `trust` makes a broken receiver that accepts every frame. -/
+def act (trust : Bool) (s : St) (c : Char) : St :=
+  if c = 's' then ⟨s.n, s.sb, s.rb, s.out, some (s.sb, msg s.n), s.a⟩
+  else if c = 'x' then ⟨s.n, s.sb, s.rb, s.out, none, s.a⟩
+  else if c = 'y' then ⟨s.n, s.sb, s.rb, s.out, s.d, none⟩
+  else if c = 'r' then
+    match s.d with
+    | some (b, v) =>
+      if trust || b == s.rb then ⟨s.n, s.sb, !s.rb, s.out ++ [v], s.d, some b⟩
+      else ⟨s.n, s.sb, s.rb, s.out, s.d, some b⟩
+    | none => s
+  else if c = 'a' then
+    match s.a with
+    | some b => if b == s.sb then ⟨s.n + 1, !s.sb, s.rb, s.out, s.d, s.a⟩ else s
+    | none => s
+  else s
+
+def run (trust : Bool) (sched : String) : St := sched.toList.foldl (act trust) init
+
+/-- Lost frame, lost ack, a repeated frame, then two more messages. -/
+def sched : String := "sxsrysrrasrasra"
+
+def lines : List String :=
+  [s!"schedule {sched}",
+   s!"ABP receiver output: {(run false sched).out}",
+   s!"receiver ignoring the bit: {(run true sched).out}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: schedule sxsrysrrasrasra
+-- expect: ABP receiver output: [100, 101, 102]
+-- expect: receiver ignoring the bit: [100, 100, 100, 101, 102]

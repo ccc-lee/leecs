@@ -1,0 +1,146 @@
+/-! # The alternating bit protocol
+
+A sender transmits the stream `msg 0, msg 1, …` to a receiver over two
+channels (one slot each) that may lose a frame or deliver it again. The
+sender tags message `n` with a bit `sb` and retransmits until it sees an
+acknowledgement carrying `sb`; the receiver accepts a frame whose bit is the
+one it expects (`rb`), flips `rb`, and acknowledges the bit of every frame it
+sees.
+- `Inv` is an inductive invariant (`inv_step`, every step kind);
+- **`abp_safe`**: in every reachable state the receiver's output is exactly
+  `msg 0, …, msg (k-1)` for some `k`: in order, nothing lost or duplicated,
+  whatever the channels did. -/
+import Std.Arith
+import Std.List
+
+namespace Leecs
+namespace ABP
+
+structure St where
+  n : Nat
+  sb : Bool
+  rb : Bool
+  out : List Nat
+  d : Option (Bool × Nat)
+  a : Option Bool
+
+/-- The first `k` messages. -/
+def pre (msg : Nat → Nat) : Nat → List Nat
+  | 0 => []
+  | k + 1 => pre msg k ++ [msg k]
+
+theorem pre_succ (msg : Nat → Nat) (k : Nat) : pre msg (k + 1) = pre msg k ++ [msg k] := by rw [pre]
+
+inductive Step (msg : Nat → Nat) : St → St → Prop where
+  | send (n : Nat) (sb rb : Bool) (out : List Nat) (d : Option (Bool × Nat)) (a : Option Bool) :
+      Step msg ⟨n, sb, rb, out, d, a⟩ ⟨n, sb, rb, out, some (sb, msg n), a⟩
+  | loseD (n : Nat) (sb rb : Bool) (out : List Nat) (d : Option (Bool × Nat)) (a : Option Bool) :
+      Step msg ⟨n, sb, rb, out, d, a⟩ ⟨n, sb, rb, out, none, a⟩
+  | recvNew (n : Nat) (sb rb : Bool) (out : List Nat) (b : Bool) (v : Nat) (a : Option Bool) :
+      b = rb → Step msg ⟨n, sb, rb, out, some (b, v), a⟩ ⟨n, sb, !rb, out ++ [v], some (b, v), some b⟩
+  | recvOld (n : Nat) (sb rb : Bool) (out : List Nat) (b : Bool) (v : Nat) (a : Option Bool) :
+      b ≠ rb → Step msg ⟨n, sb, rb, out, some (b, v), a⟩ ⟨n, sb, rb, out, some (b, v), some b⟩
+  | loseA (n : Nat) (sb rb : Bool) (out : List Nat) (d : Option (Bool × Nat)) (a : Option Bool) :
+      Step msg ⟨n, sb, rb, out, d, a⟩ ⟨n, sb, rb, out, d, none⟩
+  | ackNew (n : Nat) (sb rb : Bool) (out : List Nat) (d : Option (Bool × Nat)) (b : Bool) :
+      b = sb → Step msg ⟨n, sb, rb, out, d, some b⟩ ⟨n + 1, !sb, rb, out, d, some b⟩
+
+def init : St := ⟨0, false, false, [], none, none⟩
+
+inductive Reach (msg : Nat → Nat) : St → Prop where
+  | init : Reach msg init
+  | step {s t : St} : Reach msg s → Step msg s t → Reach msg t
+
+/-- The receiver has delivered `msg 0 … msg (n-1)` and waits for `msg n` (bits
+agree), or has delivered `msg n` too and the sender waits for its ack. -/
+abbrev Inv (msg : Nat → Nat) (s : St) : Prop :=
+  ((s.sb = s.rb ∧ s.out = pre msg s.n) ∨ (s.sb ≠ s.rb ∧ s.out = pre msg (s.n + 1))) ∧
+  (∀ b v, s.d = some (b, v) → (b = s.sb ∧ v = msg s.n) ∨ (b ≠ s.sb ∧ s.sb = s.rb)) ∧
+  (∀ b, s.a = some b → b = s.sb → s.sb ≠ s.rb)
+
+theorem not_ne (b : Bool) : (!b) ≠ b := by cases b <;> decide
+theorem ne_not (b c : Bool) (h : b ≠ c) : (!b) = c := by
+  cases b <;> cases c
+  · exact (h rfl).elim
+  · rfl
+  · rfl
+  · exact (h rfl).elim
+
+theorem some_inj {α : Type} {x y : α} (h : some x = some y) : x = y := by cases h; rfl
+
+theorem pair_inj {b c : Bool} {v w : Nat} (h : (b, v) = (c, w)) : b = c ∧ v = w := by cases h; exact ⟨rfl, rfl⟩
+
+theorem inv_step (msg : Nat → Nat) (s t : St) (h : Step msg s t) (hi : Inv msg s) : Inv msg t := by
+  cases h with
+  | send n sb rb out d a =>
+    obtain ⟨m, _, ha⟩ := hi
+    refine ⟨m, fun b v e => ?_, ha⟩
+    have k := pair_inj (some_inj e)
+    exact Or.inl ⟨k.1.symm, k.2.symm⟩
+  | loseD n sb rb out d a =>
+    obtain ⟨m, _, ha⟩ := hi
+    exact ⟨m, fun b v e => by cases e, ha⟩
+  | recvNew n sb rb out b v a hb =>
+    obtain ⟨m, hd, _⟩ := hi
+    have fr := hd b v rfl
+    have bs : b = sb ∧ v = msg n := by
+      cases fr with
+      | inl k => exact k
+      | inr k => rw [hb] at k; exact (k.1 k.2.symm).elim
+    have sr : sb = rb := by rw [← bs.1, hb]
+    have hout : out = pre msg n := by
+      cases m with
+      | inl k => exact k.2
+      | inr k => exact (k.1 sr).elim
+    refine ⟨Or.inr ⟨?_, ?_⟩, fun b' v' e => ?_, fun b' e e2 => ?_⟩
+    · show sb ≠ !rb
+      rw [sr]; exact fun x => not_ne rb x.symm
+    · show out ++ [v] = pre msg (n + 1)
+      rw [pre_succ, hout, bs.2]
+    · have k := pair_inj (some_inj e)
+      exact Or.inl ⟨by rw [← k.1]; exact bs.1, by rw [← k.2]; exact bs.2⟩
+    · show sb ≠ !rb
+      rw [sr]; exact fun x => not_ne rb x.symm
+  | recvOld n sb rb out b v a hb =>
+    obtain ⟨m, hd, _⟩ := hi
+    refine ⟨m, hd, fun b' e e2 => ?_⟩
+    have k : b' = b := (some_inj e).symm
+    have e2' : b' = sb := e2
+    show sb ≠ rb
+    rw [← e2', k]; exact hb
+  | loseA n sb rb out d a =>
+    obtain ⟨m, hd, _⟩ := hi
+    exact ⟨m, hd, fun b e => by cases e⟩
+  | ackNew n sb rb out d b hb =>
+    obtain ⟨m, hd, ha⟩ := hi
+    have nr : sb ≠ rb := ha b rfl hb
+    have hout : out = pre msg (n + 1) := by
+      cases m with
+      | inl k => exact (nr k.1).elim
+      | inr k => exact k.2
+    have flip : (!sb) = rb := ne_not sb rb nr
+    refine ⟨Or.inl ⟨flip, hout⟩, fun b' v' e => ?_, fun b' e e2 => ?_⟩
+    · cases hd b' v' e with
+      | inl k =>
+        refine Or.inr ⟨?_, flip⟩
+        show b' ≠ !sb
+        rw [k.1]; exact fun x => not_ne sb x.symm
+      | inr k => exact (nr k.2).elim
+    · have k : b' = b := (some_inj e).symm
+      have e2' : b' = !sb := e2
+      have e3 : (!sb) = sb := by rw [← e2', k, hb]
+      exact (not_ne sb e3).elim
+
+theorem inv_reach (msg : Nat → Nat) (s : St) (h : Reach msg s) : Inv msg s unfolding init := by
+  induction h with
+  | init => exact ⟨Or.inl ⟨rfl, by show ([] : List Nat) = pre msg 0; rw [pre]⟩, fun b v e => by cases e, fun b e => by cases e⟩
+  | step _ st ih => exact inv_step msg _ _ st ih
+
+/-- **Safety of the alternating bit protocol.** -/
+theorem abp_safe (msg : Nat → Nat) (s : St) (h : Reach msg s) : ∃ k, s.out = pre msg k := by
+  cases (inv_reach msg s h).1 with
+  | inl k => exact ⟨s.n, k.2⟩
+  | inr k => exact ⟨s.n + 1, k.2⟩
+
+end ABP
+end Leecs

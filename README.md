@@ -158,6 +158,7 @@ lee test         # run tests/
 | `Leecs.Algo.Strassen` | Strassen's algorithm | 7 block products; correct for 2^k × 2^k matrices; 7^k multiplications |
 | `Leecs.Algo.CycleDetect` | Floyd's cycle detection | tortoise and hare return the tail length μ and period λ of any eventually periodic sequence |
 | `Leecs.Coding.Gray` | Gray code | adjacent codewords differ in one bit (cyclically); lists {0,1}^k exactly once |
+| `Leecs.Logic.BDD` | Reduced ordered BDDs | canonicity; apply keeps diagrams reduced and ordered; tautology and equivalence checking |
 | `Leecs.Grammar.CFG` | context-free grammars, derivation-tree semantics | `S → aSb \| ε` generates exactly aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | unrestricted grammars, Chomsky level, BFS generator | computed rewrites are steps; generated words are in the language |
 | `Leecs.Grammar.Examples` | aⁿbᵐ, aⁿbⁿ, palindromes, parentheses, aⁿbⁿcⁿ, a^(2^k) | grammar = recognizer on short words (tests) |

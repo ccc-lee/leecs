@@ -1,0 +1,36 @@
+-- Reduced ordered BDDs: tautology and equivalence checking.
+import Leecs.Logic.BDD
+
+open Leecs Leecs.BDD Leecs.Logic Leecs.Logic.Form
+
+def v (n : Nat) : Form := var n
+def nn (a : Form) : Form := imp a bot
+
+def sz (a : Form) : Nat := size (ofForm a)
+
+-- x0 ∧ x1 ∨ x2 ∧ x3 ∨ … (good order) vs x0 ∧ x(n) ∨ x1 ∧ x(n+1) ∨ … (bad order)
+def good : Nat → Form
+  | 0 => bot
+  | k + 1 => disj (conj (v (2 * k)) (v (2 * k + 1))) (good k)
+def bad (n : Nat) : Nat → Form
+  | 0 => bot
+  | k + 1 => disj (conj (v k) (v (n + k))) (bad n k)
+
+def lines : List String :=
+  let peirce := imp (imp (imp (v 0) (v 1)) (v 0)) (v 0)
+  let dm1 := nn (conj (v 0) (v 1))
+  let dm2 := disj (nn (v 0)) (nn (v 1))
+  [s!"Peirce's law ((p → q) → p) → p: BDD = leaf true: {decide (ofForm peirce = Bdd.leaf true)}",
+   s!"p → q is not valid: {decide (ofForm (imp (v 0) (v 1)) = Bdd.leaf true)}",
+   s!"De Morgan ¬(p ∧ q) ≡ ¬p ∨ ¬q: same BDD: {decide (ofForm dm1 = ofForm dm2)}",
+   s!"p ∧ (q ∨ r) ≡ p ∧ q ∨ p ∧ r: {decide (ofForm (conj (v 0) (disj (v 1) (v 2))) = ofForm (disj (conj (v 0) (v 1)) (conj (v 0) (v 2))))}",
+   s!"variable order matters (tree sizes, no sharing): x0x1 ∨ x2x3 ∨ … sizes {(List.range 6).map (fun k => sz (good k))}, x0x_n ∨ x1x_(n+1) ∨ … sizes {(List.range 6).map (fun k => sz (bad k k))}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: Peirce's law ((p → q) → p) → p: BDD = leaf true: true
+-- expect: p → q is not valid: false
+-- expect: De Morgan ¬(p ∧ q) ≡ ¬p ∨ ¬q: same BDD: true
+-- expect: p ∧ (q ∨ r) ≡ p ∧ q ∨ p ∧ r: true
+-- expect: variable order matters (tree sizes, no sharing): x0x1 ∨ x2x3 ∨ … sizes [1, 5, 13, 29, 61, 125], x0x_n ∨ x1x_(n+1) ∨ … sizes [1, 5, 15, 39, 95, 223]

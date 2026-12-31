@@ -158,6 +158,7 @@ lee test         # 執行 tests/
 | `Leecs.Algo.Strassen` | Strassen 矩陣乘法 | 七個區塊乘積；對 2^k × 2^k 矩陣正確；7^k 次乘法 |
 | `Leecs.Algo.CycleDetect` | Floyd 環偵測 | 龜兔賽跑回傳任何終究週期序列的尾長 μ 與週期 λ |
 | `Leecs.Coding.Gray` | Gray 碼 | 相鄰碼字差一位（含循環）；恰好列出 {0,1}^k 一次 |
+| `Leecs.Logic.BDD` | 簡化有序 BDD | 正規性；apply 保持簡化與有序；恆真與等價檢查 |
 | `Leecs.Grammar.CFG` | 上下文無關文法、推導樹語意 | `S → aSb \| ε` 恰好產生 aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | 無限制文法、喬姆斯基層級、BFS 產生器 | 算出的改寫都是推導步；產生的字都在語言中 |
 | `Leecs.Grammar.Examples` | aⁿbᵐ、aⁿbⁿ、回文、括號、aⁿbⁿcⁿ、a^(2^k) | 短字上文法 = 辨識器（測試） |

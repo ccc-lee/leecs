@@ -1,0 +1,382 @@
+/-! # Reduced ordered binary decision diagrams
+
+A BDD is a leaf `true`/`false` or a node testing variable `x` with a `lo`
+(x = false) and a `hi` (x = true) branch (Bryant 1986). It is **ordered** when
+variables increase along every path, and **reduced** when no node has equal
+branches (as trees; sharing of equal subgraphs is a matter of representation).
+- `agree`: a BDD whose variables are `≥ k` reads only those variables;
+- **`canon`** (canonicity): two reduced ordered BDDs with the same truth table
+  are equal; the reduced node `x` really depends on `x` (`dep`), and a
+  diagram with larger variables does not;
+- `mk` applies the reduction rule, and **`app_eval`**, `app_ord`, `app_red`:
+  Bryant's `apply` computes `op` of two functions and keeps diagrams reduced
+  and ordered;
+- `ofForm` turns a propositional formula (`Logic.Prop`) into a reduced
+  ordered BDD with the same meaning (`ofForm_eval`); by canonicity,
+  **`valid_iff`**: a formula is a tautology exactly when its BDD is the leaf
+  `true`, and **`equiv_iff`**: two formulas are equivalent exactly when their
+  BDDs are equal. -/
+import Std.Arith
+import Std.Classical
+import Leecs.Logic.Prop
+
+namespace Leecs
+namespace BDD
+
+inductive Bdd where
+  | leaf (b : Bool)
+  | node (x : Nat) (lo hi : Bdd)
+deriving DecidableEq
+
+open Bdd
+
+/-- `sel c h l`: `h` when `c`, else `l`. -/
+def sel : Bool → Bool → Bool → Bool
+  | true, h, _ => h
+  | false, _, l => l
+
+theorem sel_t (h l : Bool) : sel true h l = h := by rw [sel]
+theorem sel_f (h l : Bool) : sel false h l = l := by rw [sel]
+
+def eval (ρ : Nat → Bool) : Bdd → Bool
+  | leaf b => b
+  | node x lo hi => sel (ρ x) (eval ρ hi) (eval ρ lo)
+
+theorem eval_leaf (ρ : Nat → Bool) (b : Bool) : eval ρ (leaf b) = b := by rw [eval]
+theorem eval_node (ρ : Nat → Bool) (x : Nat) (lo hi : Bdd) : eval ρ (node x lo hi) = sel (ρ x) (eval ρ hi) (eval ρ lo) := by
+  rw [eval]
+
+def size : Bdd → Nat
+  | leaf _ => 1
+  | node _ lo hi => size lo + size hi + 1
+
+theorem size_leaf (b : Bool) : size (leaf b) = 1 := by rw [size]
+theorem size_node (x : Nat) (lo hi : Bdd) : size (node x lo hi) = size lo + size hi + 1 := by rw [size]
+theorem size_pos (t : Bdd) : 1 ≤ size t := by
+  cases t with
+  | leaf b => rw [size_leaf]; omega
+  | node x lo hi => rw [size_node]; omega
+
+/-- All variables are `≥ k` and increase along paths. -/
+def Ord : Nat → Bdd → Prop
+  | _, leaf _ => True
+  | k, node x lo hi => k ≤ x ∧ Ord (x + 1) lo ∧ Ord (x + 1) hi
+
+/-- No node has equal branches. -/
+def Red : Bdd → Prop
+  | leaf _ => True
+  | node _ lo hi => lo ≠ hi ∧ Red lo ∧ Red hi
+
+theorem ord_leaf (k : Nat) (b : Bool) : Ord k (leaf b) := by rw [Ord]; trivial
+theorem ord_node (k x : Nat) (lo hi : Bdd) : Ord k (node x lo hi) ↔ k ≤ x ∧ Ord (x + 1) lo ∧ Ord (x + 1) hi := by
+  rw [Ord]
+theorem red_leaf (b : Bool) : Red (leaf b) := by rw [Red]; trivial
+theorem red_node (x : Nat) (lo hi : Bdd) : Red (node x lo hi) ↔ lo ≠ hi ∧ Red lo ∧ Red hi := by rw [Red]
+
+theorem ord_mono : (t : Bdd) → (k k' : Nat) → k ≤ k' → Ord k' t → Ord k t
+  | leaf b, k, _, _, _ => ord_leaf k b
+  | node x lo hi, k, k', le, h => by
+    have h' := (ord_node k' x lo hi).mp h
+    exact (ord_node k x lo hi).mpr ⟨by omega, h'.2.1, h'.2.2⟩
+
+theorem ord_self (k x : Nat) (lo hi : Bdd) (h : Ord k (node x lo hi)) : Ord x (node x lo hi) := by
+  have h' := (ord_node k x lo hi).mp h
+  exact (ord_node x x lo hi).mpr ⟨Nat.le_refl x, h'.2.1, h'.2.2⟩
+
+/-- A diagram with variables `≥ k` reads only those variables. -/
+theorem agree (ρ σ : Nat → Bool) : (t : Bdd) → (k : Nat) → (∀ y, k ≤ y → ρ y = σ y) → Ord k t → eval ρ t = eval σ t
+  | leaf b, _, _, _ => by rw [eval_leaf, eval_leaf]
+  | node x lo hi, k, h, o => by
+    have o' := (ord_node k x lo hi).mp o
+    have hx : ∀ y, x + 1 ≤ y → ρ y = σ y := fun y hy => h y (by omega)
+    rw [eval_node, eval_node, h x o'.1, agree ρ σ lo (x + 1) hx o'.2.1, agree ρ σ hi (x + 1) hx o'.2.2]
+
+def upd (ρ : Nat → Bool) (x : Nat) (b : Bool) : Nat → Bool := fun y => if y = x then b else ρ y
+
+theorem upd_eq (ρ : Nat → Bool) (x : Nat) (b : Bool) : upd ρ x b x = b unfolding upd := by
+  show (if x = x then b else ρ x) = b
+  rw [if_pos rfl]
+theorem upd_ne (ρ : Nat → Bool) (x y : Nat) (b : Bool) (h : y ≠ x) : upd ρ x b y = ρ y unfolding upd := by
+  show (if y = x then b else ρ y) = ρ y
+  rw [if_neg h]
+
+theorem eval_upd_node (ρ : Nat → Bool) (x : Nat) (b : Bool) (lo hi : Bdd) (hl : Ord (x + 1) lo) (hh : Ord (x + 1) hi) :
+    eval (upd ρ x b) (node x lo hi) = sel b (eval ρ hi) (eval ρ lo) := by
+  have ag : ∀ y, x + 1 ≤ y → upd ρ x b y = ρ y := fun y hy => upd_ne ρ x y b (by omega)
+  rw [eval_node, upd_eq, agree _ ρ lo (x + 1) ag hl, agree _ ρ hi (x + 1) ag hh]
+
+theorem indep_below (ρ : Nat → Bool) (x k : Nat) (b : Bool) (u : Bdd) (o : Ord k u) (hx : x < k) :
+    eval (upd ρ x b) u = eval ρ u :=
+  agree _ ρ u k (fun y hy => upd_ne ρ x y b (by omega)) o
+
+theorem bool_cases (a b : Bool) (h : ¬ a = b) : a ≠ b := h
+
+/-- A reduced node depends on its variable. -/
+theorem dep (x : Nat) (lo hi : Bdd) (hl : Ord (x + 1) lo) (hh : Ord (x + 1) hi) (ne : lo ≠ hi)
+    (ih : (∀ ρ, eval ρ lo = eval ρ hi) → lo = hi) :
+    ∃ ρ, eval (upd ρ x false) (node x lo hi) ≠ eval (upd ρ x true) (node x lo hi) := by
+  cases Classical.em (∃ ρ, eval ρ lo ≠ eval ρ hi) with
+  | inl w =>
+    obtain ⟨ρ, hρ⟩ := w
+    refine ⟨ρ, ?_⟩
+    rw [eval_upd_node ρ x false lo hi hl hh, eval_upd_node ρ x true lo hi hl hh, sel_f, sel_t]
+    exact hρ
+  | inr nw =>
+    exfalso
+    apply ne
+    apply ih
+    intro ρ
+    cases Classical.em (eval ρ lo = eval ρ hi) with
+    | inl e => exact e
+    | inr e => exact (nw ⟨ρ, e⟩).elim
+
+/-- **Canonicity of reduced ordered BDDs.** -/
+theorem canon : (n : Nat) → ∀ (t u : Bdd) (k : Nat), size t + size u ≤ n → Ord k t → Red t → Ord k u → Red u →
+    (∀ ρ, eval ρ t = eval ρ u) → t = u
+  | 0, t, u, _, hs, _, _, _, _, _ => by have := size_pos t; omega
+  | n + 1, leaf a, leaf b, _, _, _, _, _, _, he => by
+    have := he (fun _ => false)
+    rw [eval_leaf, eval_leaf] at this
+    rw [this]
+  | n + 1, leaf a, node y lo hi, k, hs, _, _, ou, ru, he => by
+    exfalso
+    rw [size_leaf, size_node] at hs
+    have ou' := (ord_node k y lo hi).mp ou
+    have ru' := (red_node y lo hi).mp ru
+    obtain ⟨ρ, hρ⟩ := dep y lo hi ou'.2.1 ou'.2.2 ru'.1
+      (fun e => canon n lo hi (y + 1) (by omega) ou'.2.1 ru'.2.1 ou'.2.2 ru'.2.2 e)
+    apply hρ
+    rw [← he, ← he, eval_leaf, eval_leaf]
+  | n + 1, node x lo hi, leaf b, k, hs, ot, rt, _, _, he => by
+    exfalso
+    rw [size_leaf, size_node] at hs
+    have ot' := (ord_node k x lo hi).mp ot
+    have rt' := (red_node x lo hi).mp rt
+    obtain ⟨ρ, hρ⟩ := dep x lo hi ot'.2.1 ot'.2.2 rt'.1
+      (fun e => canon n lo hi (x + 1) (by omega) ot'.2.1 rt'.2.1 ot'.2.2 rt'.2.2 e)
+    apply hρ
+    rw [he, he, eval_leaf, eval_leaf]
+  | n + 1, node x l h, node y l' h', k, hs, ot, rt, ou, ru, he => by
+    rw [size_node, size_node] at hs
+    have ot' := (ord_node k x l h).mp ot
+    have rt' := (red_node x l h).mp rt
+    have ou' := (ord_node k y l' h').mp ou
+    have ru' := (red_node y l' h').mp ru
+    by_cases lt : x < y
+    · exfalso
+      obtain ⟨ρ, hρ⟩ := dep x l h ot'.2.1 ot'.2.2 rt'.1
+        (fun e => canon n l h (x + 1) (by omega) ot'.2.1 rt'.2.1 ot'.2.2 rt'.2.2 e)
+      apply hρ
+      rw [he, he, indep_below ρ x y false _ (ord_self k y l' h' ou) lt,
+        indep_below ρ x y true _ (ord_self k y l' h' ou) lt]
+    · by_cases eq : x = y
+      · rw [← eq] at ou' ⊢
+        have el : l = l' := canon n l l' (x + 1) (by omega) ot'.2.1 rt'.2.1 ou'.2.1 ru'.2.1 (fun ρ => by
+          have := he (upd ρ x false)
+          rw [eq] at this
+          rw [eval_upd_node ρ y false l h (by rw [← eq]; exact ot'.2.1) (by rw [← eq]; exact ot'.2.2),
+            eval_upd_node ρ y false l' h' (by rw [← eq]; exact ou'.2.1) (by rw [← eq]; exact ou'.2.2), sel_f, sel_f] at this
+          exact this)
+        have eh : h = h' := canon n h h' (x + 1) (by omega) ot'.2.2 rt'.2.2 ou'.2.2 ru'.2.2 (fun ρ => by
+          have := he (upd ρ x true)
+          rw [eq] at this
+          rw [eval_upd_node ρ y true l h (by rw [← eq]; exact ot'.2.1) (by rw [← eq]; exact ot'.2.2),
+            eval_upd_node ρ y true l' h' (by rw [← eq]; exact ou'.2.1) (by rw [← eq]; exact ou'.2.2), sel_t, sel_t] at this
+          exact this)
+        rw [el, eh]
+      · exfalso
+        have gt : y < x := by omega
+        obtain ⟨ρ, hρ⟩ := dep y l' h' ou'.2.1 ou'.2.2 ru'.1
+          (fun e => canon n l' h' (y + 1) (by omega) ou'.2.1 ru'.2.1 ou'.2.2 ru'.2.2 e)
+        apply hρ
+        rw [← he, ← he, indep_below ρ y x false _ (ord_self k x l h ot) gt,
+          indep_below ρ y x true _ (ord_self k x l h ot) gt]
+
+theorem canonical (t u : Bdd) (k : Nat) (ot : Ord k t) (rt : Red t) (ou : Ord k u) (ru : Red u)
+    (he : ∀ ρ, eval ρ t = eval ρ u) : t = u :=
+  canon (size t + size u) t u k (Nat.le_refl _) ot rt ou ru he
+
+/-! ## Building diagrams -/
+
+/-- The reduction rule. -/
+def mk (x : Nat) (lo hi : Bdd) : Bdd := if lo = hi then lo else node x lo hi
+
+theorem sel_same (c a : Bool) : sel c a a = a := by cases c <;> simp only [sel_t, sel_f]
+
+theorem eval_mk (ρ : Nat → Bool) (x : Nat) (lo hi : Bdd) : eval ρ (mk x lo hi) = sel (ρ x) (eval ρ hi) (eval ρ lo) := by
+  rw [mk]
+  by_cases e : lo = hi
+  · rw [if_pos e, e, sel_same]
+  · rw [if_neg e, eval_node]
+
+theorem ord_mk (k x : Nat) (lo hi : Bdd) (hk : k ≤ x) (hl : Ord (x + 1) lo) (hh : Ord (x + 1) hi) : Ord k (mk x lo hi) := by
+  rw [mk]
+  by_cases e : lo = hi
+  · rw [if_pos e]; exact ord_mono lo k (x + 1) (by omega) hl
+  · rw [if_neg e]; exact (ord_node k x lo hi).mpr ⟨hk, hl, hh⟩
+
+theorem red_mk (x : Nat) (lo hi : Bdd) (hl : Red lo) (hh : Red hi) : Red (mk x lo hi) := by
+  rw [mk]
+  by_cases e : lo = hi
+  · rw [if_pos e]; exact hl
+  · rw [if_neg e]; exact (red_node x lo hi).mpr ⟨e, hl, hh⟩
+
+/-- Bryant's `apply` (without the memo table), with fuel. -/
+def app (op : Bool → Bool → Bool) : Nat → Bdd → Bdd → Bdd
+  | 0, _, _ => leaf false
+  | _ + 1, leaf a, leaf b => leaf (op a b)
+  | f + 1, node x l h, leaf b => mk x (app op f l (leaf b)) (app op f h (leaf b))
+  | f + 1, leaf a, node y l h => mk y (app op f (leaf a) l) (app op f (leaf a) h)
+  | f + 1, node x l h, node y l' h' =>
+    if x = y then mk x (app op f l l') (app op f h h')
+    else if x < y then mk x (app op f l (node y l' h')) (app op f h (node y l' h'))
+    else mk y (app op f (node x l h) l') (app op f (node x l h) h')
+
+section
+variable (op : Bool → Bool → Bool)
+
+theorem app_ll (f : Nat) (a b : Bool) : app op (f + 1) (leaf a) (leaf b) = leaf (op a b) unfolding app := rfl
+theorem app_nl (f x : Nat) (l h : Bdd) (b : Bool) :
+    app op (f + 1) (node x l h) (leaf b) = mk x (app op f l (leaf b)) (app op f h (leaf b)) unfolding app := rfl
+theorem app_ln (f y : Nat) (a : Bool) (l h : Bdd) :
+    app op (f + 1) (leaf a) (node y l h) = mk y (app op f (leaf a) l) (app op f (leaf a) h) unfolding app := rfl
+theorem app_nn (f x y : Nat) (l h l' h' : Bdd) : app op (f + 1) (node x l h) (node y l' h') =
+    if x = y then mk x (app op f l l') (app op f h h')
+    else if x < y then mk x (app op f l (node y l' h')) (app op f h (node y l' h'))
+    else mk y (app op f (node x l h) l') (app op f (node x l h) h') unfolding app := rfl
+
+theorem sel_op_l (c a b d : Bool) : sel c (op a d) (op b d) = op (sel c a b) d := by cases c <;> simp only [sel_t, sel_f]
+theorem sel_op_r (c a b d : Bool) : sel c (op d a) (op d b) = op d (sel c a b) := by cases c <;> simp only [sel_t, sel_f]
+theorem sel_op_2 (c a b a' b' : Bool) : sel c (op a a') (op b b') = op (sel c a b) (sel c a' b') := by cases c <;> simp only [sel_t, sel_f]
+
+/-- **`apply` computes `op` pointwise.** -/
+theorem app_eval (ρ : Nat → Bool) : (f : Nat) → (t u : Bdd) → size t + size u ≤ f →
+    eval ρ (app op f t u) = op (eval ρ t) (eval ρ u)
+  | 0, t, u, hs => by have := size_pos t; omega
+  | f + 1, leaf a, leaf b, _ => by rw [app_ll, eval_leaf, eval_leaf, eval_leaf]
+  | f + 1, node x l h, leaf b, hs => by
+    rw [size_node, size_leaf] at hs
+    rw [app_nl, eval_mk, app_eval ρ f l _ (by rw [size_leaf]; omega), app_eval ρ f h _ (by rw [size_leaf]; omega),
+      eval_node, sel_op_l]
+  | f + 1, leaf a, node y l h, hs => by
+    rw [size_node, size_leaf] at hs
+    rw [app_ln, eval_mk, app_eval ρ f _ l (by rw [size_leaf]; omega), app_eval ρ f _ h (by rw [size_leaf]; omega),
+      eval_node, sel_op_r]
+  | f + 1, node x l h, node y l' h', hs => by
+    rw [size_node, size_node] at hs
+    rw [app_nn]
+    by_cases e : x = y
+    · rw [if_pos e, eval_mk, app_eval ρ f l l' (by omega), app_eval ρ f h h' (by omega), eval_node, eval_node, e,
+        sel_op_2]
+    · rw [if_neg e]
+      by_cases c : x < y
+      · rw [if_pos c, eval_mk, app_eval ρ f l _ (by rw [size_node]; omega), app_eval ρ f h _ (by rw [size_node]; omega),
+          eval_node ρ x l h, sel_op_l]
+      · rw [if_neg c, eval_mk, app_eval ρ f _ l' (by rw [size_node]; omega), app_eval ρ f _ h' (by rw [size_node]; omega),
+          eval_node ρ y l' h', sel_op_r]
+
+theorem app_ord : (f : Nat) → (t u : Bdd) → (k : Nat) → Ord k t → Ord k u → Ord k (app op f t u)
+  | 0, _, _, k, _, _ => by rw [app]; exact ord_leaf k _
+  | f + 1, leaf a, leaf b, k, _, _ => by rw [app_ll]; exact ord_leaf k _
+  | f + 1, node x l h, leaf b, k, ot, _ => by
+    have ot' := (ord_node k x l h).mp ot
+    rw [app_nl]
+    exact ord_mk k x _ _ ot'.1 (app_ord f l _ (x + 1) ot'.2.1 (ord_leaf _ b)) (app_ord f h _ (x + 1) ot'.2.2 (ord_leaf _ b))
+  | f + 1, leaf a, node y l h, k, _, ou => by
+    have ou' := (ord_node k y l h).mp ou
+    rw [app_ln]
+    exact ord_mk k y _ _ ou'.1 (app_ord f _ l (y + 1) (ord_leaf _ a) ou'.2.1) (app_ord f _ h (y + 1) (ord_leaf _ a) ou'.2.2)
+  | f + 1, node x l h, node y l' h', k, ot, ou => by
+    have ot' := (ord_node k x l h).mp ot
+    have ou' := (ord_node k y l' h').mp ou
+    rw [app_nn]
+    by_cases e : x = y
+    · rw [if_pos e]
+      rw [← e] at ou'
+      exact ord_mk k x _ _ ot'.1 (app_ord f l l' (x + 1) ot'.2.1 ou'.2.1) (app_ord f h h' (x + 1) ot'.2.2 ou'.2.2)
+    · rw [if_neg e]
+      by_cases c : x < y
+      · rw [if_pos c]
+        have ou2 : Ord (x + 1) (node y l' h') := ord_mono _ (x + 1) y (by omega) (ord_self k y l' h' ou)
+        exact ord_mk k x _ _ ot'.1 (app_ord f l _ (x + 1) ot'.2.1 ou2) (app_ord f h _ (x + 1) ot'.2.2 ou2)
+      · rw [if_neg c]
+        have ot2 : Ord (y + 1) (node x l h) := ord_mono _ (y + 1) x (by omega) (ord_self k x l h ot)
+        exact ord_mk k y _ _ ou'.1 (app_ord f _ l' (y + 1) ot2 ou'.2.1) (app_ord f _ h' (y + 1) ot2 ou'.2.2)
+
+theorem app_red : (f : Nat) → (t u : Bdd) → Red (app op f t u)
+  | 0, _, _ => by rw [app]; exact red_leaf _
+  | f + 1, leaf a, leaf b => by rw [app_ll]; exact red_leaf _
+  | f + 1, node x l h, leaf b => by rw [app_nl]; exact red_mk _ _ _ (app_red f _ _) (app_red f _ _)
+  | f + 1, leaf a, node y l h => by rw [app_ln]; exact red_mk _ _ _ (app_red f _ _) (app_red f _ _)
+  | f + 1, node x l h, node y l' h' => by
+    rw [app_nn]
+    by_cases e : x = y
+    · rw [if_pos e]; exact red_mk _ _ _ (app_red f _ _) (app_red f _ _)
+    · rw [if_neg e]
+      by_cases c : x < y
+      · rw [if_pos c]; exact red_mk _ _ _ (app_red f _ _) (app_red f _ _)
+      · rw [if_neg c]; exact red_mk _ _ _ (app_red f _ _) (app_red f _ _)
+
+end
+
+def ap (op : Bool → Bool → Bool) (t u : Bdd) : Bdd := app op (size t + size u) t u
+
+theorem ap_eval (op : Bool → Bool → Bool) (ρ : Nat → Bool) (t u : Bdd) : eval ρ (ap op t u) = op (eval ρ t) (eval ρ u)
+    unfolding ap :=
+  app_eval op ρ _ t u (Nat.le_refl _)
+
+/-! ## Formulas -/
+
+open Leecs.Logic (Form)
+
+def ofForm : Form → Bdd
+  | .var n => node n (leaf false) (leaf true)
+  | .bot => leaf false
+  | .imp a b => ap Logic.bimp (ofForm a) (ofForm b)
+  | .conj a b => ap SAT.band (ofForm a) (ofForm b)
+  | .disj a b => ap SAT.bor (ofForm a) (ofForm b)
+
+theorem ofForm_eval (ρ : Nat → Bool) : (a : Form) → eval ρ (ofForm a) = Logic.eval ρ a
+  | .var n => by
+    rw [ofForm, eval_node, eval_leaf, eval_leaf, Logic.eval_var]
+    cases ρ n <;> simp only [sel_t, sel_f]
+  | .bot => by rw [ofForm, eval_leaf, Logic.eval_bot]
+  | .imp a b => by rw [ofForm, ap_eval, ofForm_eval ρ a, ofForm_eval ρ b, Logic.eval_imp]
+  | .conj a b => by rw [ofForm, ap_eval, ofForm_eval ρ a, ofForm_eval ρ b, Logic.eval_and]
+  | .disj a b => by rw [ofForm, ap_eval, ofForm_eval ρ a, ofForm_eval ρ b, Logic.eval_or]
+
+theorem ofForm_ord : (a : Form) → Ord 0 (ofForm a)
+  | .var n => by
+    rw [ofForm]; exact (ord_node 0 n _ _).mpr ⟨by omega, ord_leaf _ _, ord_leaf _ _⟩
+  | .bot => by rw [ofForm]; exact ord_leaf _ _
+  | .imp a b => by rw [ofForm, ap]; exact app_ord _ _ _ _ 0 (ofForm_ord a) (ofForm_ord b)
+  | .conj a b => by rw [ofForm, ap]; exact app_ord _ _ _ _ 0 (ofForm_ord a) (ofForm_ord b)
+  | .disj a b => by rw [ofForm, ap]; exact app_ord _ _ _ _ 0 (ofForm_ord a) (ofForm_ord b)
+
+theorem ofForm_red : (a : Form) → Red (ofForm a)
+  | .var n => by rw [ofForm]; exact (red_node n _ _).mpr ⟨fun e => by cases e, red_leaf _, red_leaf _⟩
+  | .bot => by rw [ofForm]; exact red_leaf _
+  | .imp a b => by rw [ofForm, ap]; exact app_red _ _ _ _
+  | .conj a b => by rw [ofForm, ap]; exact app_red _ _ _ _
+  | .disj a b => by rw [ofForm, ap]; exact app_red _ _ _ _
+
+/-- **Tautology checking by BDD.** -/
+theorem valid_iff (a : Form) : Logic.Valid a ↔ ofForm a = leaf true unfolding Logic.Valid := by
+  constructor
+  · intro h
+    exact canonical _ _ 0 (ofForm_ord a) (ofForm_red a) (ord_leaf _ _) (red_leaf _)
+      (fun ρ => by rw [ofForm_eval, h ρ, eval_leaf])
+  · intro e σ
+    rw [← ofForm_eval, e, eval_leaf]
+
+/-- **Equivalence checking by BDD.** -/
+theorem equiv_iff (a b : Form) : (∀ σ, Logic.eval σ a = Logic.eval σ b) ↔ ofForm a = ofForm b := by
+  constructor
+  · intro h
+    exact canonical _ _ 0 (ofForm_ord a) (ofForm_red a) (ofForm_ord b) (ofForm_red b)
+      (fun ρ => by rw [ofForm_eval, ofForm_eval, h ρ])
+  · intro e σ
+    rw [← ofForm_eval, ← ofForm_eval, e]
+
+end BDD
+end Leecs

@@ -169,6 +169,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.136 | 演算法：Strassen 矩陣乘法 | ✅ |
 | v0.137 | 演算法：Floyd 環偵測（龜兔賽跑） | ✅ |
 | v0.138 | 編碼：反射二進位 Gray 碼 | ✅ |
+| v0.139 | 邏輯：簡化有序二元決策圖（BDD）的正規性 | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -1011,6 +1012,10 @@ Bloom 過濾器（m 個位元，每個雜湊函數設一位）：**`bloom_no_fal
 ## Gray 碼（v0.138 已完成）
 
 `Coding.Gray`：`gray (k+1)` 是 0·gray k 接著 1·(gray k 反轉)（Gray 1953）；`rgray k` 是反轉的串列，以鏡像規則同時建出，證明中不需串列反轉。**`gray_adj`**（相鄰碼字恰差一位，Hamming 距離 1）、**`gray_cyclic`**（最後一個與第一個也差一位，k ≥ 1，所以是超立方體上的 Hamilton 迴路）；**`gray_perm`**（2^k 個碼字是長度 k 的相異字，且每個長度 k 的字都出現：恰好列出 {0,1}^k 一次）。測試：k ≤ 10 與公式 n xor (n >> 1) 相同。
+
+## 簡化有序 BDD（v0.139 已完成）
+
+`Logic.BDD`：BDD 是葉 true/false 或測試變數 x 的節點，lo（x = false）與 hi（x = true）兩支（Bryant 1986）。沿每條路徑變數遞增為**有序**，沒有兩支相同的節點為**簡化**。`agree`（變數都 ≥ k 的圖只讀這些變數）；**`canon`**（正規性：真值表相同的兩個簡化有序 BDD 相等；簡化的節點 x 真的依賴 x，`dep`，而變數較大的圖不依賴）；`mk`（簡化規則）與 **`app_eval`**、`app_ord`、`app_red`（Bryant 的 apply 逐點計算 op，並保持簡化與有序）；`ofForm` 把命題公式（`Logic.Prop`）轉成意義相同的簡化有序 BDD（`ofForm_eval`），由正規性得 **`valid_iff`**（公式是恆真式恰當其 BDD 是葉 true）與 **`equiv_iff`**（兩公式等價恰當其 BDD 相等）。測試：Peirce 定律、De Morgan、分配律，以及變數順序對大小的影響。
 
 ## 尚未做的主題（截至 v0.30）
 

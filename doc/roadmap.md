@@ -106,6 +106,7 @@ CTL 模型檢查 `sat_iff`）逐一移植；Ct 只有程式沒有證明的（文
 | v0.73 | 演算法：流與割的弱對偶，值等於割容量即為最大流（Edmonds–Karp 給出證書） | ✅ |
 | v0.74 | 作業系統：以鎖的順序預防死結（無等待環、無死結集合） | ✅ |
 | v0.75 | 資訊安全：資訊流型別系統（IMP），型別正確保證非干擾 | ✅ |
+| v0.76 | 程式語言：IMP 的小步語意，與大步語意等價 | ✅ |
 ## M1 資料結構（`src/Leecs/`）
 
 | 模組 | 內容 | 定理 | 狀態 |
@@ -686,6 +687,11 @@ Hamming(7,4)：**`hamming_corrects`**（任一單一位元翻轉或無錯，症�
 
 `Security.NonInterference`：變數分為低（公開）與高（機密）；Volpano–Smith–Irvine 型別系統以程式計數器層級 `pc` 檢查命令（賦值需 `a ⊔ pc ⊑ Γ x`，高守衛下的分支與迴圈本體以高 `pc` 檢查），`typed` 是判定程序。`aval_low`、`bval_low`；**`confine`**（高 `pc` 下的命令不改任何低變數）；
 **`noninterference`**（型別正確的命令從低等價的兩個狀態執行，結束狀態仍低等價：機密不會直接或經由控制流洩漏到公開變數；終止不敏感）。
+
+## 小步語意（v0.76 已完成）
+
+`Compiler.SmallStep`：一步改寫組態 `(c, s)`（賦值變 skip、`skip; d` 變 `d`、條件式選分支、`while` 展開成 `if`）。`progress`（skip 以外的命令都能走一步）、`step_det`（一步是確定的）、`big_small`（`star_seq`）、`step_big`；
+**`big_iff_small`**（`Exec c s t ↔ (c, s) →* (skip, t)`）。測試印出逐步軌跡並與大步解譯器比較。
 
 ## 尚未做的主題（截至 v0.30）
 

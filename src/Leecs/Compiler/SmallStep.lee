@@ -1,0 +1,146 @@
+/-! # Small-step semantics of IMP
+
+A step rewrites a configuration `(c, s)`: an assignment becomes `skip`,
+`skip; d` becomes `d`, a conditional picks a branch, and
+`while b do c` unfolds to `if b then (c; while b do c) else skip`.
+- `progress`: every command other than `skip` can step;
+- `step_det`: a step is deterministic;
+- `big_small`: a big-step run gives a sequence of steps to `skip`
+  (`star_seq`: steps of `c` are steps of `c; d`);
+- `step_big`: a step followed by a run is a run;
+- **`big_iff_small`**: `Exec c s t ↔ (c, s) →* (skip, t)`. -/
+import Std.Arith
+import Leecs.Compiler.Hoare
+
+namespace Leecs
+namespace SmallStep
+
+open Leecs.Hoare
+
+inductive SStep : Com → St → Com → St → Prop where
+  | assign (x : Nat) (a : AE) (s : St) : SStep (.assign x a) s .skip (upd s x (aval s a))
+  | seqSkip (d : Com) (s : St) : SStep (.seq .skip d) s d s
+  | seqStep {c c' : Com} {s s' : St} (d : Com) : SStep c s c' s' → SStep (.seq c d) s (.seq c' d) s'
+  | ifT {b : BE} {s : St} (c d : Com) : bval s b = true → SStep (.ifte b c d) s c s
+  | ifF {b : BE} {s : St} (c d : Com) : bval s b = false → SStep (.ifte b c d) s d s
+  | loop (b : BE) (c : Com) (s : St) : SStep (.while b c) s (.ifte b (.seq c (.while b c)) .skip) s
+
+inductive Star : Com → St → Com → St → Prop where
+  | refl (c : Com) (s : St) : Star c s c s
+  | step {c c' c'' : Com} {s s' s'' : St} : SStep c s c' s' → Star c' s' c'' s'' → Star c s c'' s''
+
+theorem star_one {c c' : Com} {s s' : St} (h : SStep c s c' s') : Star c s c' s' := Star.step h (Star.refl c' s')
+
+theorem star_trans {c c' c'' : Com} {s s' s'' : St} (h1 : Star c s c' s') (h2 : Star c' s' c'' s'') : Star c s c'' s'' := by
+  induction h1 with
+  | refl => exact h2
+  | step st _ ih => exact Star.step st (ih h2)
+
+theorem star_seq {c c' : Com} {s s' : St} (d : Com) (h : Star c s c' s') : Star (.seq c d) s (.seq c' d) s' := by
+  induction h with
+  | refl c s => exact Star.refl _ _
+  | step st _ ih => exact Star.step (SStep.seqStep d st) ih
+
+def isSkip : Com → Bool
+  | .skip => true
+  | _ => false
+
+theorem isSkip_true (c : Com) (h : isSkip c = true) : c = .skip := by
+  cases c <;> first | rfl | (rw [isSkip] at h; exact (Bool.false_ne_true h).elim)
+
+theorem isSkip_false (c : Com) (h : isSkip c = false) : ¬ c = .skip := fun e => by
+  rw [e, isSkip] at h; exact Bool.false_ne_true h.symm
+
+/-- Every command other than `skip` can step. -/
+theorem progress (s : St) : (c : Com) → ¬ c = .skip → ∃ c' s', SStep c s c' s'
+  | .skip, h => (h rfl).elim
+  | .assign x a, _ => ⟨_, _, SStep.assign x a s⟩
+  | .seq c d, _ => by
+    cases hs : isSkip c with
+    | true => rw [isSkip_true c hs]; exact ⟨_, _, SStep.seqSkip d s⟩
+    | false =>
+      obtain ⟨c', s', st⟩ := progress s c (isSkip_false c hs)
+      exact ⟨_, _, SStep.seqStep d st⟩
+  | .ifte b c d, _ => by
+    cases hb : bval s b with
+    | true => exact ⟨_, _, SStep.ifT c d hb⟩
+    | false => exact ⟨_, _, SStep.ifF c d hb⟩
+  | .while b c, _ => ⟨_, _, SStep.loop b c s⟩
+
+theorem skip_final {s : St} {c' : Com} {s' : St} (h : SStep .skip s c' s') : False := by cases h
+
+/-- A step is deterministic. -/
+theorem step_det {c c1 c2 : Com} {s s1 s2 : St} (h1 : SStep c s c1 s1) (h2 : SStep c s c2 s2) : c1 = c2 ∧ s1 = s2 := by
+  induction h1 generalizing c2 s2 with
+  | assign => intro h2; cases h2; exact ⟨rfl, rfl⟩
+  | seqSkip =>
+    intro h2
+    cases h2 with
+    | seqSkip => exact ⟨rfl, rfl⟩
+    | seqStep _ st => exact (skip_final st).elim
+  | seqStep d st ih =>
+    intro h2
+    cases h2 with
+    | seqSkip => exact (skip_final st).elim
+    | seqStep _ st2 =>
+      have k := ih st2
+      rw [k.1, k.2]
+      exact ⟨rfl, rfl⟩
+  | ifT _ _ hb =>
+    intro h2
+    cases h2 with
+    | ifT => exact ⟨rfl, rfl⟩
+    | ifF _ _ hb2 => rw [hb] at hb2; cases hb2
+  | ifF _ _ hb =>
+    intro h2
+    cases h2 with
+    | ifT _ _ hb2 => rw [hb] at hb2; cases hb2
+    | ifF => exact ⟨rfl, rfl⟩
+  | loop => intro h2; cases h2; exact ⟨rfl, rfl⟩
+
+/-- **Big-step runs are step sequences.** -/
+theorem big_small {c : Com} {s t : St} (h : Exec c s t) : Star c s .skip t := by
+  induction h with
+  | skip s => exact Star.refl _ _
+  | assign x a s => exact star_one (SStep.assign x a s)
+  | seq h1 h2 ih1 ih2 =>
+    exact star_trans (star_seq _ ih1) (Star.step (SStep.seqSkip _ _) ih2)
+  | ifT hb h1 ih => exact Star.step (SStep.ifT _ _ hb) ih
+  | ifF hb h1 ih => exact Star.step (SStep.ifF _ _ hb) ih
+  | whileF hb => exact Star.step (SStep.loop _ _ _) (star_one (SStep.ifF _ _ hb))
+  | whileT hb h1 h2 ih1 ih2 =>
+    exact Star.step (SStep.loop _ _ _) (Star.step (SStep.ifT _ _ hb)
+      (star_trans (star_seq _ ih1) (Star.step (SStep.seqSkip _ _) ih2)))
+
+/-- A step followed by a run is a run. -/
+theorem step_big {c c' : Com} {s s' : St} (h : SStep c s c' s') : ∀ t, Exec c' s' t → Exec c s t := by
+  induction h with
+  | assign x a s => intro t e; cases e; exact Exec.assign x a s
+  | seqSkip d s => intro t e; exact Exec.seq (Exec.skip s) e
+  | seqStep d st ih =>
+    intro t e
+    cases e with
+    | seq e1 e2 => exact Exec.seq (ih _ e1) e2
+  | ifT c d hb => intro t e; exact Exec.ifT hb e
+  | ifF c d hb => intro t e; exact Exec.ifF hb e
+  | loop b c s =>
+    intro t e
+    cases e with
+    | ifT hb e1 =>
+      cases e1 with
+      | seq e2 e3 => exact Exec.whileT hb e2 e3
+    | ifF hb e1 =>
+      cases e1
+      exact Exec.whileF hb
+
+theorem small_big {c c' : Com} {s s' : St} (h : Star c s c' s') : c' = .skip → Exec c s s' := by
+  induction h with
+  | refl c s => intro e; rw [e]; exact Exec.skip s
+  | step st _ ih => intro e; exact step_big st _ (ih e)
+
+/-- **Big-step and small-step semantics agree.** -/
+theorem big_iff_small (c : Com) (s t : St) : Exec c s t ↔ Star c s .skip t :=
+  ⟨big_small, fun h => small_big h rfl⟩
+
+end SmallStep
+end Leecs

@@ -1,0 +1,80 @@
+-- Small-step traces of IMP programs agree with the big-step interpreter.
+import Leecs.Compiler.SmallStep
+
+open Leecs Leecs.Hoare Leecs.SmallStep
+
+def showA : AE → String
+  | .num n => toString n
+  | .var x => s!"x{x}"
+  | .add a b => s!"({showA a} + {showA b})"
+  | .sub a b => s!"({showA a} - {showA b})"
+  | .mul a b => s!"({showA a} * {showA b})"
+
+def showB : BE → String
+  | .tt => "true"
+  | .ff => "false"
+  | .neg b => s!"¬{showB b}"
+  | .conj a b => s!"({showB a} ∧ {showB b})"
+  | .le a b => s!"{showA a} ≤ {showA b}"
+  | .lt a b => s!"{showA a} < {showA b}"
+
+def showC : Com → String
+  | .skip => "skip"
+  | .assign x a => s!"x{x} := {showA a}"
+  | .seq c d => s!"{showC c}; {showC d}"
+  | .ifte b c d => s!"if {showB b} then ({showC c}) else ({showC d})"
+  | .while b c => s!"while {showB b} do ({showC c})"
+
+/-- One step, computed (the rules of `SStep`). -/
+def stepF (s : St) : Com → Option (Com × St)
+  | .skip => none
+  | .assign x a => some (.skip, upd s x (aval s a))
+  | .seq c d =>
+    match c with
+    | .skip => some (d, s)
+    | _ => match stepF s c with
+      | some p => some (.seq p.1 d, p.2)
+      | none => none
+  | .ifte b c d => some (if bval s b then c else d, s)
+  | .while b c => some (.ifte b (.seq c (.while b c)) .skip, s)
+
+def trace : Nat → Com → St → List String
+  | 0, _, _ => ["…"]
+  | k + 1, c, s => s!"{showC c}   [x0={s 0}, x1={s 1}]" :: match stepF s c with
+    | some p => trace k p.1 p.2
+    | none => []
+
+/-- x1 := 1; while x0 < 3 do (x1 := x1 * 2; x0 := x0 + 1) -/
+def prog : Com :=
+  .seq (.assign 1 (.num 1)) (.while (.lt (.var 0) (.num 3)) (.seq (.assign 1 (.mul (.var 1) (.num 2))) (.assign 0 (.add (.var 0) (.num 1)))))
+
+def finalSmall : Nat → Com → St → Option St
+  | 0, _, _ => none
+  | k + 1, c, s => match c with
+    | .skip => some s
+    | _ => match stepF s c with
+      | some p => finalSmall k p.1 p.2
+      | none => none
+
+def show2 (o : Option St) : String :=
+  match o with
+  | some s => s!"x0 = {s 0}, x1 = {s 1}"
+  | none => "-"
+
+def lines : List String :=
+  trace 6 prog (fun _ => 0) ++
+  [s!"small-step result: {show2 (finalSmall 100 prog (fun _ => 0))}",
+   s!"big-step result:   {show2 (run 100 prog (fun _ => 0))}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: x1 := 1; while x0 < 3 do (x1 := (x1 * 2); x0 := (x0 + 1))   [x0=0, x1=0]
+-- expect: skip; while x0 < 3 do (x1 := (x1 * 2); x0 := (x0 + 1))   [x0=0, x1=1]
+-- expect: while x0 < 3 do (x1 := (x1 * 2); x0 := (x0 + 1))   [x0=0, x1=1]
+-- expect: if x0 < 3 then (x1 := (x1 * 2); x0 := (x0 + 1); while x0 < 3 do (x1 := (x1 * 2); x0 := (x0 + 1))) else (skip)   [x0=0, x1=1]
+-- expect: x1 := (x1 * 2); x0 := (x0 + 1); while x0 < 3 do (x1 := (x1 * 2); x0 := (x0 + 1))   [x0=0, x1=1]
+-- expect: skip; x0 := (x0 + 1); while x0 < 3 do (x1 := (x1 * 2); x0 := (x0 + 1))   [x0=0, x1=2]
+-- expect: …
+-- expect: small-step result: x0 = 3, x1 = 8
+-- expect: big-step result:   x0 = 3, x1 = 8

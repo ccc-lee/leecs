@@ -95,6 +95,7 @@ lee test         # 執行 tests/
 | `Leecs.Algo.MaxFlow` | 最大流／最小割 | 弱對偶；值等於割容量的流即最大（Edmonds–Karp 給出證書） |
 | `Leecs.OS.Deadlock` | 死結預防 | 鎖的順序：無等待環、無死結集合（哲學家用餐） |
 | `Leecs.Security.NonInterference` | 資訊流 | IMP 的安全型別系統保證非干擾 |
+| `Leecs.Compiler.SmallStep` | 小步語意 | IMP 小步與大步語意等價；progress 與確定性 |
 | `Leecs.Grammar.CFG` | 上下文無關文法、推導樹語意 | `S → aSb \| ε` 恰好產生 aⁿbⁿ |
 | `Leecs.Grammar.Chomsky` | 無限制文法、喬姆斯基層級、BFS 產生器 | 算出的改寫都是推導步；產生的字都在語言中 |
 | `Leecs.Grammar.Examples` | aⁿbᵐ、aⁿbⁿ、回文、括號、aⁿbⁿcⁿ、a^(2^k) | 短字上文法 = 辨識器（測試） |

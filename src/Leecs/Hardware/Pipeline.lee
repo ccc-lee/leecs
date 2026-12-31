@@ -1,0 +1,253 @@
+/-! # A pipelined processor, proved against its instruction set
+
+Instructions: `add d a b`, `sub d a b` (registers), `li d v`, and `bz a t`
+(jump to `t` when register `a` is zero). The ISA runs one instruction per step.
+The pipeline has three stages working at once: **fetch** (latch `F`: the address
+fetched), **decode/execute** (reads operands, computes the result into latch
+`D`, resolves branches) and **write back** (writes `D` into the registers).
+- a data hazard: decode reads a register that the instruction ahead of it has
+  not written yet; it is solved by **forwarding** from `D` (`fwd_wb`);
+- a control hazard: the instruction fetched after a taken branch is wrong; it is
+  squashed and fetching restarts at the target.
+The proof is Burch and Dill's (1994): `flush` completes the instructions in
+flight, and **`commute`** says one pipeline cycle followed by `flush` is zero or
+one ISA step after `flush`. Hence **`pipeline_correct`**: after any number of
+cycles, flushing the pipeline gives an ISA state reached from the start, and
+**`pipeline_final`**: when the pipeline is empty and halted its registers are
+those of the ISA. -/
+import Std.Arith
+
+namespace Leecs
+namespace Pipeline
+
+inductive Instr where
+  | add (d a b : Nat) : Instr
+  | sub (d a b : Nat) : Instr
+  | li (d v : Nat) : Instr
+  | bz (a t : Nat) : Instr
+
+def get : List Instr → Nat → Instr
+  | [], _ => Instr.li 0 0
+  | i :: _, 0 => i
+  | _ :: l, k + 1 => get l k
+
+abbrev Regs := Nat → Nat
+
+def upd (R : Regs) (d v : Nat) : Regs := fun x => if x = d then v else R x
+
+/-! ## The instruction set -/
+
+structure IS where
+  pc : Nat
+  R : Regs
+
+/-- Execute the instruction at address `j` on registers `R`: next pc and registers. -/
+def exec (R : Regs) (j : Nat) : Instr → IS
+  | Instr.add d a b => ⟨j + 1, upd R d (R a + R b)⟩
+  | Instr.sub d a b => ⟨j + 1, upd R d (R a - R b)⟩
+  | Instr.li d v => ⟨j + 1, upd R d v⟩
+  | Instr.bz a t => if R a = 0 then ⟨t, R⟩ else ⟨j + 1, R⟩
+
+def istep (prog : List Instr) (s : IS) : IS :=
+  if s.pc < prog.length then exec s.R s.pc (get prog s.pc) else s
+
+def irun (prog : List Instr) : Nat → IS → IS
+  | 0, s => s
+  | k + 1, s => irun prog k (istep prog s)
+
+theorem irun_zero (prog : List Instr) (s : IS) : irun prog 0 s = s := by rw [irun]
+theorem irun_succ (prog : List Instr) (k : Nat) (s : IS) : irun prog (k + 1) s = irun prog k (istep prog s) := by rw [irun]
+
+theorem irun_add (prog : List Instr) : (a : Nat) → (b : Nat) → (s : IS) → irun prog (a + b) s = irun prog b (irun prog a s)
+  | 0, b, s => by rw [irun_zero, Nat.zero_add]
+  | a + 1, b, s => by
+    rw [show a + 1 + b = (a + b) + 1 by omega, irun_succ, irun_succ, irun_add prog a b (istep prog s)]
+
+/-! ## The pipeline -/
+
+structure PS where
+  pc : Nat
+  F : Option Nat
+  D : Option (Nat × Nat)
+  R : Regs
+
+/-- Write back. -/
+def wb : Option (Nat × Nat) → Regs → Regs
+  | none, R => R
+  | some (d, v), R => upd R d v
+
+/-- Read a register, forwarding the pending result. -/
+def fwd : Option (Nat × Nat) → Regs → Nat → Nat
+  | none, R, a => R a
+  | some (d, v), R, a => if a = d then v else R a
+
+theorem fwd_wb (D : Option (Nat × Nat)) (R : Regs) (a : Nat) : fwd D R a = wb D R a unfolding upd := by
+  cases D with
+  | none => rw [fwd, wb]
+  | some p =>
+    cases p with
+    | mk d v => rw [fwd, wb]; rfl
+
+/-- Fetch at `pc` (if any instruction is left). -/
+def fetch (prog : List Instr) (pc : Nat) (D : Option (Nat × Nat)) (R : Regs) : PS :=
+  if pc < prog.length then ⟨pc + 1, some pc, D, R⟩ else ⟨pc, none, D, R⟩
+
+/-- Decode/execute the instruction at `j` with operands `rd`. -/
+def dec (prog : List Instr) (pc : Nat) (R : Regs) (rd : Nat → Nat) : Instr → PS
+  | Instr.add d a b => fetch prog pc (some (d, rd a + rd b)) R
+  | Instr.sub d a b => fetch prog pc (some (d, rd a - rd b)) R
+  | Instr.li d v => fetch prog pc (some (d, v)) R
+  | Instr.bz a t => if rd a = 0 then ⟨t, none, none, R⟩ else fetch prog pc none R
+
+/-- One clock cycle: all three stages at once. -/
+def pstep (prog : List Instr) (s : PS) : PS :=
+  match s.F with
+  | none => fetch prog s.pc none (wb s.D s.R)
+  | some j => dec prog s.pc (wb s.D s.R) (fwd s.D s.R) (get prog j)
+
+def prun (prog : List Instr) : Nat → PS → PS
+  | 0, s => s
+  | k + 1, s => prun prog k (pstep prog s)
+
+theorem prun_zero (prog : List Instr) (s : PS) : prun prog 0 s = s := by rw [prun]
+theorem prun_succ (prog : List Instr) (k : Nat) (s : PS) : prun prog (k + 1) s = prun prog k (pstep prog s) := by rw [prun]
+
+/-- Complete what is in flight. -/
+def flush (prog : List Instr) (s : PS) : IS :=
+  match s.F with
+  | none => ⟨s.pc, wb s.D s.R⟩
+  | some j => exec (wb s.D s.R) j (get prog j)
+
+/-- The fetched address is the one before `pc`, and is a real instruction. -/
+abbrev Inv (prog : List Instr) (s : PS) : Prop := ∀ j, s.F = some j → s.pc = j + 1 ∧ j < prog.length
+
+theorem pstep_none (prog : List Instr) (s : PS) (h : s.F = none) : pstep prog s = fetch prog s.pc none (wb s.D s.R) := by
+  unfold pstep; rw [h]
+theorem pstep_some (prog : List Instr) (s : PS) (j : Nat) (h : s.F = some j) :
+    pstep prog s = dec prog s.pc (wb s.D s.R) (fwd s.D s.R) (get prog j) := by
+  unfold pstep; rw [h]
+theorem flush_none (prog : List Instr) (s : PS) (h : s.F = none) : flush prog s = ⟨s.pc, wb s.D s.R⟩ := by
+  unfold flush; rw [h]
+theorem flush_some (prog : List Instr) (s : PS) (j : Nat) (h : s.F = some j) :
+    flush prog s = exec (wb s.D s.R) j (get prog j) := by
+  unfold flush; rw [h]
+
+theorem flush_mk_none (prog : List Instr) (pc : Nat) (D : Option (Nat × Nat)) (R : Regs) :
+    flush prog ⟨pc, none, D, R⟩ = ⟨pc, wb D R⟩ := flush_none prog _ rfl
+theorem flush_mk_some (prog : List Instr) (pc j : Nat) (D : Option (Nat × Nat)) (R : Regs) :
+    flush prog ⟨pc, some j, D, R⟩ = exec (wb D R) j (get prog j) := flush_some prog _ j rfl
+
+theorem istep_lt (prog : List Instr) (pc : Nat) (R : Regs) (h : pc < prog.length) :
+    istep prog ⟨pc, R⟩ = exec R pc (get prog pc) unfolding istep := by
+  show (if pc < prog.length then exec R pc (get prog pc) else ⟨pc, R⟩) = _; rw [if_pos h]
+theorem istep_ge (prog : List Instr) (pc : Nat) (R : Regs) (h : ¬ pc < prog.length) :
+    istep prog ⟨pc, R⟩ = ⟨pc, R⟩ unfolding istep := by
+  show (if pc < prog.length then exec R pc (get prog pc) else ⟨pc, R⟩) = _; rw [if_neg h]
+
+/-- Fetching after a completed instruction whose next pc is `pc`. -/
+theorem fetch_flush (prog : List Instr) (pc : Nat) (D : Option (Nat × Nat)) (R : Regs) :
+    flush prog (fetch prog pc D R) = istep prog ⟨pc, wb D R⟩ unfolding fetch := by
+  by_cases h : pc < prog.length
+  · show flush prog (if pc < prog.length then ⟨pc + 1, some pc, D, R⟩ else ⟨pc, none, D, R⟩) = _
+    rw [if_pos h, flush_mk_some, istep_lt prog pc _ h]
+  · show flush prog (if pc < prog.length then ⟨pc + 1, some pc, D, R⟩ else ⟨pc, none, D, R⟩) = _
+    rw [if_neg h, flush_mk_none, istep_ge prog pc _ h]
+
+theorem wb_some (d v : Nat) (R : Regs) : wb (some (d, v)) R = upd R d v := by rw [wb]
+theorem wb_none (R : Regs) : wb none R = R := by rw [wb]
+
+theorem exec_add (R : Regs) (j d a b : Nat) : exec R j (Instr.add d a b) = ⟨j + 1, upd R d (R a + R b)⟩ := by rw [exec]
+theorem exec_sub (R : Regs) (j d a b : Nat) : exec R j (Instr.sub d a b) = ⟨j + 1, upd R d (R a - R b)⟩ := by rw [exec]
+theorem exec_li (R : Regs) (j d v : Nat) : exec R j (Instr.li d v) = ⟨j + 1, upd R d v⟩ := by rw [exec]
+theorem exec_bz (R : Regs) (j a t : Nat) : exec R j (Instr.bz a t) = if R a = 0 then ⟨t, R⟩ else ⟨j + 1, R⟩ := by rw [exec]
+theorem dec_add (prog : List Instr) (pc : Nat) (R : Regs) (rd : Nat → Nat) (d a b : Nat) :
+    dec prog pc R rd (Instr.add d a b) = fetch prog pc (some (d, rd a + rd b)) R := by rw [dec]
+theorem dec_sub (prog : List Instr) (pc : Nat) (R : Regs) (rd : Nat → Nat) (d a b : Nat) :
+    dec prog pc R rd (Instr.sub d a b) = fetch prog pc (some (d, rd a - rd b)) R := by rw [dec]
+theorem dec_li (prog : List Instr) (pc : Nat) (R : Regs) (rd : Nat → Nat) (d v : Nat) :
+    dec prog pc R rd (Instr.li d v) = fetch prog pc (some (d, v)) R := by rw [dec]
+theorem dec_bz (prog : List Instr) (pc : Nat) (R : Regs) (rd : Nat → Nat) (a t : Nat) :
+    dec prog pc R rd (Instr.bz a t) = if rd a = 0 then ⟨t, none, none, R⟩ else fetch prog pc none R := by rw [dec]
+
+/-- **Burch–Dill commutation.** -/
+theorem commute (prog : List Instr) (s : PS) (iv : Inv prog s) :
+    flush prog (pstep prog s) = istep prog (flush prog s) ∨ flush prog (pstep prog s) = flush prog s := by
+  cases hF : s.F with
+  | none =>
+    rw [pstep_none prog s hF, flush_none prog s hF, fetch_flush, wb_none]
+    exact Or.inl rfl
+  | some j =>
+    obtain ⟨hpc, _⟩ := iv j hF
+    rw [pstep_some prog s j hF, flush_some prog s j hF, hpc]
+    have fw : fwd s.D s.R = wb s.D s.R := funext (fun a => fwd_wb s.D s.R a)
+    rw [fw]
+    generalize wb s.D s.R = R
+    cases get prog j with
+    | add d a b => rw [dec_add, exec_add, fetch_flush, wb_some]; exact Or.inl rfl
+    | sub d a b => rw [dec_sub, exec_sub, fetch_flush, wb_some]; exact Or.inl rfl
+    | li d v => rw [dec_li, exec_li, fetch_flush, wb_some]; exact Or.inl rfl
+    | bz a t =>
+      rw [dec_bz, exec_bz]
+      by_cases z : R a = 0
+      · rw [if_pos z, if_pos z, flush_mk_none, wb_none]; exact Or.inr rfl
+      · rw [if_neg z, if_neg z, fetch_flush, wb_none]; exact Or.inl rfl
+
+theorem fetch_inv (prog : List Instr) (pc : Nat) (D : Option (Nat × Nat)) (R : Regs) :
+    Inv prog (fetch prog pc D R) unfolding fetch := by
+  intro j h
+  by_cases c : pc < prog.length
+  · have e1 : fetch prog pc D R = ⟨pc + 1, some pc, D, R⟩ := by
+      show (if pc < prog.length then (⟨pc + 1, some pc, D, R⟩ : PS) else ⟨pc, none, D, R⟩) = _; rw [if_pos c]
+    rw [e1] at h ⊢
+    have h' : some pc = some j := h
+    cases h'
+    exact ⟨rfl, c⟩
+  · have e1 : fetch prog pc D R = ⟨pc, none, D, R⟩ := by
+      show (if pc < prog.length then (⟨pc + 1, some pc, D, R⟩ : PS) else ⟨pc, none, D, R⟩) = _; rw [if_neg c]
+    rw [e1] at h
+    have h' : (none : Option Nat) = some j := h
+    cases h'
+
+theorem step_inv (prog : List Instr) (s : PS) : Inv prog (pstep prog s) := by
+  cases hF : s.F with
+  | none => rw [pstep_none prog s hF]; exact fetch_inv _ _ _ _
+  | some j =>
+    rw [pstep_some prog s j hF]
+    cases get prog j with
+    | add d a b => rw [dec_add]; exact fetch_inv _ _ _ _
+    | sub d a b => rw [dec_sub]; exact fetch_inv _ _ _ _
+    | li d v => rw [dec_li]; exact fetch_inv _ _ _ _
+    | bz a t =>
+      rw [dec_bz]
+      by_cases z : fwd s.D s.R a = 0
+      · rw [if_pos z]; intro j' h; cases h
+      · rw [if_neg z]; exact fetch_inv _ _ _ _
+
+def pinit (R : Regs) : PS := ⟨0, none, none, R⟩
+
+/-- **The pipeline is correct**: flushing it after `k` cycles gives an ISA state
+reached in at most `k` steps. -/
+theorem pipeline_correct (prog : List Instr) (R : Regs) : (k : Nat) → (s : PS) → Inv prog s →
+    ∃ m, m ≤ k ∧ flush prog (prun prog k s) = irun prog m (flush prog s)
+  | 0, s, _ => ⟨0, by omega, by rw [prun_zero, irun_zero]⟩
+  | k + 1, s, iv => by
+    rw [prun_succ]
+    obtain ⟨m, hm, e⟩ := pipeline_correct prog R k (pstep prog s) (step_inv prog s)
+    cases commute prog s iv with
+    | inl c => exact ⟨m + 1, by omega, by rw [e, c, irun_succ]⟩
+    | inr c => exact ⟨m, by omega, by rw [e, c]⟩
+
+theorem flush_init (prog : List Instr) (R : Regs) : flush prog (pinit R) = ⟨0, R⟩ unfolding pinit := by
+  rw [flush_mk_none, wb_none]
+
+/-- **Final state**: an empty, halted pipeline holds the ISA's registers. -/
+theorem pipeline_final (prog : List Instr) (R : Regs) (k : Nat) (hF : (prun prog k (pinit R)).F = none)
+    (hD : (prun prog k (pinit R)).D = none) :
+    ∃ m, (irun prog m ⟨0, R⟩).R = (prun prog k (pinit R)).R ∧ (irun prog m ⟨0, R⟩).pc = (prun prog k (pinit R)).pc := by
+  have inv0 : Inv prog (pinit R) := fun j h => by unfold pinit at h; cases h
+  obtain ⟨m, _, e⟩ := pipeline_correct prog R k (pinit R) inv0
+  rw [flush_init, flush_none _ _ hF, hD, wb_none] at e
+  exact ⟨m, by rw [← e], by rw [← e]⟩
+
+end Pipeline
+end Leecs

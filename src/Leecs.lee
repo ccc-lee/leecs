@@ -141,3 +141,4 @@ import Leecs.Automata.Kleene
 import Leecs.Algo.MinCut
 import Leecs.Optimization.LP
 import Leecs.Distributed.Snapshot
+import Leecs.Hardware.Pipeline

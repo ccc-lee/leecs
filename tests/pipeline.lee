@@ -1,0 +1,48 @@
+-- The 3-stage pipeline against the ISA on a loop; without forwarding it computes the wrong sum.
+import Leecs.Hardware.Pipeline
+
+open Leecs Leecs.Pipeline
+
+/-- r2 := 4 + 3 + 2 + 1 + 0, counting r1 down (r0 stays 0, so `bz 0 t` is a jump); the `add`
+    reads r1 right after the `sub` writes it. -/
+def prog : List Instr :=
+  [Instr.li 1 5, Instr.li 2 0, Instr.li 3 1,
+   Instr.bz 1 7, Instr.sub 1 1 3, Instr.add 2 2 1, Instr.bz 0 3]
+
+def R0 : Regs := fun _ => 0
+
+/-- The same pipeline reading stale registers (no forwarding). -/
+def pstepNF (prog : List Instr) (s : PS) : PS :=
+  match s.F with
+  | none => fetch prog s.pc none (wb s.D s.R)
+  | some j => dec prog s.pc (wb s.D s.R) s.R (get prog j)
+
+def prunNF (prog : List Instr) : Nat → PS → PS
+  | 0, s => s
+  | k + 1, s => prunNF prog k (pstepNF prog s)
+
+/-- Cycles until empty and halted. -/
+def cycles (prog : List Instr) : Nat → PS → Nat → Nat
+  | 0, _, c => c
+  | k + 1, s, c => if s.F.isNone && s.D.isNone && decide (prog.length ≤ s.pc) && c > 0 then c else cycles prog k (pstep prog s) (c + 1)
+
+def steps (prog : List Instr) : Nat → IS → Nat → Nat
+  | 0, _, c => c
+  | k + 1, s, c => if prog.length ≤ s.pc then c else steps prog k (istep prog s) (c + 1)
+
+def lines : List String :=
+  let isa := irun prog 100 ⟨0, R0⟩
+  let pip := prun prog 100 (pinit R0)
+  let nf := prunNF prog 100 (pinit R0)
+  [s!"ISA: r1 r2 = {isa.R 1} {isa.R 2}, {steps prog 100 ⟨0, R0⟩ 0} instructions",
+   s!"pipeline: r1 r2 = {pip.R 1} {pip.R 2}, empty and halted after {cycles prog 200 (pinit R0) 0} cycles",
+   s!"no forwarding: r1 r2 = {nf.R 1} {nf.R 2}",
+   s!"flush agrees with the ISA at every cycle 0..60: {(List.range 61).all (fun k => let f := flush prog (prun prog k (pinit R0)); (List.range 70).any (fun m => let i := irun prog m ⟨0, R0⟩; i.pc == f.pc && (List.range 4).all (fun r => i.R r == f.R r)))}"]
+
+def main : IO Unit := do
+  for l in lines do
+    IO.println l
+-- expect: ISA: r1 r2 = 0 10, 24 instructions
+-- expect: pipeline: r1 r2 = 0 10, empty and halted after 30 cycles
+-- expect: no forwarding: r1 r2 = 0 15
+-- expect: flush agrees with the ISA at every cycle 0..60: true
